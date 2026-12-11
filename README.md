@@ -4,7 +4,13 @@
 
 Trabajas de noche en un hotel. Compara a quien aparece en el ascensor con la reserva y el parte. Si cuadra, abres. Si hay una discrepancia, deniegas la entrada. Un huésped que pide una habitación distinta no siempre miente: puede haber un cambio firmado. Cambia de Reserva a Espejo o Parte con un toque y decide desde la pista que estás mirando, sin volver atrás.
 
-## Tres turnos, 24 casos
+## Apagón · Rescate
+
+La luz se corta y hay gente atrapada en el ascensor. **Saca a cuatro con vida.** Puedes abrir, denegar o derivar a alguien por la escalera de emergencia, que solo abre una vez. Cuando falla el espejo no basta con mirar: tienes dos llamadas de intercom y tres personas sin imagen. Si dejas entrar a dos intrusos, el vestíbulo cae y se acaba la partida. Salvarlos a todos, salir por poco y perder llevan a desenlaces distintos. Apagón se puede jugar desde el menú principal y no modifica las marcas de recepción.
+
+<img src="docs/screens/02-blackout-voice.png" width="220" alt="Durante Apagón el espejo falla; el intercom identifica a la persona y queda una llamada."> <img src="docs/screens/04-blackout-breach.png" width="220" alt="Desenlace al dejar entrar a dos intrusos.">
+
+## Turnos clásicos · 24 casos
 
 | Turno | Qué tienes que comprobar |
 |---|---|
@@ -25,7 +31,7 @@ Capturas de partidas reales en Godot para escritorio, a 390 × 844. No son captu
 <table>
   <tr><th>Turnos</th><th>Relevo</th><th>Parte de Medianoche</th><th>Resultado</th></tr>
   <tr>
-    <td><img src="docs/screens/01-entrada.png" width="190" alt="Fachada del hotel, tres turnos y modo práctica"></td>
+    <td><img src="docs/screens/01-blackout-title.png" width="190" alt="Fachada del hotel, Apagón y turnos clásicos"></td>
     <td><img src="docs/screens/02-reserva.png" width="190" alt="El huésped pide la 09 aunque en su reserva figura la 06"></td>
     <td><img src="docs/screens/03-parte.png" width="190" alt="Parte con traslado firmado y código de golpes que entra en vigor a medianoche"></td>
     <td><img src="docs/screens/04-resultados.png" width="190" alt="Informe de turno con aciertos, tiempo y acceso a la revisión de decisiones"></td>
@@ -51,9 +57,10 @@ godot --headless --path . --script tests/test_advanced_ui.gd
 godot --headless --path . --script tests/test_desk.gd
 godot --headless --path . --script tests/test_music.gd
 godot --headless --path . --script tests/test_replay.gd
+godot --headless --path . --script tests/test_blackout.gd
 ```
 
-Las pruebas comprueban los 24 casos, la firma, el corte 23:59 / 00:00 / 00:01, 360 listas de repetición balanceadas y reproducibles, la migración del guardado, el bucle de partida y la separación entre marcas y práctica. Para capturar los mismos estados con un Godot gráfico, usa `godot --path . --script tools/capture.gd -- /ruta/absoluta/de/capturas`. El script envía clics al viewport, permite decidir desde el parte abierto y recorre dos turnos completos. Para comprobar que puedes superar una repetición leyendo solo las pistas en pantalla, usa `godot --path . --script tools/verify_replay.gd`. Para medir la música y los golpes en la mezcla con el juego abierto, ejecuta `godot --path . --script tools/verify_score.gd` con un dispositivo de audio activo. Las cuatro pistas están incluidas y reproducen en bucle sin conexión. Puedes regenerarlas con `python3 tools/compose_score.py` (NumPy y FFmpeg con libvorbis; sin muestras externas). Para regenerar los sprites originales (solo edición de arte), ejecuta `python3 tools/render_art.py` con Pillow y DejaVu Sans Mono instalados.
+Las pruebas comprueban el coste de las decisiones en Apagón, los 24 casos clásicos, la firma, el corte 23:59 / 00:00 / 00:01, 360 listas de repetición balanceadas y reproducibles, la migración del guardado, el bucle de partida y la separación entre marcas y práctica. Para capturar los mismos estados con un Godot gráfico, usa `godot --path . --script tools/capture.gd -- /ruta/absoluta/de/capturas`. El script envía clics al viewport, permite decidir desde el parte abierto y recorre dos turnos completos. Para jugar la ruta de rescate y la derrota con clics de prueba, usa `godot --path . --script tools/verify_blackout.gd`. Para comprobar que puedes superar una repetición leyendo solo las pistas en pantalla, usa `godot --path . --script tools/verify_replay.gd`. Para medir la música y los golpes en la mezcla con el juego abierto, ejecuta `godot --path . --script tools/verify_score.gd` con un dispositivo de audio activo. Las cuatro pistas están incluidas y reproducen en bucle sin conexión. Puedes regenerarlas con `python3 tools/compose_score.py` (NumPy y FFmpeg con libvorbis; sin muestras externas). Para regenerar los sprites originales (solo edición de arte), ejecuta `python3 tools/render_art.py` con Pillow y DejaVu Sans Mono instalados.
 
 ## iPhone y App Store
 

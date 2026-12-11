@@ -2,6 +2,7 @@ extends Control
 
 const Shift = preload("res://game/shift.gd")
 const Record = preload("res://game/record.gd")
+const BlackoutRun = preload("res://game/blackout.gd")
 const Music = preload("res://game/music.gd")
 const C_INK := Color("#221c21")
 const PAPER := Color("#d8bf8c")
@@ -15,6 +16,7 @@ const RED := Color("#80434a")
 const PLAIN := Color("#55434a")
 
 var shift := Shift.new()
+var blackout := BlackoutRun.new()
 var record := Record.DEFAULT.duplicate(true)
 var save_path := Record.PATH
 var state := "title"
@@ -63,7 +65,8 @@ func _sync_music() -> void:
 	var cue := "lobby"
 	match state:
 		"pause": cue = ""
-		"report","review": cue = "report"
+		"report","review","blackout_report": cue = "report"
+		"blackout","blackout_feedback","blackout_brief": cue = "midnight"
 		"arrival","inspect","ledger","feedback":
 			cue = "midnight" if shift.protocol == 2 or (not practice and remaining <= 25.0) else "desk"
 	music.switch_to(cue)
@@ -165,12 +168,133 @@ func _title() -> void:
 	_sprite("exterior", Vector2(0,-95))
 	_panel(Rect2(264,0,68,20), Color("#1c1e28"))
 	_panel(Rect2(0,462,390,382), C_INK)
-	_label("ShiftTitle", "Elige un turno", Rect2(24,472,350,39), 22, AMBER, HORIZONTAL_ALIGNMENT_LEFT, true)
-	_shift_tab("Start", 0, 526, func():_launch(0))
-	_shift_tab("Shift1", 1, 596, func():_brief(1))
-	_shift_tab("Shift2", 2, 666, func():_brief(2))
+	_button("BlackoutStart", "APAGÓN  /  RESCATE", Rect2(20,471,350,56), _blackout_brief, RED)
+	_label("ShiftTitle","TURNOS DE RECEPCIÓN",Rect2(24,532,350,20),12,MUTED)
+	_shift_tab("Start", 0, 554, func():_launch(0))
+	_shift_tab("Shift1", 1, 616, func():_brief(1))
+	_shift_tab("Shift2", 2, 678, func():_brief(2))
 	_button("Practice", "Práctica: sí" if practice else "Práctica: no", Rect2(20,758,168,50), _toggle_practice, GREEN if practice else PLAIN)
 	_button("Settings", "Ajustes", Rect2(215,758,155,50), _settings)
+
+func _blackout_brief() -> void:
+	_reset("blackout_brief")
+	_header("Apagón")
+	_sprite("cab",Vector2(0,74))
+	_panel(Rect2(0,74,390,314),Color("#1a171b99"))
+	_panel(Rect2(20,389,350,285),PAPER)
+	_panel(Rect2(20,389,350,47),Color("#b4976b"))
+	_label("BlackoutGoal","Saca a cuatro con vida",Rect2(36,392,318,38),20,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_label("BlackoutPremise","La alarma está muda. Hay huéspedes atrapados en el ascensor. No todos son personas.",Rect2(36,448,318,60),15,TYPE)
+	_label("BlackoutRules","Si se apaga el espejo, el intercom puede identificar dos voces. La escalera exterior es segura, pero solo abre una vez.",Rect2(36,514,318,90),15,TYPE)
+	_label("BlackoutLimit","Dos intrusos dentro y el vestíbulo cae.",Rect2(36,612,318,41),14,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_button("BlackoutBegin","Tomar el control",Rect2(20,694,350,56),_begin_blackout,GREEN)
+	_button("BlackoutBack","Volver",Rect2(20,763,350,47),_title)
+
+func _begin_blackout() -> void:
+	blackout = BlackoutRun.new()
+	_blackout_play()
+
+func _blackout_play() -> void:
+	_reset("blackout_feedback" if blackout.submitted else "blackout")
+	_header("Apagón")
+	_button("Pause","Ⅱ",Rect2(328,12,48,47),_blackout_pause)
+	var g := blackout.current()
+	_sprite("cab",Vector2(0,74))
+	if g.signal in ["live","hand"]:
+		_sprite("reflection-%d" % g.sprite,Vector2(228,184))
+	if g.signal == "hand":
+		_sprite("mirror-hand",Vector2(228,184))
+	_sprite("guest-%d" % g.sprite,Vector2(80,188)).name = "BlackoutActor"
+	if g.signal == "dark":
+		_panel(Rect2(225,181,64,138),Color("#25232c"))
+		for i in range(7):
+			_panel(Rect2(225,184+i*19,64,2),Color("#39313a"))
+	# A breach changes the room for the rest of the run. No flashes required.
+	if blackout.breaches:
+		_panel(Rect2(0,74,390,293),Color("#701e294b"))
+	_panel(Rect2(0,362,390,84),Color("#3a292e"))
+	_label("BlackoutGuest",g.name,Rect2(20,369,346,25),16,AMBER,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_label("BlackoutLine","«"+g.line+"»",Rect2(20,394,346,44),16,LIGHT)
+	for i in range(3):
+		_panel(Rect2(20+118*i,458,113,36),Color("#37292f"))
+	_label("Rescues","A salvo %d" % blackout.rescued,Rect2(27,459,98,33),13,LIGHT)
+	_label("Breaches","Brechas %d/2" % blackout.breaches,Rect2(145,459,100,33),13,AMBER if blackout.breaches else LIGHT)
+	_label("IncidentNo","Caso %d/%d" % [blackout.index+1,BlackoutRun.INCIDENTS.size()],Rect2(264,459,100,33),13,LIGHT)
+	_panel(Rect2(20,510,350,97),PAPER)
+	var message: String = g.detail
+	if blackout.certified:
+		message = "Intercom: el guardia reconoció su voz. Es de los nuestros." if g.real else "Intercom: la voz sale del ascensor aun con el micrófono desconectado."
+	if blackout.submitted:
+		message = blackout.verdict
+	_label("RescueEvidence",message,Rect2(34,514,323,89),16,TYPE)
+	if blackout.submitted:
+		_button("BlackoutNext","Siguiente persona",Rect2(20,694,350,61),_blackout_next)
+	else:
+		var intercom := _button("VerifyVoice","Intercom · %d" % blackout.charges,Rect2(20,623,168,49),_blackout_probe)
+		intercom.disabled = not blackout.can_verify()
+		var stairs := _button("Stairs","Escalera · %d" % int(blackout.escape_open),Rect2(201,623,169,49),func():_blackout_decide("stairs"))
+		stairs.disabled = not blackout.escape_open
+		_button("Seal","Denegar",Rect2(20,694,168,61),func():_blackout_decide("deny"),RED)
+		_button("Rescue","Abrir",Rect2(201,694,169,61),func():_blackout_decide("open"),GREEN)
+
+func _blackout_probe() -> void:
+	if blackout.verify():
+		_blackout_play()
+
+func _blackout_decide(action: String) -> void:
+	if blackout.decide(action):
+		_blackout_play()
+		var actor := get_node_or_null("BlackoutActor") as TextureRect
+		if actor:
+			if record.motion and DisplayServer.get_name() != "headless":
+				var retreat := Vector2(-51,4) if action=="stairs" else (Vector2(7,32) if action=="open" else Vector2(0,-14))
+				door_motion = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+				door_motion.tween_property(actor,"position",actor.position+retreat,.27)
+				door_motion.tween_property(actor,"modulate:a",.21,.30)
+			else:
+				actor.modulate.a = .21
+
+func _blackout_next() -> void:
+	blackout.advance()
+	if blackout.finished():
+		_blackout_report()
+	else:
+		_blackout_play()
+
+func _blackout_pause() -> void:
+	if state not in ["blackout","blackout_feedback"]:
+		return
+	_reset("pause")
+	_header("Apagón en pausa")
+	_button("Resume","Continuar rescate",Rect2(40,458,310,64),_blackout_play,GREEN)
+	_button("Exit","Volver a recepción",Rect2(40,551,310,60),_title)
+
+func _blackout_report() -> void:
+	_reset("blackout_report")
+	_header("Fin del apagón")
+	_sprite("cab",Vector2(0,74))
+	_panel(Rect2(0,74,390,291),Color("#1a171b93"))
+	_panel(Rect2(20,403,350,237),PAPER)
+	var mark := ""
+	var note := ""
+	match blackout.ending():
+		"clean":
+			mark = "Salieron todos"
+			note = "El guardia abre la puerta a la policía. Dentro no encuentran a nadie que no deba estar."
+		"survived":
+			mark = "Amaneció"
+			note = "Los huéspedes que sacaste esperan en la acera. La luz vuelve al hotel."
+		"breach":
+			mark = "Cayó el vestíbulo"
+			note = "Al segundo intruso saltaron los cierres. El ascensor ya no se detiene en tu planta."
+		_:
+			mark = "Quedaron dentro"
+			note = "El vestíbulo aguantó, pero no sacaste a cuatro. La cabina se pierde bajo recepción."
+	_label("BlackoutEnding",mark,Rect2(36,416,318,48),23,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_label("BlackoutResult","%d a salvo  /  %d brechas" % [blackout.rescued,blackout.breaches],Rect2(36,474,318,34),16,TYPE)
+	_label("BlackoutReport",note,Rect2(36,517,318,105),16,TYPE)
+	_button("BlackoutAgain","Volver al apagón",Rect2(20,670,350,58),_begin_blackout,GREEN)
+	_button("Reception","Recepción",Rect2(20,745,350,53),_title)
 
 func _shift_tab(key: String, protocol: int, y: int, action: Callable) -> void:
 	var book: Dictionary = Shift.PROTOCOLS[protocol]
@@ -519,6 +643,9 @@ func _cycle_case(delta: int) -> void:
 	_review_case()
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and state in ["blackout","blackout_feedback"]:
+		music.silence_now()
+		call_deferred("_blackout_pause")
 	if what == NOTIFICATION_APPLICATION_PAUSED and state in ["arrival","inspect","ledger","feedback"]:
 		audio_player.stop()
 		music.silence_now()
