@@ -488,7 +488,7 @@ func _report() -> void:
 				break
 		note = "%s\n%s" % [entry.name,entry.reason]
 	_label("ReportNote",note,Rect2(33,427,304,172),15,TYPE)
-	_button("Replay","Repetir turno",Rect2(20,655,350,56),_start,GREEN)
+	_button("Replay","Otra ronda",Rect2(20,655,350,56),_start,GREEN)
 	if not shift.results.is_empty():
 		_button("Review","Revisar decisiones",Rect2(20,726,182,52),_open_review).add_theme_font_size_override("font_size",14)
 	_button("Reception","Recepción",Rect2(228 if not shift.results.is_empty() else 20,726,142 if not shift.results.is_empty() else 350,52),_title)

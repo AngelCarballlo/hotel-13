@@ -45,14 +45,25 @@ const AMENDMENTS := [
 	],
 ]
 
+# Cases are authored by clue, then assigned to different people and room papers.
+# The opening two in the midnight deck straddle the rule change. The rest can move.
+const REPLAY_CLUES := [
+	["clear","clear","clear","clear","wrong_room","empty","wrong_knocks","hand"],
+	["signed","signed","clear","unsigned_original","unsigned_claim","signed_original","empty","wrong_knocks"],
+	["clear","signed","clear","signed","old_code","hand","empty","unsigned_claim"],
+]
+const ARRIVALS := [-1,0,1,3,4,6,8,11]
+
 var index := 0
 var score := 0
 var results: Array[Dictionary] = []
 var submitted := false
 var protocol := 0
 var roster := [0,1,2,3,4,5,6,7]
+var replay_cases: Array[Dictionary] = []
 
 func start() -> void:
+	replay_cases.clear()
 	roster = [0,1,2,3,4,5,6,7]
 	index = 0
 	score = 0
@@ -67,16 +78,45 @@ func select_shift(which: int) -> bool:
 	return true
 
 func seed_roster(seed: int) -> void:
-	# Keep the examples first, and keep the midnight queue chronological.
-	if not seed or protocol == 2 or index != 0 or submitted:
+	if not seed or index != 0 or submitted:
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	for tail in range(roster.size()-1,2,-1):
-		var other := rng.randi_range(2,tail)
-		var swap: int = roster[tail]
-		roster[tail] = roster[other]
-		roster[other] = swap
+	var rooms := range(1,14)
+	var clues: Array = REPLAY_CLUES[protocol].duplicate()
+	_shuffle(roster,rng)
+	_shuffle(rooms,rng)
+	_shuffle(clues,rng,2 if protocol == 2 else 0)
+	var transfer_room := 8
+	var rotation := rng.randi_range(1,3) if protocol == 2 else 0
+	replay_cases.clear()
+	for i in range(GUESTS.size()):
+		var sprite: int = roster[i]
+		var code := (rotation + rng.randi_range(0,1)) % 3 + 1 if rotation else rng.randi_range(1,3)
+		var room: int = rooms[i]
+		var expected := rotation if rotation and ARRIVALS[i]>=0 else code
+		var g := {"name":GUESTS[sprite].name,"sprite":sprite,"room":room,"claim":room,
+			"party":1,"shadows":1,"hand":false,"knocks":code,"heard":expected,
+			"move":0,"signed":false,"arrival":ARRIVALS[i],"rotation":rotation}
+		match clues[i]:
+			"signed","signed_original","unsigned_original","unsigned_claim":
+				g.move = rooms[transfer_room]
+				transfer_room += 1
+				g.signed = clues[i] in ["signed","signed_original"]
+				g.claim = g.move if clues[i] in ["signed","unsigned_claim"] else room
+			"wrong_room": g.claim = rooms[(i+1)%GUESTS.size()]
+			"wrong_knocks": g.heard = expected % 3 + 1
+			"old_code": g.heard = code
+			"empty": g.shadows = 0
+			"hand": g.hand = true
+		replay_cases.append(g)
+
+func _shuffle(items: Array, rng: RandomNumberGenerator, first := 0) -> void:
+	for tail in range(items.size()-1,first,-1):
+		var other := rng.randi_range(first,tail)
+		var item: Variant = items[tail]
+		items[tail] = items[other]
+		items[other] = item
 
 func case_count() -> int:
 	return GUESTS.size()
@@ -87,6 +127,8 @@ func practice_limit(practice: bool) -> int:
 func current() -> Dictionary:
 	if finished():
 		return {}
+	if not replay_cases.is_empty():
+		return replay_cases[index].duplicate()
 	var sprite: int = roster[index]
 	var g: Dictionary = GUESTS[sprite].duplicate()
 	g.merge({"move":0,"signed":false,"arrival":-1,"rotation":0,"sprite":sprite})

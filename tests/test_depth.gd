@@ -62,10 +62,11 @@ func _initialize() -> void:
 			var order := []
 			for _i in range(8):
 				order.append(s.current().sprite)
-				var verdict: Dictionary = s.decide(true)
-				check(verdict.expected_admit == verdicts[1][s.current().sprite], "reordered cases retain identity and rules")
+				var case: Dictionary = s.current()
+				check(case.name == Rule.GUESTS[case.sprite].name, "new dossiers keep their portrait identity")
+				s.decide(true)
 				s.advance()
-			check(order.size() == 8 and order[0] == 0 and order[1] == 1, "keeps onboarding cases before shuffling")
+			check(order.size() == 8, "one full deck after first contact")
 			orders.append(order)
 		check(orders[0] == orders[1] and orders[0] != orders[2], "roster order is reproducible and varies by seed")
 	var p := "user://hotel13-depth.json"

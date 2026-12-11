@@ -46,7 +46,7 @@ func _run() -> void:
 	check(game.has_node("Replay") and (game.get_node_or_null("FinalScore") as Label).text == "8 / 8", "full touch-button path ends with correct final score")
 	if game.has_node("Replay"):
 		(game.get_node("Replay") as Button).pressed.emit()
-	check(game.has_node("Admit") and (game.get_node_or_null("GuestTop") as Label).text == "Elena Vidal", "replay restarts at guest one")
+	check(game.has_node("Admit") and game.shift.index == 0 and not game.shift.replay_cases.is_empty(), "replay restarts at guest one with a new deck")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.save_path))
 	if failures == 0:
 		print("PASS: title, full shift, inspection, pause, report, replay")
