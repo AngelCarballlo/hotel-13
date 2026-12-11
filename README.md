@@ -2,7 +2,7 @@
 
 <img src="art/icon.png" width="144" alt="Icono: puertas de ascensor con el indicador del piso 13">
 
-Trabajas de noche en un hotel. Compara a quien aparece en el ascensor con la reserva y el parte. Si cuadra, abres. Si hay una discrepancia, deniegas la entrada. Un huésped que pide una habitación distinta no siempre miente: puede haber un cambio firmado.
+Trabajas de noche en un hotel. Compara a quien aparece en el ascensor con la reserva y el parte. Si cuadra, abres. Si hay una discrepancia, deniegas la entrada. Un huésped que pide una habitación distinta no siempre miente: puede haber un cambio firmado. Cambia de Reserva a Espejo o Parte con un toque y decide desde la pista que estás mirando, sin volver atrás.
 
 ## Tres turnos, 24 casos
 
@@ -32,6 +32,8 @@ Capturas de partidas reales en Godot para escritorio, a 390 × 844. No son captu
   </tr>
 </table>
 
+[Ver el espejo abierto en el mostrador](docs/screens/03-inspeccion.png).
+
 ## Ejecutar y probar
 
 Abre `project.godot` con **Godot 4.7.2** y pulsa **F5**. El juego usa GDScript, sprites originales y escalado por vecino más cercano. No hay dependencias externas para jugar. Usa ratón, pantalla táctil o Tab e Intro.
@@ -46,9 +48,10 @@ godot --headless --path . --script tests/test_shift.gd
 godot --headless --path . --script tests/test_depth.gd
 godot --headless --path . --script tests/test_ui.gd
 godot --headless --path . --script tests/test_advanced_ui.gd
+godot --headless --path . --script tests/test_desk.gd
 ```
 
-Las pruebas comprueban los 24 casos, la firma, el corte 23:59 / 00:00 / 00:01, el orden reproducible de repetición, la migración del guardado, el bucle de partida y la separación entre marcas y práctica. Para capturar los mismos estados con un Godot gráfico, usa `godot --path . --script tools/capture.gd -- /ruta/absoluta/de/capturas`. El script envía clics al viewport y recorre dos turnos completos. Para regenerar los sprites originales (solo edición de arte), ejecuta `python3 tools/render_art.py` con Pillow y DejaVu Sans Mono instalados.
+Las pruebas comprueban los 24 casos, la firma, el corte 23:59 / 00:00 / 00:01, el orden reproducible de repetición, la migración del guardado, el bucle de partida y la separación entre marcas y práctica. Para capturar los mismos estados con un Godot gráfico, usa `godot --path . --script tools/capture.gd -- /ruta/absoluta/de/capturas`. El script envía clics al viewport, permite decidir desde el parte abierto y recorre dos turnos completos. Para regenerar los sprites originales (solo edición de arte), ejecuta `python3 tools/render_art.py` con Pillow y DejaVu Sans Mono instalados.
 
 ## iPhone y App Store
 

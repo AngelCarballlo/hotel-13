@@ -60,7 +60,16 @@ func _run() -> void:
 		await capture("motion-%02d.png" % n)
 	await create_timer(.30).timeout
 	await capture("02-reserva.png")
-	for answer in ["Admit","Admit","Deny","Deny","Admit","Deny","Deny","Admit"]:
+	await click("Inspect")
+	await capture("03-inspeccion.png")
+	await click("Ledger")
+	if not game.has_node("LedgerTransfer") or not game.has_node("Admit"):
+		printerr("One-touch mirror to ledger failed")
+		quit(1)
+		return
+	await click("Admit")
+	await click("Next")
+	for answer in ["Admit","Deny","Deny","Admit","Deny","Deny","Admit"]:
 		await click(answer)
 		await click("Next")
 	if game.shift.score != 8:
@@ -75,8 +84,9 @@ func _run() -> void:
 		await click(answer)
 		await click("Next")
 	await click("Ledger")
+	await create_timer(.25).timeout
 	await capture("03-parte.png")
-	await click("Close")
+	# Decide directly from the open midnight ledger; no trip back to the reservation.
 	for answer in ["Deny","Admit","Deny","Deny"]:
 		await create_timer(2.4).timeout
 		await click(answer)
@@ -86,5 +96,5 @@ func _run() -> void:
 		quit(1)
 		return
 	await capture("04-resultados.png")
-	print("PASS: sent viewport clicks, completed Relevo and Medianoche, captured four actual game states and live door frames")
+	print("PASS: sent viewport clicks, swapped evidence and ruled without closing it, completed Relevo and Medianoche, captured five actual game states and live door frames")
 	quit(1 if failure else 0)

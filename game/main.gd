@@ -28,6 +28,7 @@ var clock: Label
 var door_motion: Tween
 var audio_player: AudioStreamPlayer
 var artwork: Dictionary = {}
+var document_nodes: Array[Node] = []
 var font := SystemFont.new()
 var focused_font := SystemFont.new()
 
@@ -57,6 +58,7 @@ func _reset(next: String) -> void:
 		door_motion.kill()
 	state = next
 	clock = null
+	document_nodes.clear()
 	for n in get_children():
 		if n != audio_player:
 			remove_child(n)
@@ -245,7 +247,7 @@ func _doors() -> void:
 	var lhs := _panel(Rect2(84,166,110,196), Color("#55434e"))
 	var rhs := _panel(Rect2(194,166,110,196), Color("#55434e"))
 	var seam := _panel(Rect2(192,166,3,196), Color("#b48364"))
-	door_motion = create_tween().set_parallel(true)
+	door_motion = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT).set_parallel(true)
 	door_motion.tween_property(lhs,"size:x",0.0,.22)
 	door_motion.tween_property(rhs,"position:x",304.0,.22)
 	door_motion.tween_property(rhs,"size:x",0.0,.22)
@@ -257,91 +259,112 @@ func _doors() -> void:
 					item.queue_free()
 	)
 
-func _write_slip(g: Dictionary, feedback := "") -> void:
+func _desk() -> void:
 	_panel(Rect2(0,439,390,345), Color("#57433e"))
 	for y in [459,491,530,571,627,663,728]:
 		_panel(Rect2(0,y,390,2), Color("#5e493f"))
-	_panel(Rect2(25,462,341,199), DARK)
-	_panel(Rect2(20,458,341,198), PAPER)
-	_panel(Rect2(20,458,341,40), Color("#b4976b"))
-	_label("SlipTitle","Reserva", Rect2(36,460,200,34), 21, TYPE, HORIZONTAL_ALIGNMENT_LEFT, true)
-	_label("SlipNo","N.º %03d" % (24+shift.index), Rect2(220,461,125,34), 14, TYPE, HORIZONTAL_ALIGNMENT_RIGHT)
-	_label("GuestName",str(g.name), Rect2(36,503,302,33), 23, TYPE, HORIZONTAL_ALIGNMENT_LEFT, true)
-	_panel(Rect2(36,540,308,2), Color("#a98f66"))
-	_label("RoomTitle","Habitación",Rect2(36,547,133,25), 14, TYPE)
-	_label("PartyTitle","Huéspedes",Rect2(211,547,133,25), 14, TYPE)
-	_label("Room", "%02d" % g.room, Rect2(36,563,120,36), 25, TYPE, HORIZONTAL_ALIGNMENT_LEFT, true)
-	_label("Party", str(g.party), Rect2(211,563,122,36), 25, TYPE, HORIZONTAL_ALIGNMENT_LEFT, true)
-	if feedback.is_empty():
-		_label("ExpectedKnocks","Pase de reserva: " + _knock_count(g.knocks), Rect2(36,597,308,17), 12, TYPE)
-		if shift.protocol:
-			_button("Inspect","Espejo",Rect2(27,615,99,47),_inspect)
-			_button("Knocks","Golpes: %d" % g.heard,Rect2(138,615,110,47),_hear).add_theme_font_size_override("font_size",15)
-			_button("Ledger","Parte",Rect2(260,615,94,47),_ledger,Color("#795746"))
-		else:
-			_button("Inspect","Ver espejo",Rect2(27,615,154,47),_inspect)
-			_button("Knocks","Oír: " + _knock_count(g.heard),Rect2(205,615,149,47),_hear)
-	else:
-		_panel(Rect2(23,542,334,112), PAPER)
-		_label("Verdict",feedback, Rect2(34,548,309,96), 15, TYPE)
 	_footer()
+
+func _paper(key: String, title: String, note := "") -> void:
+	_panel(Rect2(24,458,348,157), DARK)
+	_panel(Rect2(20,454,348,157), PAPER)
+	_panel(Rect2(20,454,348,35), Color("#b4976b"))
+	_label(key,title,Rect2(34,455,212,32),18,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	if not note.is_empty():
+		_label("SlipNo",note,Rect2(219,456,131,31),13,TYPE,HORIZONTAL_ALIGNMENT_RIGHT)
+
+func _write_slip(g: Dictionary) -> void:
+	_paper("SlipTitle","Reserva","N.º %03d" % (24+shift.index))
+	_label("GuestName",str(g.name),Rect2(34,491,313,28),21,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_panel(Rect2(34,522,312,2),Color("#a98f66"))
+	_label("RoomTitle","Habitación",Rect2(34,528,133,20),13,TYPE)
+	_label("PartyTitle","Huéspedes",Rect2(207,528,133,20),13,TYPE)
+	_label("Room","%02d" % g.room,Rect2(34,546,120,31),24,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_label("Party",str(g.party),Rect2(207,546,122,31),24,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_label("ExpectedKnocks","Pase de reserva: " + _knock_count(g.knocks),Rect2(34,581,312,20),13,TYPE)
 
 func _arrival(motion := false) -> void:
 	_reset("arrival")
 	_header("Hotel 13" if not shift.protocol else Shift.PROTOCOLS[shift.protocol].name,true)
 	var guest := shift.current()
 	_cab(guest)
-	_write_slip(guest)
+	_desk()
+	var advanced := shift.protocol != 0
+	_desk_tab("Close","Reserva",Rect2(20,624,82 if advanced else 101,46),"arrival")
+	_desk_tab("Inspect","Espejo",Rect2(108 if advanced else 132,624,78 if advanced else 103,46),"inspect")
+	if advanced:
+		_desk_tab("Ledger","Parte",Rect2(192,624,71,46),"ledger")
+	var knocks := _button("Knocks","Golpes: %d" % guest.heard,Rect2(270 if advanced else 248,624,100 if advanced else 122,46),_hear)
+	knocks.add_theme_font_size_override("font_size",13)
 	_button("Deny","Denegar", Rect2(20,694,169,61), func():_decide(false), RED)
 	_button("Admit","Abrir", Rect2(201,694,169,61), func():_decide(true), GREEN)
+	_open_document("arrival")
 	if motion and record.motion and DisplayServer.get_name() != "headless":
 		_doors()
 
-func _inspect() -> void:
+func _desk_tab(key: String, title: String, rect: Rect2, tab: String) -> void:
+	var button := _button(key,title,rect,_open_document.bind(tab))
+	button.add_theme_font_size_override("font_size",13)
+	button.toggle_mode = true
+	var selected := StyleBoxFlat.new()
+	selected.bg_color = Color("#77604e")
+	selected.border_color = AMBER
+	selected.set_border_width_all(2)
+	selected.border_width_top = 4
+	button.add_theme_stylebox_override("pressed",selected)
+	button.add_theme_stylebox_override("hover_pressed",selected)
+
+func _open_document(tab: String) -> void:
+	if state not in ["arrival","inspect","ledger"]:
+		return
+	for pair in [["Close","arrival"],["Inspect","inspect"],["Ledger","ledger"]]:
+		var button := get_node_or_null(pair[0]) as Button
+		if button:
+			button.set_pressed_no_signal(tab == pair[1])
+	if tab == state and not document_nodes.is_empty():
+		return
+	state = tab
+	for n in document_nodes:
+		remove_child(n)
+		n.queue_free()
+	document_nodes.clear()
+	var start := get_child_count()
 	var guest := shift.current()
-	_reset("inspect")
-	_header("Inspección", true)
-	_cab(guest)
-	_panel(Rect2(20,456,350,206), DARK)
-	_panel(Rect2(16,451,350,206), PAPER)
-	_panel(Rect2(16,451,350,35), Color("#b4976b"))
-	_label("EvidenceTitle","El espejo",Rect2(34,454,300,29),17,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
-	_panel(Rect2(33,490,93,158), Color("#4f5c5b"))
+	match tab:
+		"inspect": _draw_inspection(guest)
+		"ledger": _draw_ledger(guest)
+		_: _write_slip(guest)
+	for i in range(start,get_child_count()):
+		document_nodes.append(get_child(i))
+
+func _draw_inspection(guest: Dictionary) -> void:
+	_paper("EvidenceTitle","El espejo")
+	_panel(Rect2(33,494,69,111), Color("#876f56"))
+	_panel(Rect2(35,496,65,108), Color("#4f5c5b"))
 	if guest.shadows:
-		_sprite("reflection-%d" % guest.sprite,Vector2(34,491), 2)
+		_sprite("reflection-%d" % guest.sprite,Vector2(37,476),2)
 	if guest.hand:
-		_sprite("mirror-hand",Vector2(34,491),2)
+		_sprite("mirror-hand",Vector2(37,476),2)
 	var detail := "Se refleja una figura. Sus manos quedan por debajo del marco."
 	if guest.hand:
-		detail = "Se refleja una figura. Junto al marco hay una mano alzada. El huésped mantiene las manos abajo."
+		detail = "El huésped tiene las manos abajo. Junto al marco se refleja una mano alzada."
 	elif guest.shadows == 0:
 		detail = "Se distingue la cabina, pero el espejo no muestra ninguna figura."
-	_label("Evidence",detail,Rect2(139,493,209,127),15,TYPE)
-	_label("Reference", "Reserva: %d huésped" % guest.party, Rect2(139,621,212,30), 13, TYPE)
-	_button("Close","Volver al mostrador", Rect2(20,696,350,58), func():_arrival())
-	_footer()
+	_label("Evidence",detail,Rect2(116,494,231,76),14,TYPE)
+	_label("Reference","Reserva: %d huésped" % guest.party,Rect2(116,575,231,23),12,TYPE)
 
-func _ledger() -> void:
-	var g := shift.current()
-	_reset("ledger")
-	_header("Parte del hotel",true)
-	_cab(g)
-	_panel(Rect2(16,451,358,211),DARK)
-	_panel(Rect2(19,447,351,211),PAPER)
-	_panel(Rect2(19,447,351,32),Color("#b4976b"))
-	_label("LedgerTitle","Cambios anotados",Rect2(33,451,304,25),16,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+func _draw_ledger(g: Dictionary) -> void:
+	_paper("LedgerTitle","Cambios anotados")
 	var transfer := "No consta cambio de habitación."
 	if g.move:
 		transfer = "De la %02d a la %02d.\n%s" % [g.room,g.move,"Firma: N. Vidal" if g.signed else "Sin firma"]
-	_label("LedgerTransfer",transfer,Rect2(33,487,317,57),17,TYPE)
-	_panel(Rect2(34,548,312,2),Color("#a98f66"))
+	_label("LedgerTransfer",transfer,Rect2(34,493,310,47),16,TYPE)
+	_panel(Rect2(34,545,312,2),Color("#a98f66"))
 	if g.rotation:
-		_label("LedgerRotation","Desde las 00:00: " + _knock_count(g.rotation) + ".",Rect2(33,555,314,43),17,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
-		_label("LedgerHint","Llegó a las " + _arrival_time(g.arrival),Rect2(33,604,314,35),14,TYPE)
+		_label("LedgerRotation","Desde las 00:00: " + _knock_count(g.rotation) + ".",Rect2(34,550,314,26),15,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+		_label("LedgerHint","Llegó a las " + _arrival_time(g.arrival),Rect2(34,579,314,21),13,TYPE)
 	else:
-		_label("LedgerHint","Solo cuentan los traslados firmados.",Rect2(33,567,314,68),14,TYPE)
-	_button("Close","Volver al mostrador",Rect2(20,696,350,58),func():_arrival())
-	_footer()
+		_label("LedgerHint","Solo cuentan los traslados firmados.",Rect2(34,554,314,39),13,TYPE)
 
 func _hear() -> void:
 	if not bool(record.sound):
@@ -365,7 +388,7 @@ func _hear() -> void:
 	audio_player.play()
 
 func _decide(admit: bool) -> void:
-	if state != "arrival":
+	if state not in ["arrival","inspect","ledger"]:
 		return
 	var verdict := shift.decide(admit)
 	if verdict.is_empty():
@@ -379,7 +402,9 @@ func _resume_feedback() -> void:
 	_header("Decisión", true)
 	_cab(guest)
 	var outcome := "Correcto" if verdict.correct else ("Debías abrir" if verdict.expected_admit else "Debías denegar")
-	_write_slip(guest, "%s. %s" % [outcome, verdict.reason])
+	_desk()
+	_paper("SlipTitle","Resolución")
+	_label("Verdict","%s. %s" % [outcome, verdict.reason],Rect2(34,501,310,95),15,TYPE)
 	_button("Next","Continuar", Rect2(20,694,350,61), _next, GREEN if verdict.correct else RED)
 
 func _next() -> void:
@@ -397,14 +422,11 @@ func _pause() -> void:
 	_header("Turno en pausa")
 	_label("PauseText","El tiempo se ha detenido.",Rect2(27,280,336,70),18,MUTED,HORIZONTAL_ALIGNMENT_CENTER)
 	_button("Resume","Continuar turno", Rect2(40,458,310,64), func():
-		if return_to == "inspect":
-			_inspect()
-		elif return_to == "feedback":
+		if return_to == "feedback":
 			_resume_feedback()
-		elif return_to == "ledger":
-			_ledger()
 		else:
-			_arrival(), GREEN)
+			_arrival()
+			_open_document(return_to), GREEN)
 	_button("Exit","Volver a recepción", Rect2(40,551,310,60), _title)
 
 func _report() -> void:
