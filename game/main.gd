@@ -14,10 +14,15 @@ const RED := Color("#80434a")
 const PLAIN := Color("#55434a")
 
 var shift := Shift.new()
-var record := Record.DEFAULT.duplicate()
+var record := Record.DEFAULT.duplicate(true)
 var save_path := Record.PATH
 var state := "title"
 var remaining := 120.0
+var practice := false
+var rating_changed := false
+var selected_shift := 0
+var attempts := [0,0,0]
+var review_index := 0
 var report_saved := false
 var clock: Label
 var door_motion: Tween
@@ -37,7 +42,7 @@ func _ready() -> void:
 	_title()
 
 func _process(delta: float) -> void:
-	if state != "arrival" and state != "inspect" and state != "feedback":
+	if practice or state not in ["arrival","inspect","ledger","feedback"]:
 		return
 	remaining = maxf(0.0, remaining - delta)
 	if is_instance_valid(clock):
@@ -128,9 +133,9 @@ func _header(value: String, details: bool = false) -> void:
 	_panel(Rect2(0,70,390,4), Color("#141418"))
 	_label("TitleLine", value, Rect2(22,16,233,42), 22, AMBER, HORIZONTAL_ALIGNMENT_LEFT, true)
 	if details:
-		clock = _label("Clock", "02:00", Rect2(247,18,70,38), 16, AMBER, HORIZONTAL_ALIGNMENT_CENTER, true)
+		clock = _label("Clock", "", Rect2(220,18,101,38), 16, AMBER, HORIZONTAL_ALIGNMENT_RIGHT, true)
 		_button("Pause", "Ⅱ", Rect2(328,12,48,47), _pause)
-		clock.text = "%02d:%02d" % [floori(ceili(remaining) / 60.0), ceili(remaining) % 60]
+		clock.text = "Sin reloj" if practice else "%02d:%02d" % [floori(ceili(remaining) / 60.0), ceili(remaining) % 60]
 
 func _footer() -> void:
 	_panel(Rect2(0,784,390,60), Color("#282125"))
@@ -139,36 +144,102 @@ func _footer() -> void:
 
 func _title() -> void:
 	_reset("title")
-	_sprite("exterior", Vector2.ZERO)
-	_label("ShiftTitle", "Turno de noche", Rect2(25,612,340,44), 24, AMBER, HORIZONTAL_ALIGNMENT_CENTER, true)
-	_button("Start", "Empezar turno", Rect2(48,677,294,56), _start, GREEN)
-	_button("Sound", "Sonido: sí" if record.sound else "Sonido: no", Rect2(80,755,230,46), _toggle_sound)
+	_sprite("exterior", Vector2(0,-95))
+	_panel(Rect2(264,0,68,20), Color("#1c1e28"))
+	_panel(Rect2(0,462,390,382), C_INK)
+	_label("ShiftTitle", "Elige un turno", Rect2(24,472,350,39), 22, AMBER, HORIZONTAL_ALIGNMENT_LEFT, true)
+	_shift_tab("Start", 0, 526, func():_launch(0))
+	_shift_tab("Shift1", 1, 596, func():_brief(1))
+	_shift_tab("Shift2", 2, 666, func():_brief(2))
+	_button("Practice", "Práctica: sí" if practice else "Práctica: no", Rect2(20,758,168,50), _toggle_practice, GREEN if practice else PLAIN)
+	_button("Settings", "Ajustes", Rect2(215,758,155,50), _settings)
+
+func _shift_tab(key: String, protocol: int, y: int, action: Callable) -> void:
+	var book: Dictionary = Shift.PROTOCOLS[protocol]
+	var slot: Dictionary = record.slots[protocol]
+	var current_mark := "—" if slot.seconds == -1 and slot.best == 0 else "%d/8" % slot.best
+	var tab := _button(key,"%02d  %s" % [protocol+1,book.name], Rect2(20,y,350,57), action, GREEN if protocol == 0 else PLAIN)
+	tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	for style in ["normal","hover","pressed","focus"]:
+		(tab.get_theme_stylebox(style) as StyleBoxFlat).content_margin_left = 14
+	_label("TabMode%d" % protocol,book.difficulty,Rect2(242,y+5,110,24),13,LIGHT,HORIZONTAL_ALIGNMENT_RIGHT)
+	_label("TabBest%d" % protocol,current_mark,Rect2(244,y+29,108,21),12,MUTED,HORIZONTAL_ALIGNMENT_RIGHT)
+
+func _toggle_practice() -> void:
+	practice = not practice
+	_title()
+
+func _settings() -> void:
+	_reset("settings")
+	_header("Ajustes")
+	_button("Sound", "Sonido: sí" if record.sound else "Sonido: no", Rect2(37,254,316,61), _toggle_sound)
+	_button("Motion","Animación: sí" if record.motion else "Animación: no", Rect2(37,343,316,61), _toggle_motion)
+	_label("SettingsNote","Las pistas de sonido tienen texto. Desactiva la animación si prefieres evitar el movimiento de las puertas.",Rect2(37,442,316,113),16,MUTED)
+	_button("Back","Volver", Rect2(37,661,316,64),_title)
 
 func _toggle_sound() -> void:
 	record.sound = not record.sound
 	audio_player.stop()
 	Record.write(save_path, record)
-	_title()
+	_settings()
+
+func _toggle_motion() -> void:
+	record.motion = not record.motion
+	Record.write(save_path,record)
+	_settings()
+
+func _brief(protocol: int) -> void:
+	selected_shift = protocol
+	var book: Dictionary = Shift.PROTOCOLS[protocol]
+	_reset("brief")
+	_header("Parte de turno")
+	_panel(Rect2(18,165,351,403), DARK)
+	_panel(Rect2(23,161,346,403), PAPER)
+	_label("ProtocolHeading", book.name, Rect2(42,184,302,63), 28,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_panel(Rect2(42,258,300,2),Color("#ac8f67"))
+	var note: String = book.brief
+	if protocol == 2:
+		note += "\n\nLos cambios de habitación del relevo siguen contando, pero solo si están firmados."
+	_label("ProtocolBrief",note,Rect2(42,267,300,204),18,TYPE)
+	_label("ProtocolMode","Práctica sin reloj" if practice else "Turno con reloj",Rect2(42,495,304,42),15,TYPE)
+	_button("BeginShift","Entrar a recepción", Rect2(20,628,350,62),_start,GREEN)
+	_button("PickOther","Elegir otro turno", Rect2(46,726,298,58),_title)
+
+func _launch(protocol: int) -> void:
+	selected_shift = protocol
+	_start()
 
 func _start() -> void:
-	shift.start()
+	shift.select_shift(selected_shift)
+	if attempts[selected_shift] or record.slots[selected_shift].seconds >= 0:
+		shift.seed_roster(record.shifts + attempts[selected_shift] + selected_shift + 1)
+	attempts[selected_shift] += 1
 	report_saved = false
-	remaining = 120.0
+	rating_changed = false
+	remaining = float(shift.practice_limit(practice))
 	_arrival(true)
 
 func _cab(g: Dictionary) -> void:
 	_sprite("cab", Vector2(0,74))
 	if g.shadows:
-		_sprite("reflection-%d" % shift.index, Vector2(228,184))
+		_sprite("reflection-%d" % g.sprite, Vector2(228,184))
 	if g.hand:
 		_sprite("mirror-hand", Vector2(228,184))
-	_sprite("guest-%d" % shift.index, Vector2(80,188))
+	_sprite("guest-%d" % g.sprite, Vector2(80,188))
 	_panel(Rect2(0,362,390,15), Color("#17171b"))
 	_panel(Rect2(0,364,390,4), Color("#a17861"))
 	_panel(Rect2(0,376,390,60), Color("#4b3536"))
 	_panel(Rect2(0,435,390,4), Color("#30252c"))
-	_label("GuestTop", str(g.name), Rect2(19,378,350,27), 15, AMBER, HORIZONTAL_ALIGNMENT_LEFT, true)
+	_label("GuestTop", str(g.name), Rect2(19,378,221,27), 15, AMBER, HORIZONTAL_ALIGNMENT_LEFT, true)
+	if shift.protocol == 2:
+		_label("ArrivalTime", "Llegó " + _arrival_time(g.arrival), Rect2(231,377,135,28), 14, AMBER, HORIZONTAL_ALIGNMENT_RIGHT, true)
 	_label("GuestQuote", "«Mi habitación es la %02d.»" % g.claim, Rect2(19,404,350,29), 17, LIGHT)
+
+func _knock_count(n: int) -> String:
+	return "%d golpe%s" % [n,"" if n == 1 else "s"]
+
+func _arrival_time(offset: int) -> String:
+	return "23:%02d" % (60 + offset) if offset < 0 else "00:%02d" % offset
 
 func _doors() -> void:
 	var lhs := _panel(Rect2(84,166,110,196), Color("#55434e"))
@@ -202,23 +273,28 @@ func _write_slip(g: Dictionary, feedback := "") -> void:
 	_label("Room", "%02d" % g.room, Rect2(36,563,120,36), 25, TYPE, HORIZONTAL_ALIGNMENT_LEFT, true)
 	_label("Party", str(g.party), Rect2(211,563,122,36), 25, TYPE, HORIZONTAL_ALIGNMENT_LEFT, true)
 	if feedback.is_empty():
-		_label("ExpectedKnocks","Pase: %d golpes" % g.knocks, Rect2(36,597,308,17), 12, TYPE)
-		_button("Inspect","Ver espejo", Rect2(27,615,154,47), _inspect)
-		_button("Knocks","Oír: %d golpes" % g.heard, Rect2(205,615,149,47), _hear)
+		_label("ExpectedKnocks","Pase de reserva: " + _knock_count(g.knocks), Rect2(36,597,308,17), 12, TYPE)
+		if shift.protocol:
+			_button("Inspect","Espejo",Rect2(27,615,99,47),_inspect)
+			_button("Knocks","Golpes: %d" % g.heard,Rect2(138,615,110,47),_hear).add_theme_font_size_override("font_size",15)
+			_button("Ledger","Parte",Rect2(260,615,94,47),_ledger,Color("#795746"))
+		else:
+			_button("Inspect","Ver espejo",Rect2(27,615,154,47),_inspect)
+			_button("Knocks","Oír: " + _knock_count(g.heard),Rect2(205,615,149,47),_hear)
 	else:
-		_panel(Rect2(23,587,334,67), PAPER)
-		_label("Verdict",feedback, Rect2(34,589,309,59), 13, TYPE)
+		_panel(Rect2(23,542,334,112), PAPER)
+		_label("Verdict",feedback, Rect2(34,548,309,96), 15, TYPE)
 	_footer()
 
 func _arrival(motion := false) -> void:
 	_reset("arrival")
-	_header("Hotel 13", true)
+	_header("Hotel 13" if not shift.protocol else Shift.PROTOCOLS[shift.protocol].name,true)
 	var guest := shift.current()
 	_cab(guest)
 	_write_slip(guest)
 	_button("Deny","Denegar", Rect2(20,694,169,61), func():_decide(false), RED)
 	_button("Admit","Abrir", Rect2(201,694,169,61), func():_decide(true), GREEN)
-	if motion and DisplayServer.get_name() != "headless":
+	if motion and record.motion and DisplayServer.get_name() != "headless":
 		_doors()
 
 func _inspect() -> void:
@@ -232,7 +308,7 @@ func _inspect() -> void:
 	_label("EvidenceTitle","El espejo",Rect2(34,454,300,29),17,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
 	_panel(Rect2(33,490,93,158), Color("#4f5c5b"))
 	if guest.shadows:
-		_sprite("reflection-%d" % shift.index,Vector2(34,491), 2)
+		_sprite("reflection-%d" % guest.sprite,Vector2(34,491), 2)
 	if guest.hand:
 		_sprite("mirror-hand",Vector2(34,491),2)
 	var detail := "Se refleja una figura. Sus manos quedan por debajo del marco."
@@ -243,6 +319,28 @@ func _inspect() -> void:
 	_label("Evidence",detail,Rect2(139,493,209,127),15,TYPE)
 	_label("Reference", "Reserva: %d huésped" % guest.party, Rect2(139,621,212,30), 13, TYPE)
 	_button("Close","Volver al mostrador", Rect2(20,696,350,58), func():_arrival())
+	_footer()
+
+func _ledger() -> void:
+	var g := shift.current()
+	_reset("ledger")
+	_header("Parte del hotel",true)
+	_cab(g)
+	_panel(Rect2(16,451,358,211),DARK)
+	_panel(Rect2(19,447,351,211),PAPER)
+	_panel(Rect2(19,447,351,32),Color("#b4976b"))
+	_label("LedgerTitle","Cambios anotados",Rect2(33,451,304,25),16,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	var transfer := "No consta cambio de habitación."
+	if g.move:
+		transfer = "De la %02d a la %02d.\n%s" % [g.room,g.move,"Firma: N. Vidal" if g.signed else "Sin firma"]
+	_label("LedgerTransfer",transfer,Rect2(33,487,317,57),17,TYPE)
+	_panel(Rect2(34,548,312,2),Color("#a98f66"))
+	if g.rotation:
+		_label("LedgerRotation","Desde las 00:00: " + _knock_count(g.rotation) + ".",Rect2(33,555,314,43),17,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+		_label("LedgerHint","Llegó a las " + _arrival_time(g.arrival),Rect2(33,604,314,35),14,TYPE)
+	else:
+		_label("LedgerHint","Solo cuentan los traslados firmados.",Rect2(33,567,314,68),14,TYPE)
+	_button("Close","Volver al mostrador",Rect2(20,696,350,58),func():_arrival())
 	_footer()
 
 func _hear() -> void:
@@ -280,13 +378,13 @@ func _resume_feedback() -> void:
 	var guest := shift.current()
 	_header("Decisión", true)
 	_cab(guest)
-	var outcome := "Correcto" if verdict.correct else "No encajaba"
+	var outcome := "Correcto" if verdict.correct else ("Debías abrir" if verdict.expected_admit else "Debías denegar")
 	_write_slip(guest, "%s. %s" % [outcome, verdict.reason])
 	_button("Next","Continuar", Rect2(20,694,350,61), _next, GREEN if verdict.correct else RED)
 
 func _next() -> void:
 	shift.advance()
-	if shift.finished() or remaining <= 0:
+	if shift.finished() or (not practice and remaining <= 0):
 		if not shift.finished():
 			shift.expire()
 		_report()
@@ -303,15 +401,18 @@ func _pause() -> void:
 			_inspect()
 		elif return_to == "feedback":
 			_resume_feedback()
+		elif return_to == "ledger":
+			_ledger()
 		else:
 			_arrival(), GREEN)
 	_button("Exit","Volver a recepción", Rect2(40,551,310,60), _title)
 
 func _report() -> void:
 	if not report_saved:
-		record.best = maxi(record.best, shift.score)
-		record.shifts = mini(2147483647, record.shifts + 1)
-		Record.write(save_path,record)
+		if not practice:
+			var elapsed := ceili(float(shift.practice_limit(false)) - remaining)
+			rating_changed = Record.track(record,shift.protocol,shift.score,elapsed,false)
+			Record.write(save_path,record)
 		report_saved = true
 	_reset("report")
 	_header("Fin del turno")
@@ -328,7 +429,13 @@ func _report() -> void:
 	_panel(Rect2(15,220,350,44), Color("#aa8b64"))
 	_label("ReportTitle","Parte de recepción", Rect2(33,225,314,35),18,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
 	_label("FinalScore","%d / 8" % shift.score, Rect2(33,280,300,74),52,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
-	_label("Decisions","Aciertos | Récord: %d" % record.best, Rect2(33,358,308,44),16,TYPE)
+	var slot: Dictionary = record.slots[shift.protocol]
+	var rank := "Mejor: %d/8" % slot.best
+	if slot.seconds >= 0:
+		rank += " en %ds" % slot.seconds
+	var mode := "Práctica · no puntúa" if practice else ("Nueva marca" if rating_changed else "Aciertos")
+	_label("Decisions",mode,Rect2(33,354,308,37),16,TYPE)
+	_label("BestOfShift",rank,Rect2(33,389,308,27),13,TYPE)
 	_panel(Rect2(33,415,304,2), Color("#ac8f67"))
 	var note := "No llegaste a tomar ninguna decisión."
 	if not shift.results.is_empty():
@@ -338,10 +445,37 @@ func _report() -> void:
 				entry = recent
 				break
 		note = "%s\n%s" % [entry.name,entry.reason]
-	_label("ReportNote",note,Rect2(33,424,304,188),15,TYPE)
-	_button("Replay","Repetir turno",Rect2(20,668,350,62),_start,GREEN)
-	_button("Reception","Volver a recepción",Rect2(63,754,264,52),_title)
+	_label("ReportNote",note,Rect2(33,427,304,172),15,TYPE)
+	_button("Replay","Repetir turno",Rect2(20,655,350,56),_start,GREEN)
+	if not shift.results.is_empty():
+		_button("Review","Revisar decisiones",Rect2(20,726,182,52),_open_review).add_theme_font_size_override("font_size",14)
+	_button("Reception","Recepción",Rect2(228 if not shift.results.is_empty() else 20,726,142 if not shift.results.is_empty() else 350,52),_title)
+
+func _open_review() -> void:
+	review_index = 0
+	_review_case()
+
+func _review_case() -> void:
+	_reset("review")
+	_header("Libro de turno")
+	var case: Dictionary = shift.results[review_index]
+	_panel(Rect2(19,178,353,422),DARK)
+	_panel(Rect2(23,174,346,421),PAPER)
+	_label("CaseIndex","Caso %02d / %02d" % [review_index+1,shift.results.size()],Rect2(41,193,307,37),15,TYPE)
+	_label("CaseName",case.name,Rect2(41,231,304,51),25,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_panel(Rect2(41,294,304,2),Color("#ac8f67"))
+	var picked := "Abrir" if case.admit else "Denegar"
+	var expected := "Abrir" if case.expected_admit else "Denegar"
+	_label("CaseVerdict","Decidiste: " + picked + "\nCorrecto: " + expected,Rect2(41,306,304,93),16,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
+	_label("CaseReason",case.reason,Rect2(41,417,304,145),16,TYPE)
+	_button("PrevCase","Anterior",Rect2(20,639,167,55),func():_cycle_case(-1)).disabled = review_index == 0
+	_button("NextCase","Siguiente",Rect2(203,639,167,55),func():_cycle_case(1)).disabled = review_index+1 == shift.results.size()
+	_button("BackReport","Volver al informe",Rect2(20,724,350,56),_report)
+
+func _cycle_case(delta: int) -> void:
+	review_index = clampi(review_index + delta,0,shift.results.size()-1)
+	_review_case()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED and (state == "arrival" or state == "inspect" or state == "feedback"):
+	if what == NOTIFICATION_APPLICATION_PAUSED and state in ["arrival","inspect","ledger","feedback"]:
 		call_deferred("_pause")

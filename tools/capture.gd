@@ -6,18 +6,34 @@ const Main = preload("res://game/main.tscn")
 
 var destination: String
 var game: Node
+var failure := false
 
 func _initialize() -> void:
 	call_deferred("_run")
 
-func press(key: String) -> void:
-	(game.get_node(key) as Button).pressed.emit()
+func click(key: String) -> void:
+	var target := game.get_node_or_null(key) as Button
+	if not target or target.disabled:
+		failure = true
+		printerr("Capture cannot click ",key," in ",game.state)
+		quit(1)
+		return
+	var position := target.get_global_rect().get_center()
+	for down in [true,false]:
+		var button := InputEventMouseButton.new()
+		button.button_index = MOUSE_BUTTON_LEFT
+		button.position = position
+		button.global_position = position
+		button.pressed = down
+		root.push_input(button,true)
+		await process_frame
 
 func capture(file: String) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var rendered := root.get_texture().get_image()
 	if rendered == null or rendered.is_empty() or rendered.save_png(destination.path_join(file)) != OK:
+		failure = true
 		printerr("Capture failed: ", file)
 		quit(1)
 
@@ -34,26 +50,41 @@ func _run() -> void:
 	destination = args[0]
 	DirAccess.make_dir_recursive_absolute(destination)
 	game = Main.instantiate()
-	game.save_path = "user://hotel13-capture.json"
+	game.save_path = "user://hotel13-capture-v2.json"
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.save_path))
 	root.add_child(game)
 	await capture("01-entrada.png")
-	press("Start")
-	await create_timer(.30).timeout
-	press("Admit")
-	press("Next")
+	await click("Shift1")
+	await click("BeginShift")
 	for n in range(10):
 		await capture("motion-%02d.png" % n)
 	await create_timer(.30).timeout
 	await capture("02-reserva.png")
-	press("Inspect")
-	await capture("03-inspeccion.png")
-	press("Close")
-	press("Deny")
-	press("Next")
-	for answer in ["Deny","Admit","Deny","Deny","Deny","Admit"]:
-		press(answer)
-		press("Next")
+	for answer in ["Admit","Admit","Deny","Deny","Admit","Deny","Deny","Admit"]:
+		await click(answer)
+		await click("Next")
+	if game.shift.score != 8:
+		printerr("Relevo capture path was not scored 8/8")
+		quit(1)
+		return
+	await click("Reception")
+	await click("Shift2")
+	await click("BeginShift")
+	for answer in ["Admit","Admit","Deny","Deny"]:
+		await create_timer(2.4).timeout
+		await click(answer)
+		await click("Next")
+	await click("Ledger")
+	await capture("03-parte.png")
+	await click("Close")
+	for answer in ["Deny","Admit","Deny","Deny"]:
+		await create_timer(2.4).timeout
+		await click(answer)
+		await click("Next")
+	if game.shift.score != 7:
+		printerr("Medianoche capture path was not scored 7/8")
+		quit(1)
+		return
 	await capture("04-resultados.png")
-	print("PASS: captured four actual game states and live door frames")
-	quit(0)
+	print("PASS: sent viewport clicks, completed Relevo and Medianoche, captured four actual game states and live door frames")
+	quit(1 if failure else 0)

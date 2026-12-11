@@ -18,6 +18,7 @@ func _run() -> void:
 	var packed := load("res://game/main.tscn") as PackedScene
 	var game := packed.instantiate()
 	game.save_path = "user://hotel13-ui-test.json"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.save_path))
 	root.add_child(game)
 	await process_frame
 	var start := game.get_node_or_null("Start") as Button
@@ -46,6 +47,7 @@ func _run() -> void:
 	if game.has_node("Replay"):
 		(game.get_node("Replay") as Button).pressed.emit()
 	check(game.has_node("Admit") and (game.get_node_or_null("GuestTop") as Label).text == "Elena Vidal", "replay restarts at guest one")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.save_path))
 	if failures == 0:
 		print("PASS: title, full shift, inspection, pause, report, replay")
 	quit(1 if failures else 0)
