@@ -2,10 +2,10 @@ extends Node
 ## Four sparse stereo beds, phase-linked so that a pressure change keeps time.
 
 const TRACKS := {
-	"lobby": preload("res://art/score/lobby.ogg"),
-	"desk": preload("res://art/score/desk.ogg"),
-	"midnight": preload("res://art/score/midnight.ogg"),
-	"report": preload("res://art/score/report.ogg"),
+	"lobby": "res://art/score/lobby.ogg",
+	"desk": "res://art/score/desk.ogg",
+	"midnight": "res://art/score/midnight.ogg",
+	"report": "res://art/score/report.ogg",
 }
 const CROSSFADE := 0.84
 const DUCK := 0.27
@@ -22,9 +22,6 @@ func _ready() -> void:
 	for key: String in TRACKS:
 		var player := AudioStreamPlayer.new()
 		player.name = key.capitalize()
-		var stream: AudioStreamOggVorbis = TRACKS[key]
-		stream.loop = true
-		player.stream = stream
 		player.volume_linear = 0.0
 		add_child(player)
 		channel[key] = player
@@ -43,6 +40,12 @@ func _begin() -> void:
 	if not enabled or cue.is_empty() or DisplayServer.get_name() == "headless":
 		return
 	var player: AudioStreamPlayer = channel[cue]
+	if not player.stream:
+		var stream := load(TRACKS[cue]) as AudioStreamOggVorbis
+		if not stream:
+			return
+		stream.loop = true
+		player.stream = stream
 	if not player.playing:
 		player.play(resume_at)
 
@@ -74,7 +77,10 @@ func _process(delta: float) -> void:
 	for key: String in channel:
 		var player: AudioStreamPlayer = channel[key]
 		var wanted := 1.0 if enabled and cue == key else 0.0
-		var amount := move_toward(float(level[key]),wanted,delta/CROSSFADE)
+		var previous: float = level[key]
+		if wanted==0.0 and previous==0.0 and not player.playing:
+			continue
+		var amount := move_toward(previous,wanted,delta/CROSSFADE)
 		level[key] = amount
 		player.volume_linear = smoothstep(0.0,1.0,amount)*duck_gain
 		if wanted == 0.0 and amount == 0.0 and player.playing:

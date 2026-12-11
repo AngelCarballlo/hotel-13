@@ -46,12 +46,27 @@ var chime := AudioStreamPlayer.new()
 var bell_sample: AudioStreamWAV
 var portraits: Font = ThemeDB.fallback_font
 
+# Render the room to a native-size texture only when a visible tile changes.
+var underlay := SubViewport.new()
+var surface := Node2D.new()
+var last_surface: Array = []
+
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(score)
 	add_child(chime)
-	bell_sample = _bell_sound()
+	underlay.name = "FloorCache"
+	underlay.disable_3d = true
+	underlay.gui_disable_input = true
+	underlay.world_2d = World2D.new()
+	underlay.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(underlay)
+	surface.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	underlay.add_child(surface)
+	surface.draw.connect(_draw_underlay)
+	get_viewport().size_changed.connect(_refresh_underlay)
 	_follow_floor()
+	_refresh_underlay()
 	queue_redraw()
 
 func _follow_floor() -> void:
@@ -65,6 +80,13 @@ func _follow_floor() -> void:
 func _process(dt: float) -> void:
 	if world_dim:
 		return
+	var before_player := view_player
+	var before_enemy := view_enemy
+	var before_notice := notice_for > 0.0
+	var before_step := step_flash > 0.0
+	var before_noise := run.noise_time > 0.0
+	var before_watch := run.visible_watch
+	var before_end := run.end_state
 	motion_clock += dt
 	notice_for = maxf(0,notice_for-dt)
 	step_flash = maxf(0.0,step_flash-dt)
@@ -73,11 +95,36 @@ func _process(dt: float) -> void:
 		_follow_floor()
 	else:
 		var settle := 1.0-exp(-dt*21.0)
-		view_player = view_player.lerp(Vector2(run.player),settle)
-		view_enemy = view_enemy.lerp(Vector2(run.enemy),1.0-exp(-dt*13.0))
-	if seen_event!=run.serial:
+		var player_target := Vector2(run.player)
+		var enemy_target := Vector2(run.enemy)
+		view_player = player_target if view_player.distance_squared_to(player_target)<.000001 else view_player.lerp(player_target,settle)
+		view_enemy = enemy_target if view_enemy.distance_squared_to(enemy_target)<.000001 else view_enemy.lerp(enemy_target,1.0-exp(-dt*13.0))
+	var changed := seen_event!=run.serial
+	if changed:
 		seen_event = run.serial
 		_event(run.event)
+	_refresh_underlay()
+	if changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state:
+		queue_redraw()
+
+func _refresh_underlay() -> void:
+	var logical := get_viewport_rect().size
+	if logical.x<=0.0 or logical.y<=0.0:
+		return
+	# Canvas units can be downscaled on a short handset. The cached layer is
+	# rendered at framebuffer resolution, not baked into a fixed 390×844 image.
+	var physical := Vector2i(get_viewport().get_texture().get_size())
+	if physical.x<=0 or physical.y<=0:
+		physical = Vector2i(logical)
+	var enemy_decoration: Vector2i = run.enemy if run.cell(run.enemy)=="." and posmod(run.enemy.x*17+run.enemy.y*11,23)==0 else Run.NONE
+	var stamp := [logical,physical,run.level,run.player,run.has_key,run.power,run.doors.hash(),run.spent_bells.hash(),enemy_decoration]
+	if stamp==last_surface:
+		return
+	last_surface = stamp
+	if underlay.size != physical:
+		underlay.size = physical
+	surface.queue_redraw()
+	underlay.render_target_update_mode = SubViewport.UPDATE_ONCE
 	queue_redraw()
 
 func _from_screen(p: Vector2) -> Vector2i:
@@ -182,6 +229,8 @@ func _event(key: String) -> void:
 		"bell":
 			_say("Alguien ha oído el timbre",1.4)
 			if not quiet and DisplayServer.get_name()!="headless":
+				if not bell_sample:
+					bell_sample = _bell_sound()
 				chime.stream = bell_sample
 				chime.volume_db = -9.0
 				chime.play()
@@ -203,6 +252,7 @@ func _enable_audio() -> void:
 
 func _toggle_sound() -> void:
 	quiet = not quiet
+	queue_redraw()
 	score.set_enabled(not quiet)
 	if quiet:
 		chime.stop()
@@ -237,9 +287,9 @@ func _notification(what: int) -> void:
 func _at(at: Vector2) -> Vector2:
 	return MAP_CORNER+(at+Vector2(.5,.5))*TILE
 
-func _tile(index: int,position: Vector2,size_ := Vector2(TILE,TILE),tint := Color.WHITE) -> void:
+func _tile(index: int,position: Vector2,size_ := Vector2(TILE,TILE),tint := Color.WHITE,painter: CanvasItem = null) -> void:
 	var src := Rect2(Vector2(float(index%8)*16.0,float(index>>3)*16.0),Vector2(16,16))
-	draw_texture_rect_region(ART,Rect2(position,size_),src,tint)
+	(self if not painter else painter).draw_texture_rect_region(ART,Rect2(position,size_),src,tint)
 
 func _copy(contents: String,position: Vector2,size_: int,tint: Color) -> void:
 	draw_string(portraits,position,contents,HORIZONTAL_ALIGNMENT_LEFT,-1,size_,tint)
@@ -254,7 +304,7 @@ func _glow_color(cell: Vector2i,lit: bool) -> Color:
 	var warmth := Color(1.10,1.03,.82) if lit else (Color(.79,.98,1.04) if run.level==0 else Color(.96,.92,.92))
 	return Color(warmth.r*step,warmth.g*step,warmth.b*step)
 
-func _map() -> void:
+func _room() -> void:
 	for y in range(18):
 		for x in range(13):
 			var at := Vector2i(x,y)
@@ -264,45 +314,47 @@ func _map() -> void:
 			var light := run.is_lit(at)
 			var shade := _glow_color(at,light)
 			if kind=="#":
-				_tile(6+(x*3+y*5)%3,pos,Vector2(TILE,TILE),shade)
+				_tile(6+(x*3+y*5)%3,pos,Vector2(TILE,TILE),shade,surface)
 				var edge := Color("#739181") if light else Color("#4c6b68")
 				if run.cell(at+Vector2i.DOWN)!="#":
-					draw_rect(Rect2(pos+Vector2(0,TILE-3),Vector2(TILE,2)),edge)
+					surface.draw_rect(Rect2(pos+Vector2(0,TILE-3),Vector2(TILE,2)),edge)
 				if run.cell(at+Vector2i.RIGHT)!="#":
-					draw_rect(Rect2(pos+Vector2(TILE-3,0),Vector2(2,TILE)),edge.darkened(.17))
+					surface.draw_rect(Rect2(pos+Vector2(TILE-3,0),Vector2(2,TILE)),edge.darkened(.17))
 				if WALL_ART[run.level].has(at):
-					_tile(WALL_ART[run.level][at],pos,Vector2(TILE,TILE),shade.lightened(.13))
+					_tile(WALL_ART[run.level][at],pos,Vector2(TILE,TILE),shade.lightened(.13),surface)
 				continue
-			var surface := code
+			var floor_code := code
 			if run.level==0:
 				if at.y>=12 and at.x<=5:
-					surface = 30 if (x+y*5)%4==0 else 5
+					floor_code = 30 if (x+y*5)%4==0 else 5
 				elif at.y>=6 and at.x>=7 and code==2:
-					surface = 30
+					floor_code = 30
 			elif (at.y<=5 and at.x<=6) or (at.y>=11 and at.x<=4):
-				surface = 28+(x+y)%2
+				floor_code = 28+(x+y)%2
 			if kind=="C":
-				surface = 4
-			_tile(surface,pos,Vector2(TILE,TILE),shade)
+				floor_code = 4
+			_tile(floor_code,pos,Vector2(TILE,TILE),shade,surface)
 			match kind:
 				"+":
-					_tile(10 if run.doors.has(at) else 9,pos,Vector2(TILE,TILE),shade.lightened(.13))
-				"H": _tile(11,pos,Vector2(TILE,TILE),shade.lightened(.12))
+					_tile(10 if run.doors.has(at) else 9,pos,Vector2(TILE,TILE),shade.lightened(.13),surface)
+				"H": _tile(11,pos,Vector2(TILE,TILE),shade.lightened(.12),surface)
 				"L":
 					for radius: float in [27.0,23.0,19.0,15.0]:
-						draw_circle(_at(Vector2(at)),radius,Color("#fbc97513"))
-					_tile(12,pos,Vector2(TILE,TILE))
+						surface.draw_circle(_at(Vector2(at)),radius,Color("#fbc97513"))
+					_tile(12,pos,Vector2(TILE,TILE),Color.WHITE,surface)
 				"K":
 					if not run.has_key:
-						_tile(13,pos,Vector2(TILE,TILE))
+						_tile(13,pos,Vector2(TILE,TILE),Color.WHITE,surface)
 				"B":
-					_tile(12,pos,Vector2(TILE,TILE),Color("#74776d") if run.spent_bells.has(at) else WARM)
-				"P": _tile(14,pos,Vector2(TILE,TILE),FACE if run.power else HONEY)
+					_tile(12,pos,Vector2(TILE,TILE),Color("#74776d") if run.spent_bells.has(at) else WARM,surface)
+				"P": _tile(14,pos,Vector2(TILE,TILE),FACE if run.power else HONEY,surface)
 				"D","E":
-					_tile(15 if run.action_at(at)=="exit" else 16,pos,Vector2(TILE,TILE))
+					_tile(15 if run.action_at(at)=="exit" else 16,pos,Vector2(TILE,TILE),Color.WHITE,surface)
 				".":
 					if (x*17+y*11)%23==0 and at!=run.player and at!=run.enemy:
-						_tile(31 if run.level==0 and at.y>7 else 25,pos,Vector2(TILE,TILE),shade)
+						_tile(31 if run.level==0 and at.y>7 else 25,pos,Vector2(TILE,TILE),shade,surface)
+
+func _map_motion() -> void:
 	if run.noise_time>0.0 and run.heard_target!=Run.NONE:
 		var ring := 5.0+fposmod(motion_clock*24.0,13.0)
 		draw_arc(_at(Vector2(run.heard_target)),ring,0,TAU,22,Color("#edd080a1") if run.forced_sound else Color("#eb9d6c6b"),1.4)
@@ -346,12 +398,13 @@ func _draw_dpad() -> void:
 		var tint := BLACK if pressed else FACE
 		draw_polyline(PackedVector2Array([center-forward*3.0+side*7.0,center+forward*4.0,center-forward*3.0-side*7.0]),tint,2.7,true)
 
-func _draw() -> void:
+func _draw_underlay() -> void:
 	var offset := _scene_offset()
-	draw_set_transform(offset)
+	var scale_ := Vector2(underlay.size)/get_viewport_rect().size
+	surface.draw_set_transform_matrix(Transform2D(0.0,scale_,0.0,offset*scale_))
 	# Carry the floor into the touch area; the handset no longer sees a dark mat around a game.
 	var bounds := Rect2(-offset,get_viewport_rect().size)
-	draw_rect(bounds,BLACK)
+	surface.draw_rect(bounds,BLACK)
 	var first_column := floori(bounds.position.x/TILE)
 	var last_column := ceili(bounds.end.x/TILE)
 	var first_row := floori((bounds.position.y-MAP_CORNER.y)/TILE)
@@ -362,12 +415,20 @@ func _draw() -> void:
 				continue
 			var tile := 28+posmod(column+row,2) if run.level==1 else posmod(column*7+row*41,4)
 			var coord := MAP_CORNER+Vector2(column,row)*TILE
-			_tile(tile,coord,Vector2(TILE,TILE),Color("#41545a"))
+			_tile(tile,coord,Vector2(TILE,TILE),Color("#41545a"),surface)
+	_room()
+
+func _draw() -> void:
+	var offset := _scene_offset()
+	draw_set_transform(offset)
+	var bounds := Rect2(-offset,get_viewport_rect().size)
+	if is_instance_valid(underlay) and underlay.is_inside_tree():
+		draw_texture_rect(underlay.get_texture(),bounds,false)
 	_copy("HOTEL 13",Vector2(24,59),29,FACE)
 	_copy("0%d  /  %s" % [run.level+1,Run.FLOOR_NAMES[run.level]],Vector2(26,82),14,HONEY)
 	draw_circle(Vector2(353,64),21,Color("#25363d"))
 	_center("×" if quiet else "♪",Vector2(353,71),19,FACE)
-	_map()
+	_map_motion()
 	var goal_text := "Encuentra la llave" if run.level==0 and not run.has_key else ("Sube al vestíbulo" if run.level==0 else ("Devuelve la corriente" if not run.power else "Sal a la calle"))
 	_center(notice if notice_for>0 else ("Fuera de la vista" if run.hiding() else goal_text),Vector2(195,662),15,HONEY)
 	_draw_dpad()
