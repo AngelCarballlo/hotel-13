@@ -33,6 +33,14 @@ func _test() -> void:
 	root.add_child(game)
 	await process_frame
 	var start: Vector2i = game.run.player
+	# Godot's Web input can report an emulated mouse press before its touch.
+	var synthetic := InputEventMouseButton.new()
+	synthetic.device = InputEvent.DEVICE_ID_EMULATION
+	synthetic.button_index = MOUSE_BUTTON_LEFT
+	synthetic.position = Vector2(157,749)
+	synthetic.pressed = true
+	root.push_input(synthetic,true)
+	check(game.run.player==start,"a compatibility mouse event is not a second physical press")
 	finger(Vector2(157,749),true)
 	check(game.run.player==start+Vector2i.RIGHT,"the right arrow moves exactly one tile on press")
 	await create_timer(.48).timeout

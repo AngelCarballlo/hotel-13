@@ -4,7 +4,9 @@ El ascensor dejó de subir. Tú sigues dentro.
 
 **La última noche** reconstruye el juego como una huida de terror en vista cenital. Explora la lavandería y el vestíbulo, recoge la llave de servicio y devuelve la corriente a la persiana. El botones patrulla y acude donde oye pasos. La alfombra amortigua el ruido; los armarios cortan la persecución; las puertas frenan al botones si logras cerrarlas. Un timbre desviado puede comprar el tiempo que necesitas para cruzar un pasillo.
 
-<img src="docs/screens/escape-hero.png" width="236" alt="Pasillo de Hotel 13: el botones alcanza al jugador con la mirada mientras la llave brilla al otro lado."> <img src="docs/screens/escape-lobby.png" width="236" alt="Vestíbulo de Hotel 13 con persiana de calle, puertas y cuadro eléctrico.">
+<img src="docs/screens/escape-hero.webp" width="236" alt="Pasillo de Hotel 13: el botones alcanza al jugador con la mirada mientras la llave brilla al otro lado."> <img src="docs/screens/escape-lobby.webp" width="236" alt="Vestíbulo de Hotel 13 con persiana de calle, puertas y cuadro eléctrico.">
+
+<img src="docs/screens/escape-footsteps.gif" width="236" alt="Durante la partida, el jugador cruza el pasillo con el botones cerca.">
 
 Estas capturas corresponden al juego real en Godot 4.8 a 390 × 844. La primera aventura tiene dos plantas conectadas, una salida, derrota y reinicio; todavía no es una campaña larga.
 

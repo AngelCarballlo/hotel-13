@@ -3,8 +3,9 @@ extends Control
 const Run = preload("res://escape/escape_run.gd")
 const Music = preload("res://game/music.gd")
 const ART: Texture2D = preload("res://escape/hotel-tiles.png")
-const MAP_CORNER := Vector2(26,144)
-const TILE := 26.0
+const DESIGN_SIZE := Vector2(390,844)
+const MAP_CORNER := Vector2(0,102)
+const TILE := 30.0
 const DPAD_CENTER := Vector2(103,745)
 const DPAD_STEP := 54.0
 const DPAD_SIZE := Vector2(49,49)
@@ -97,7 +98,8 @@ func _unwind_input() -> void:
 	step_flash = 0.0
 
 func _input(e: InputEvent) -> void:
-	if world_dim:
+	# Godot can emit its compatibility mouse press before its physical touch on Web.
+	if world_dim or e.device==InputEvent.DEVICE_ID_EMULATION:
 		return
 	if e is InputEventKey and not e.echo and e.pressed:
 		if e.physical_keycode in ARROW_KEYS:
@@ -127,7 +129,11 @@ func _input(e: InputEvent) -> void:
 		_press(e.position)
 		get_viewport().set_input_as_handled()
 
+func _scene_offset() -> Vector2:
+	return (get_viewport_rect().size-DESIGN_SIZE)*.5
+
 func _press(at: Vector2) -> void:
+	at -= _scene_offset()
 	_enable_audio()
 	if Rect2(329,39,48,48).has_point(at):
 		_toggle_sound()
@@ -244,13 +250,11 @@ func _center(contents: String,position: Vector2,size_: int,tint: Color) -> void:
 
 func _glow_color(cell: Vector2i,lit: bool) -> Color:
 	var length := Vector2(cell-run.player).length()
-	var step := clampf(1.02-length*.073,.55,1.0)
-	var warmth := Color(1.09,1.02,.85) if lit else Color(.82,.94,1.03)
+	var step := lerpf(.55,1.04,1.0-smoothstep(1.5,10.5,length))
+	var warmth := Color(1.10,1.03,.82) if lit else (Color(.79,.98,1.04) if run.level==0 else Color(.96,.92,.92))
 	return Color(warmth.r*step,warmth.g*step,warmth.b*step)
 
 func _map() -> void:
-	draw_rect(Rect2(MAP_CORNER-Vector2(6,6),Vector2(TILE*13+12,TILE*18+12)),Color("#30454a"))
-	draw_rect(Rect2(MAP_CORNER-Vector2(3,3),Vector2(TILE*13+6,TILE*18+6)),Color("#182a32"))
 	for y in range(18):
 		for x in range(13):
 			var at := Vector2i(x,y)
@@ -263,17 +267,20 @@ func _map() -> void:
 				_tile(6+(x*3+y*5)%3,pos,Vector2(TILE,TILE),shade)
 				var edge := Color("#739181") if light else Color("#4c6b68")
 				if run.cell(at+Vector2i.DOWN)!="#":
-					draw_rect(Rect2(pos+Vector2(0,23),Vector2(TILE,2)),edge)
+					draw_rect(Rect2(pos+Vector2(0,TILE-3),Vector2(TILE,2)),edge)
 				if run.cell(at+Vector2i.RIGHT)!="#":
-					draw_rect(Rect2(pos+Vector2(23,0),Vector2(2,TILE)),edge.darkened(.17))
+					draw_rect(Rect2(pos+Vector2(TILE-3,0),Vector2(2,TILE)),edge.darkened(.17))
 				if WALL_ART[run.level].has(at):
 					_tile(WALL_ART[run.level][at],pos,Vector2(TILE,TILE),shade.lightened(.13))
 				continue
 			var surface := code
-			if run.level==0 and at.y>=12 and at.x<=5:
-				surface = 5
-			elif run.level==1 and at.y<=5 and at.x<=6:
-				surface = 5
+			if run.level==0:
+				if at.y>=12 and at.x<=5:
+					surface = 30 if (x+y*5)%4==0 else 5
+				elif at.y>=6 and at.x>=7 and code==2:
+					surface = 30
+			elif (at.y<=5 and at.x<=6) or (at.y>=11 and at.x<=4):
+				surface = 28+(x+y)%2
 			if kind=="C":
 				surface = 4
 			_tile(surface,pos,Vector2(TILE,TILE),shade)
@@ -295,7 +302,7 @@ func _map() -> void:
 					_tile(15 if run.action_at(at)=="exit" else 16,pos,Vector2(TILE,TILE))
 				".":
 					if (x*17+y*11)%23==0 and at!=run.player and at!=run.enemy:
-						_tile(25,pos,Vector2(TILE,TILE),shade)
+						_tile(31 if run.level==0 and at.y>7 else 25,pos,Vector2(TILE,TILE),shade)
 	if run.noise_time>0.0 and run.heard_target!=Run.NONE:
 		var ring := 5.0+fposmod(motion_clock*24.0,13.0)
 		draw_arc(_at(Vector2(run.heard_target)),ring,0,TAU,22,Color("#edd080a1") if run.forced_sound else Color("#eb9d6c6b"),1.4)
@@ -307,11 +314,22 @@ func _map() -> void:
 	if run.dist(run.player,run.enemy)<=9:
 		if run.visible_watch:
 			draw_line(ghost,my_center,Color("#de735c73"),2.0)
-		draw_ellipse(ghost+Vector2(0,8),13.0,5.0,Color("#151522"))
-		_tile(22 if run.visible_watch else 21,ghost-Vector2(15,21),Vector2(28,30),Color("#ede1c5"))
-	draw_ellipse(my_center+Vector2(0,7),12.0,5.0,Color("#1a2929"))
-	var sway := -1.0 if view_player.distance_to(Vector2(run.player))>.08 and int(motion_clock*14)%2==0 else 0.0
-	_tile(17+(Run.DIRECTIONS.find(run.facing)+4)%4,my_center-Vector2(13,18)+Vector2(0,sway),Vector2(26,28),Color("#c1d9b3") if run.hiding() else Color.WHITE)
+		var pacing := view_enemy.distance_squared_to(Vector2(run.enemy))>.008
+		var pace_phase := int(motion_clock*8.0)%2
+		var sight := (Run.DIRECTIONS.find(run.enemy_facing)+4)%4
+		var enemy_frame := 40+sight*2+(pace_phase if pacing else 0)
+		var rise := 1.0 if pacing and pace_phase==1 else 0.0
+		draw_ellipse(ghost+Vector2(0,8),13.0-rise,5.0,Color("#151522"))
+		if run.visible_watch:
+			draw_arc(ghost+Vector2(0,8),14.0,0,TAU,24,Color("#e38e6955"),1.0)
+		_tile(enemy_frame,ghost-Vector2(15,21+rise),Vector2(30,31),Color("#ffd7bc") if run.visible_watch else Color("#ede1c5"))
+	var moving := view_player.distance_squared_to(Vector2(run.player))>.007
+	var phase := int(motion_clock*13.0)%2
+	var facing := (Run.DIRECTIONS.find(run.facing)+4)%4
+	var player_frame := 32+facing*2+phase if moving else 17+facing
+	var lift := 1.0 if moving and phase==1 else 0.0
+	draw_ellipse(my_center+Vector2(0,7),12.0-lift,5.0,Color("#1a2929"))
+	_tile(player_frame,my_center-Vector2(13,18+lift),Vector2(26,28),Color("#c1d9b3") if run.hiding() else Color.WHITE)
 	if run.hiding():
 		draw_arc(my_center,13,0,TAU,20,Color("#a1c9a884"),1.0)
 
@@ -329,15 +347,27 @@ func _draw_dpad() -> void:
 		draw_polyline(PackedVector2Array([center-forward*3.0+side*7.0,center+forward*4.0,center-forward*3.0-side*7.0]),tint,2.7,true)
 
 func _draw() -> void:
-	draw_rect(Rect2(0,0,390,844),BLACK)
-	draw_rect(Rect2(12,18,366,807),Color("#24343b"),false,1.0)
-	draw_line(Vector2(27,99),Vector2(363,99),Color("#53645a"),1.0)
-	_copy("HOTEL 13",Vector2(25,77),32,FACE)
-	_copy("0%d  /  %s" % [run.level+1,Run.FLOOR_NAMES[run.level]],Vector2(27,121),14,HONEY)
+	var offset := _scene_offset()
+	draw_set_transform(offset)
+	# Carry the floor into the touch area; the handset no longer sees a dark mat around a game.
+	var bounds := Rect2(-offset,get_viewport_rect().size)
+	draw_rect(bounds,BLACK)
+	var first_column := floori(bounds.position.x/TILE)
+	var last_column := ceili(bounds.end.x/TILE)
+	var first_row := floori((bounds.position.y-MAP_CORNER.y)/TILE)
+	var last_row := ceili((bounds.end.y-MAP_CORNER.y)/TILE)
+	for row in range(first_row,last_row):
+		for column in range(first_column,last_column):
+			if column>=0 and column<13 and row>=0 and row<18:
+				continue
+			var tile := 28+posmod(column+row,2) if run.level==1 else posmod(column*7+row*41,4)
+			var coord := MAP_CORNER+Vector2(column,row)*TILE
+			_tile(tile,coord,Vector2(TILE,TILE),Color("#41545a"))
+	_copy("HOTEL 13",Vector2(24,59),29,FACE)
+	_copy("0%d  /  %s" % [run.level+1,Run.FLOOR_NAMES[run.level]],Vector2(26,82),14,HONEY)
 	draw_circle(Vector2(353,64),21,Color("#25363d"))
 	_center("×" if quiet else "♪",Vector2(353,71),19,FACE)
 	_map()
-	draw_line(Vector2(26,635),Vector2(364,635),Color("#42555a"),1.2)
 	var goal_text := "Encuentra la llave" if run.level==0 and not run.has_key else ("Sube al vestíbulo" if run.level==0 else ("Devuelve la corriente" if not run.power else "Sal a la calle"))
 	_center(notice if notice_for>0 else ("Fuera de la vista" if run.hiding() else goal_text),Vector2(195,662),15,HONEY)
 	_draw_dpad()
@@ -349,7 +379,7 @@ func _draw() -> void:
 	var call: String = {"locked":"Cerrado","key":"Recoger","door":"Abrir","shut":"Cerrar","bell":"Tocar","power":"Subir corriente","exit":"Salir"}.get(action,"Actuar")
 	_center(call,ENTER+Vector2(0,77),13,FACE)
 	if not run.end_state.is_empty():
-		draw_rect(Rect2(0,0,390,844),Color("#0c151acb"))
+		draw_rect(bounds,Color("#0c151acb"))
 		draw_rect(Rect2(37,315,316,230),Color("#27373d"))
 		var win := run.end_state=="escaped"
 		_center("Ya estás fuera" if win else "Te encontró",Vector2(195,388),30,FACE if win else WARM)

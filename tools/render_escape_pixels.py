@@ -3,21 +3,85 @@ from PIL import Image, ImageDraw
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "escape" / "hotel-tiles.png"
-sheet=Image.new("RGBA",(128,64),(0,0,0,0))
-for i in range(32):
+def actor(im, porter, direction, stride, alert=False):
+    """Four hand-drawn directions and two leg states, not full-sprite bobbing."""
+    if direction == 3:
+        im.alpha_composite(actor(Image.new("RGBA",(16,16)),porter,1,stride,alert)
+                           .transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+        return im
+    d=ImageDraw.Draw(im)
+    r=d.rectangle
+    poly=d.polygon
+    side=direction==1
+    rear=direction==0
+    edge="#201e2b" if porter else "#252c30"
+    dark="#4f3945" if porter else "#405b55"
+    coat="#835060" if porter else "#83a68c"
+    highlight="#a76168" if porter else "#b1bd8f"
+    face="#cdc1ab" if porter else "#d6a77a"
+    if side:
+        poly([(5,6),(10,6),(12,9),(11,12),(5,13),(4,9)],fill=edge)
+        poly([(5,8),(10,7),(11,10),(10,12),(5,12)],fill=coat)
+        r((6,7,9,8),highlight)
+        r((6,12,8,14 if stride else 13),dark)
+        r((9,12,10,14 if not stride else 13),edge)
+        r((5 if stride else 6,14,7 if stride else 8,15),edge)
+        r((10 if stride else 9,13,12 if stride else 11,14),dark)
+        r((6,2,11,6),edge)
+        r((8,3,11,5),face)
+        r((11,4,12,4),face)
+        d.point((11,4),fill="#ffe2a3" if alert else "#453736")
+        r((5,1,11,2),highlight)
+        if porter:
+            r((11,9,12,10),"#aa8971")
+            d.point((11,11),fill="#dd8b65")
+        else:
+            r((10,8 if stride else 9,12,9 if stride else 10),highlight)
+            r((12,8 if stride else 9,13,9 if stride else 10),"#efc378")
+    else:
+        poly([(5,6),(10,6),(12,8),(12,11),(10,13),(5,13),(3,11),(3,8)],fill=edge)
+        poly([(5,7),(10,7),(11,8),(11,12),(4,12),(4,8)],fill=coat)
+        r((4,8,6,9),highlight);r((10,9,11,11),dark)
+        r((6,9,9,11),dark)
+        if porter:
+            r((7,8,8,9),"#d0ad78")
+            line=d.line
+            line((7,10,7,12),fill="#b17770")
+        elif rear:
+            r((6,9,9,10),"#61776a");r((6,10,9,11),"#495e59")
+        else:
+            r((7,10,8,10),"#d2ba77")
+        r((5,12,7,14 if stride else 13),dark);r((9,12,11,14 if not stride else 13),dark)
+        r((4,14 if stride else 13,7,15 if stride else 14),edge);r((9,13 if stride else 14,12,14 if stride else 15),edge)
+        r((4,3,11,7),edge);r((5,2,10,3),highlight if not rear else dark)
+        r((5,4,10,6),dark if rear else face)
+        if not rear:
+            d.point((6,5),fill="#ffe2a3" if alert else "#4b453a")
+            d.point((9,5),fill="#ffe2a3" if alert else "#4b453a")
+        if not porter:
+            r((3,9 if stride else 10,4,10 if stride else 11),"#efc378")
+    return im
+
+sheet=Image.new("RGBA",(128,96),(0,0,0,0))
+for i in range(48):
     im=Image.new("RGBA",(16,16),(0,0,0,0))
     d=ImageDraw.Draw(im)
     r=d.rectangle
     line=d.line
+    poly=d.polygon
     if i<4:
-        r((0,0,15,15),["#506461","#49605b","#446059","#57665c"][i])
+        shades=["#55716c","#526961","#566d68","#617268"]
+        r((0,0,15,15),"#415653")
         for yy in (0,8):
-            for xx in (0,8):
-                r((xx,yy,xx+7,yy+7),"#384c48")
-                r((xx+1,yy+1,xx+7,yy+7),["#536860","#566d64","#4f635d","#4b635e"][(i+xx+yy//8)%4])
-                line((xx+2,yy+6,xx+6,yy+6),fill="#58716a")
+            split=(4 if (yy+i)%3==0 else 8)
+            for x1,x2 in ((0,split-1),(split,15)):
+                r((x1,yy+1,x2-1,yy+7),shades[(i+x1+yy//8)%4])
+                line((x1+1,yy+1,x2-2,yy+1),fill="#64796e")
+                d.point((x2-2,yy+6),fill="#4a615b")
         if i==3:
             line((1,2,4,4,4,6,6,7),fill="#3e4c47")
+        if i==1:
+            line((11,9,13,11,12,13,14,15),fill="#425a57")
     elif i in (4,5):
         r((0,0,15,15),"#643b3c" if i==4 else "#514d43")
         for a in range(0,16,2):
@@ -62,19 +126,9 @@ for i in range(32):
         r((2,2,13,14),"#654b48");r((3,3,12,13),"#7e5146");r((4,7,11,8),"#b87d66")
         r((6,4,9,5),"#d5a176");r((6,10,9,12),"#552e35")
     elif i in (17,18,19,20):
-        r((4,3,11,8),"#332e2b");r((5,2,10,3),"#b49866");r((5,4,10,7),"#d6a77a")
-        r((4,7,11,12),"#7d9d86");r((4,8,6,11),"#a3b69a");r((9,8,11,11),"#566c62")
-        r((4,11,11,13),"#394a4a")
-        a=5+(i%2);r((a,13,a+2,15),"#26383e");r((9,12,11,14),"#26383e")
-        d.point((8 if i!=19 else 6,5),fill="#4b453a")
-        r((11 if i%2==1 else 3,9,12 if i%2==1 else 4,10),"#efc378")
+        actor(im,False,i-17,False)
     elif i in (21,22):
-        r((3,1,12,4),"#622f3b");r((4,3,11,9),"#332a3c")
-        r((4,8,11,14),"#a5988d");r((5,8,10,11),"#d3c3a6")
-        r((3,8,4,13),"#6a5a62");r((11,8,12,13),"#655363")
-        r((5,12,10,15),"#3b353e")
-        if i==22:r((5,5,10,7),"#bd624c")
-        d.point((6,6),fill="#ed9364");d.point((9,6),fill="#ed9364")
+        actor(im,True,2,False,i==22)
     elif i==23:
         r((1,3,15,14),"#3a4745");r((2,3,14,6),"#8c8d75");r((3,7,13,13),"#5e6153")
         for x in (5,10):r((x,8,x+1,12),"#394d47")
@@ -90,6 +144,27 @@ for i in range(32):
     elif i==27:
         r((1,4,14,14),"#3a4544");r((2,2,13,5),"#a19a75");r((3,5,12,12),"#74674c")
         for y in (6,9):r((5,y,10,y+1),"#4a443d")
+    elif i in (28,29):
+        r((0,0,15,15),"#4c4a49")
+        for y in range(0,16,4):
+            cut=4+(y*3+5*(i-28))%7
+            r((0,y,cut-1,y+2),"#6d6659")
+            r((cut+1,y,15,y+2),"#66655a")
+            line((1,y+2,cut-1,y+2),fill="#514e48")
+            line((cut+2,y,14,y),fill="#787463")
+    elif i==30:
+        r((0,0,15,15),"#48635e")
+        poly([(0,7),(4,5),(10,5),(15,3),(15,11),(11,10),(4,13),(0,11)],fill="#4c7777")
+        line((0,8,4,7,8,7,12,6,15,6),fill="#5d8581")
+        line((3,10,6,10,9,9,13,10),fill="#577f7b")
+    elif i==31:
+        r((3,3,12,12),"#283f44");r((4,4,11,11),"#6e7770")
+        for y in (5,7,9,11):
+            line((4,y,11,y),fill="#354b4a")
+    elif 32<=i<40:
+        actor(im,False,(i-32)//2,i%2==1)
+    elif 40<=i<48:
+        actor(im,True,(i-40)//2,i%2==1,False)
     sheet.alpha_composite(im,((i%8)*16,(i//8)*16))
 OUT.parent.mkdir(exist_ok=True)
 sheet.save(OUT,optimize=True)
