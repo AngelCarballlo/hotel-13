@@ -17,6 +17,7 @@ const PLAIN := Color("#55434a")
 
 var shift := Shift.new()
 var blackout := BlackoutRun.new()
+var blackout_attempts := 0
 var record := Record.DEFAULT.duplicate(true)
 var save_path := Record.PATH
 var state := "title"
@@ -185,13 +186,16 @@ func _blackout_brief() -> void:
 	_panel(Rect2(20,389,350,47),Color("#b4976b"))
 	_label("BlackoutGoal","Saca a cuatro con vida",Rect2(36,392,318,38),20,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
 	_label("BlackoutPremise","La alarma está muda. Hay huéspedes atrapados en el ascensor. No todos son personas.",Rect2(36,448,318,60),15,TYPE)
-	_label("BlackoutRules","Si se apaga el espejo, el intercom puede identificar dos voces. La escalera exterior es segura, pero solo abre una vez.",Rect2(36,514,318,90),15,TYPE)
+	_label("BlackoutRules","Intercom: dos llamadas. Escalera exterior: un solo uso. Una copia puede calcar la última voz.",Rect2(36,514,318,90),15,TYPE)
 	_label("BlackoutLimit","Dos intrusos dentro y el vestíbulo cae.",Rect2(36,612,318,41),14,TYPE,HORIZONTAL_ALIGNMENT_LEFT,true)
 	_button("BlackoutBegin","Tomar el control",Rect2(20,694,350,56),_begin_blackout,GREEN)
 	_button("BlackoutBack","Volver",Rect2(20,763,350,47),_title)
 
 func _begin_blackout() -> void:
 	blackout = BlackoutRun.new()
+	if blackout_attempts > 0:
+		blackout.prepare_replay(901+blackout_attempts*131)
+	blackout_attempts += 1
 	_blackout_play()
 
 func _blackout_play() -> void:
@@ -226,7 +230,11 @@ func _blackout_play() -> void:
 		message = "Intercom: el guardia reconoció su voz. Es de los nuestros." if g.real else "Intercom: la voz sale del ascensor aun con el micrófono desconectado."
 	if blackout.submitted:
 		message = blackout.verdict
-	_label("RescueEvidence",message,Rect2(34,514,323,89),16,TYPE)
+	var has_transcript: bool = not blackout.submitted and g.signal == "dark" and not blackout.previous_line().is_empty()
+	_label("RescueEvidence",message,Rect2(34,514,323,55 if has_transcript else 89),15 if has_transcript else 16,TYPE)
+	if has_transcript:
+		_panel(Rect2(34,572,314,1),Color("#a98f66"))
+		_label("LastVoice","Anterior: «"+blackout.previous_line()+"»",Rect2(34,574,314,32),12,TYPE)
 	if blackout.submitted:
 		_button("BlackoutNext","Siguiente persona",Rect2(20,694,350,61),_blackout_next)
 	else:

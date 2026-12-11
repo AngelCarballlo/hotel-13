@@ -83,12 +83,36 @@ func _run() -> void:
 	require_(label("BlackoutEnding")=="Salieron todos" and label("BlackoutResult")=="5 a salvo  /  0 brechas","resource route earned clean ending")
 	await capture("03-blackout-ending.png")
 	await click("BlackoutAgain")
-	await choose("Rescue")
-	await choose("Rescue")
-	require_(label("Breaches")=="Brechas 1/2","physical breach persists across cases")
-	await choose("Rescue")
-	await choose("Rescue")
-	await choose("Rescue")
+	var echoes := 0
+	var used_calls := 0
+	for i in range(8):
+		var evidence := label("RescueEvidence")
+		var action := "Seal"
+		if game.has_node("LastVoice"):
+			var quote := label("BlackoutLine")
+			var previous := label("LastVoice").trim_prefix("Anterior: ")
+			if quote == previous:
+				echoes += 1
+				await capture("05-blackout-echo.png")
+			elif not (game.get_node("VerifyVoice") as Button).disabled:
+				await click("VerifyVoice")
+				used_calls += 1
+				action = "Rescue" if "reconoció" in label("RescueEvidence") else "Seal"
+			else:
+				action = "Stairs"
+		elif "mueven a la vez" in evidence:
+			action = "Rescue"
+		await choose(action)
+	require_(echoes==1 and used_calls==2 and label("BlackoutEnding")=="Salieron todos","detected a copied voice by reading transcript and rescued five on replay")
+	await click("BlackoutAgain")
+	var saw_breach := false
+	for i in range(8):
+		if game.has_node("BlackoutEnding"):
+			break
+		await choose("Rescue")
+		if game.has_node("Breaches") and label("Breaches")=="Brechas 1/2":
+			saw_breach = true
+	require_(saw_breach,"physical breach persists across cases")
 	require_(label("BlackoutEnding")=="Cayó el vestíbulo","second intrusion loses before full count")
 	await capture("04-blackout-breach.png")
 	require_(not FileAccess.file_exists(game.save_path),"Apagón did not rewrite classic records")
@@ -96,5 +120,5 @@ func _run() -> void:
 	game.queue_free()
 	await create_timer(.20).timeout
 	if not failures:
-		print("PASS: real pointer click perfect rescue and early lockdown failure, scarce calls, stairs, pause, original records")
+		print("PASS: real pointer click perfect rescues in authored and replay decks, visible echo deduction, early lockdown loss, pause, original records")
 	quit(0 if failures==0 else 1)

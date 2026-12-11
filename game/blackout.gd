@@ -22,6 +22,13 @@ const INCIDENTS := [
 const MAX_BREACHES := 2
 const RESCUE_GOAL := 4
 
+const DARK_LINES := [
+	"La puerta se quedó a medias.",
+	"¿Hay alguien en recepción?",
+	"No puedo ver la salida.",
+]
+
+var incidents: Array = INCIDENTS.duplicate(true)
 var index := 0
 var charges := 2
 var escape_open := true
@@ -32,10 +39,37 @@ var submitted := false
 var verdict := ""
 
 func current() -> Dictionary:
-	return INCIDENTS[index] if index < INCIDENTS.size() else {}
+	return incidents[index].duplicate() if index < incidents.size() else {}
+
+func previous_line() -> String:
+	return str(incidents[index-1].line) if index > 0 else ""
+
+func prepare_replay(seed: int) -> void:
+	if index != 0 or submitted or charges != 2:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	incidents = INCIDENTS.duplicate(true)
+	var impostor := rng.randi_range(0,2)
+	for i in range(3):
+		incidents[[2,4,6][i]].real = i != impostor
+		incidents[[2,4,6][i]].line = DARK_LINES[i]
+	var echo_sprite: int = incidents[1 if rng.randi_range(0,1)==0 else 5].sprite
+	# Keep the first mirror demonstration and rearrange everyone afterwards.
+	for tail in range(incidents.size()-1,1,-1):
+		var other := rng.randi_range(1,tail)
+		var case: Dictionary = incidents[tail]
+		incidents[tail] = incidents[other]
+		incidents[other] = case
+	for i in range(1,incidents.size()):
+		if incidents[i].sprite == echo_sprite:
+			incidents[i].signal = "dark"
+			incidents[i].detail = "El circuito de su espejo no responde."
+			incidents[i].line = incidents[i-1].line
+			break
 
 func finished() -> bool:
-	return breaches >= MAX_BREACHES or index >= INCIDENTS.size()
+	return breaches >= MAX_BREACHES or index >= incidents.size()
 
 func can_verify() -> bool:
 	return not finished() and not submitted and not certified and charges > 0 and current().signal == "dark"
