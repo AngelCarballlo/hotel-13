@@ -10,8 +10,8 @@ Estas capturas corresponden al juego real en Godot 4.8 a 390 × 844. La primera 
 
 ## Controles
 
-- **Táctil:** toca una loseta para caminar o usa el joystick. Toca una puerta, un timbre o el cuadro para acercarte e interactuar. **Actuar** usa el objeto próximo.
-- **Escritorio:** ratón o flechas; espacio o Intro para actuar. El icono de nota musical o **M** silencia música y timbre.
+- **Táctil:** pulsa una flecha de la cruceta para avanzar una casilla. Mantenerla pulsada no repite. También puedes tocar una loseta contigua para dar ese paso. **Actuar** usa el objeto próximo.
+- **Escritorio:** un clic o una pulsación de flecha por casilla; espacio o Intro para actuar. El icono de nota musical o **M** silencia música y timbre.
 - El sonido no es necesario para jugar: el timbre, el ruido y la mirada tienen señales visibles. La música original cambia entre plantas.
 
 ## Probar

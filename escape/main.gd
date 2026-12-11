@@ -5,7 +5,10 @@ const Music = preload("res://game/music.gd")
 const ART: Texture2D = preload("res://escape/hotel-tiles.png")
 const MAP_CORNER := Vector2(26,144)
 const TILE := 26.0
-const STICK := Vector2(98,732)
+const DPAD_CENTER := Vector2(103,745)
+const DPAD_STEP := 54.0
+const DPAD_SIZE := Vector2(49,49)
+const ARROW_KEYS := {KEY_UP: Vector2i.UP, KEY_RIGHT: Vector2i.RIGHT, KEY_DOWN: Vector2i.DOWN, KEY_LEFT: Vector2i.LEFT}
 const ENTER := Vector2(304,732)
 const FACE := Color("#d0d5b9")
 const HONEY := Color("#f5cf82")
@@ -27,12 +30,10 @@ var view_player := Vector2.ZERO
 var view_enemy := Vector2.ZERO
 var previous_level := -1
 var motion_clock := 0.0
-var step_left := 0.0
-var band := Vector2.ZERO
-var touch_id := -2
+var fingers: Dictionary = {}
 var last_touch_msec := -999
-var route: Array[Vector2i] = []
-var requested := Run.NONE
+var pressed_direction := Vector2i.ZERO
+var step_flash := 0.0
 var notice := ""
 var notice_for := 0.0
 var seen_event := -1
@@ -58,38 +59,14 @@ func _follow_floor() -> void:
 	previous_level = run.level
 	if audio_ready:
 		score.switch_to("desk" if run.level==0 else "midnight")
-	route.clear()
-	requested = Run.NONE
+	step_flash = 0.0
 
 func _process(dt: float) -> void:
 	if world_dim:
 		return
 	motion_clock += dt
 	notice_for = maxf(0,notice_for-dt)
-	var held := band
-	if held.length_squared()<.10:
-		held = Input.get_vector("ui_left","ui_right","ui_up","ui_down")
-	if held.length_squared()>.19:
-		_enable_audio()
-		if not route.is_empty():
-			route.clear()
-			requested = Run.NONE
-	if run.end_state.is_empty():
-		step_left -= dt
-		if step_left<=0.0:
-			if held.length_squared()>.19:
-				run.walk(_dir(held))
-				step_left = .136
-			elif not route.is_empty():
-				var next: Vector2i = route.pop_front()
-				if not run.walk(next-run.player):
-					route.clear()
-					requested = Run.NONE
-				step_left = .136
-			elif requested != Run.NONE:
-				var target := requested
-				requested = Run.NONE
-				run.interact(target)
+	step_flash = maxf(0.0,step_flash-dt)
 	run.tick(minf(dt,.10))
 	if run.level != previous_level:
 		_follow_floor()
@@ -102,56 +79,55 @@ func _process(dt: float) -> void:
 		_event(run.event)
 	queue_redraw()
 
-func _dir(v: Vector2) -> Vector2i:
-	return Vector2i(signi(int(signf(v.x))),0) if absf(v.x)>absf(v.y) else Vector2i(0,signi(int(signf(v.y))))
-
 func _from_screen(p: Vector2) -> Vector2i:
 	return Vector2i(floori((p.x-MAP_CORNER.x)/TILE),floori((p.y-MAP_CORNER.y)/TILE))
 
-func _motion(v: Vector2) -> void:
-	band = ((v-STICK)/49.0).limit_length()
+func _pad_point(direction: Vector2i) -> Vector2:
+	return DPAD_CENTER+Vector2(direction)*DPAD_STEP
+
+func _step(direction: Vector2i) -> void:
+	_enable_audio()
+	pressed_direction = direction
+	step_flash = .11
+	run.walk(direction)
+	queue_redraw()
 
 func _unwind_input() -> void:
-	band = Vector2.ZERO
-	touch_id = -2
-	route.clear()
-	requested = Run.NONE
+	fingers.clear()
+	step_flash = 0.0
 
 func _input(e: InputEvent) -> void:
 	if world_dim:
 		return
 	if e is InputEventKey and not e.echo and e.pressed:
-		if e.physical_keycode in [KEY_SPACE,KEY_ENTER]:
+		if e.physical_keycode in ARROW_KEYS:
+			if run.end_state.is_empty():
+				_step(ARROW_KEYS[e.physical_keycode])
+			get_viewport().set_input_as_handled()
+		elif e.physical_keycode in [KEY_SPACE,KEY_ENTER]:
 			_enable_audio()
 			_use()
 			get_viewport().set_input_as_handled()
-		if e.physical_keycode == KEY_M:
+		elif e.physical_keycode == KEY_M:
 			_toggle_sound()
 			get_viewport().set_input_as_handled()
 	elif e is InputEventScreenTouch:
 		last_touch_msec = Time.get_ticks_msec()
-		if e.pressed:
-			_press(e.position,e.index)
-		elif e.index==touch_id:
-			touch_id = -2
-			band = Vector2.ZERO
+		if e.pressed and not e.is_canceled():
+			if not fingers.has(e.index):
+				fingers[e.index] = true
+				_press(e.position)
+		else:
+			fingers.erase(e.index)
 		get_viewport().set_input_as_handled()
 	elif e is InputEventScreenDrag:
 		last_touch_msec = Time.get_ticks_msec()
-		if e.index==touch_id:
-			_motion(e.position)
 		get_viewport().set_input_as_handled()
-	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and Time.get_ticks_msec()-last_touch_msec>200:
-		if e.pressed:
-			_press(e.position,-1)
-		elif touch_id==-1:
-			touch_id = -2
-			band = Vector2.ZERO
+	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and e.pressed and Time.get_ticks_msec()-last_touch_msec>200:
+		_press(e.position)
 		get_viewport().set_input_as_handled()
-	elif e is InputEventMouseMotion and touch_id==-1:
-		_motion(e.position)
 
-func _press(at: Vector2,id: int) -> void:
+func _press(at: Vector2) -> void:
 	_enable_audio()
 	if Rect2(329,39,48,48).has_point(at):
 		_toggle_sound()
@@ -160,13 +136,16 @@ func _press(at: Vector2,id: int) -> void:
 		if Rect2(85,457,220,58).has_point(at):
 			_retry()
 		return
-	if at.distance_to(STICK)<72.0 and touch_id==-2:
-		touch_id = id
-		_motion(at)
-	elif at.distance_to(ENTER)<61.0:
+	for direction: Vector2i in Run.DIRECTIONS:
+		var center := _pad_point(direction)
+		# Give the visible key a few extra pixels of touch area without overlapping its neighbor.
+		if Rect2(center-Vector2(27,27),Vector2(54,54)).has_point(at):
+			_step(direction)
+			return
+	if at.distance_to(ENTER)<61.0:
 		_use()
 	elif Rect2(MAP_CORNER,Vector2(13*TILE,18*TILE)).has_point(at):
-		_approach(_from_screen(at))
+		_touch_tile(_from_screen(at))
 
 func _use() -> void:
 	if not run.end_state.is_empty():
@@ -176,26 +155,13 @@ func _use() -> void:
 	if candidate!=Run.NONE:
 		run.interact(candidate)
 
-func _approach(at: Vector2i) -> void:
-	if run.cell(at)=="#":
-		return
-	var actionable := not run.action_at(at).is_empty()
-	if actionable and run.dist(run.player,at)<=1:
-		route.clear()
-		requested = Run.NONE
+func _touch_tile(at: Vector2i) -> void:
+	# Map taps can act or take one local step, never queue movement off-screen.
+	var adjacent := run.dist(run.player,at)
+	if adjacent<=1 and not run.action_at(at).is_empty():
 		run.interact(at)
-		return
-	requested = Run.NONE
-	if actionable:
-		var best: Array[Vector2i] = []
-		for dir in Run.DIRECTIONS:
-			var option := run.path(run.player,at+dir)
-			if not option.is_empty() and (best.is_empty() or option.size()<best.size()):
-				best = option
-		route = best
-		requested = at if not best.is_empty() else Run.NONE
-	else:
-		route = run.path(run.player,at)
+	elif adjacent==1:
+		_step(at-run.player)
 
 func _retry() -> void:
 	run = Run.new()
@@ -330,9 +296,6 @@ func _map() -> void:
 				".":
 					if (x*17+y*11)%23==0 and at!=run.player and at!=run.enemy:
 						_tile(25,pos,Vector2(TILE,TILE),shade)
-	if not route.is_empty():
-		for i in range(mini(6,route.size())):
-			draw_circle(_at(Vector2(route[i])),1.4,Color("#ddc5a366"))
 	if run.noise_time>0.0 and run.heard_target!=Run.NONE:
 		var ring := 5.0+fposmod(motion_clock*24.0,13.0)
 		draw_arc(_at(Vector2(run.heard_target)),ring,0,TAU,22,Color("#edd080a1") if run.forced_sound else Color("#eb9d6c6b"),1.4)
@@ -352,6 +315,19 @@ func _map() -> void:
 	if run.hiding():
 		draw_arc(my_center,13,0,TAU,20,Color("#a1c9a884"),1.0)
 
+func _draw_dpad() -> void:
+	for direction: Vector2i in Run.DIRECTIONS:
+		var center := _pad_point(direction)
+		var box := Rect2(center-DPAD_SIZE*.5,DPAD_SIZE)
+		var pressed := direction==pressed_direction and step_flash>0.0
+		draw_rect(Rect2(box.position+Vector2(0,3),box.size),Color("#0c171c"))
+		draw_rect(box,Color("#b28d62") if pressed else Color("#26383f"))
+		draw_rect(box, HONEY if pressed else Color("#546e6c"),false,1.3)
+		var forward := Vector2(direction)
+		var side := forward.orthogonal()
+		var tint := BLACK if pressed else FACE
+		draw_polyline(PackedVector2Array([center-forward*3.0+side*7.0,center+forward*4.0,center-forward*3.0-side*7.0]),tint,2.7,true)
+
 func _draw() -> void:
 	draw_rect(Rect2(0,0,390,844),BLACK)
 	draw_rect(Rect2(12,18,366,807),Color("#24343b"),false,1.0)
@@ -364,15 +340,12 @@ func _draw() -> void:
 	draw_line(Vector2(26,635),Vector2(364,635),Color("#42555a"),1.2)
 	var goal_text := "Encuentra la llave" if run.level==0 and not run.has_key else ("Sube al vestíbulo" if run.level==0 else ("Devuelve la corriente" if not run.power else "Sal a la calle"))
 	_center(notice if notice_for>0 else ("Fuera de la vista" if run.hiding() else goal_text),Vector2(195,662),15,HONEY)
-	draw_circle(STICK,54,Color("#26383f"))
-	draw_arc(STICK,54,0,TAU,44,Color("#546e6c"),1.3)
-	draw_circle(STICK+band*32,24,Color("#6a8578"))
+	_draw_dpad()
 	var action := run.action_at(run.nearby())
 	draw_circle(ENTER,54,Color("#b28d62") if not action.is_empty() else Color("#323e43"))
 	draw_arc(ENTER,54,0,TAU,44,HONEY if not action.is_empty() else Color("#687977"),1.3)
 	var picture: int = {"locked":16,"key":13,"door":9,"shut":10,"bell":12,"power":14,"exit":15}.get(action,15)
 	_tile(picture,ENTER-Vector2(18,18),Vector2(36,36),Color.WHITE if not action.is_empty() else Color("#92978a"))
-	_center("Mover",STICK+Vector2(0,77),13,FACE)
 	var call: String = {"locked":"Cerrado","key":"Recoger","door":"Abrir","shut":"Cerrar","bell":"Tocar","power":"Subir corriente","exit":"Salir"}.get(action,"Actuar")
 	_center(call,ENTER+Vector2(0,77),13,FACE)
 	if not run.end_state.is_empty():

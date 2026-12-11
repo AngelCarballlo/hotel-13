@@ -33,14 +33,27 @@ func touch(at: Vector2,index := 0) -> void:
 		await process_frame
 
 func tile(at: Vector2i) -> void:
-	await touch(game._at(Vector2(at)))
-	for i in range(260):
-		await process_frame
+	# Solve the path in the test only. The actual controls receive one press per square.
+	var actionable: bool = not game.run.action_at(at).is_empty()
+	var path: Array[Vector2i] = []
+	if actionable and game.run.dist(game.run.player,at)>1:
+		for direction: Vector2i in game.run.DIRECTIONS:
+			var option: Array[Vector2i] = game.run.path(game.run.player,at+direction)
+			if not option.is_empty() and (path.is_empty() or option.size()<path.size()):
+				path = option
+	elif not actionable:
+		path = game.run.path(game.run.player,at)
+	for next in path:
+		var direction: Vector2i = next-game.run.player
+		if direction not in game.run.DIRECTIONS or not game.run.end_state.is_empty():
+			break
+		await touch(game._pad_point(direction))
 		if tracking_hero and not hero and game.run.end_state.is_empty() and game.run.visible_watch and game.run.dist(game.run.player,game.run.enemy)<=4:
 			hero = true
 			await capture("06-hero.png")
-		if not game.run.end_state.is_empty() or (game.route.is_empty() and game.requested==game.run.NONE):
-			break
+		await create_timer(.103).timeout
+	if actionable and game.run.end_state.is_empty() and game.run.dist(game.run.player,at)<=1:
+		await touch(game._at(Vector2(at)))
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -86,24 +99,20 @@ func _run() -> void:
 	await capture("05-peligro.png")
 	await touch(Vector2(195,485))
 	require_(game.run.level==0 and game.run.end_state.is_empty(),"restart after loss is immediately playable")
-	# A held virtual joystick moves continuously; release outside it must stop.
+	# A held arrow takes one step; dragging off the key never takes another.
 	var begin: Vector2i = game.run.player
-	var drag := InputEventScreenTouch.new()
-	drag.index = 4
-	drag.position = Vector2(59,732)
-	drag.pressed = true
-	root.push_input(drag,true)
-	for i in range(7):
-		await process_frame
-	require_(game.run.player.x<begin.x,"held touch joystick physically moves left")
-	drag.position = Vector2(179,670)
-	drag.pressed = false
-	root.push_input(drag,true)
+	var press := InputEventScreenTouch.new()
+	press.index = 4
+	press.position = game._pad_point(Vector2i.LEFT)
+	press.pressed = true
+	root.push_input(press,true)
+	await create_timer(.46).timeout
+	require_(game.run.player==begin+Vector2i.LEFT,"holding an arrow takes exactly one step")
+	press.position = game._pad_point(Vector2i.UP)
+	press.pressed = false
+	root.push_input(press,true)
 	await process_frame
-	var stopped: Vector2i = game.run.player
-	for i in range(9):
-		await process_frame
-	require_(game.run.player==stopped and game.touch_id==-2,"releasing outside the joystick clears input")
+	require_(game.run.player==begin+Vector2i.LEFT and not game.fingers.has(4),"releasing outside the key does not take a step")
 	game.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
 	var now: Vector2i = game.run.player
 	await process_frame
@@ -111,5 +120,5 @@ func _run() -> void:
 	game.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
 	require_(not game.world_dim,"focus return resumes scene")
 	if not failed:
-		print("PASS: actual project entry, touch-driven bell and key, two floors, power, escape, capture, retry, joystick release and focus pause")
+		print("PASS: actual project entry, touch-driven bell and key, two floors, power, escape, capture, retry, one-step cruceta, release and focus pause")
 	quit(1 if failed else 0)
