@@ -12,7 +12,7 @@ Trabajas de noche en un hotel. Compara a quien aparece en el ascensor con la res
 | **Relevo** · intermedio | El parte puede cambiar la habitación; comprueba la firma antes de fiarte. |
 | **Medianoche** · experto | El código de golpes cambia a las 00:00. Coteja la hora del huésped, no el reloj de la partida. Los cambios firmados siguen vigentes. |
 
-Puedes elegir cualquier turno. Cada uno tiene ocho decisiones. Los dos primeros reordenan los últimos casos al repetir; Medianoche conserva el orden de las llegadas. El informe te deja revisar qué decidiste y qué pista contaba en cada caso. La marca es por turno: primero aciertos, después tiempo. **Práctica** quita el reloj y no modifica las marcas. Puedes desactivar el sonido y el movimiento del ascensor por separado.
+Puedes elegir cualquier turno. Cada uno tiene ocho decisiones. Los dos primeros reordenan los últimos casos al repetir; Medianoche conserva el orden de las llegadas. El informe te deja revisar qué decidiste y qué pista contaba en cada caso. La marca es por turno: primero aciertos, después tiempo. **Práctica** quita el reloj y no modifica las marcas. La música original cambia entre el vestíbulo, el mostrador, la presión de medianoche y el cierre. Baja al oír los golpes; el número sigue visible aunque silencies música y efectos. Puedes desactivar el movimiento del ascensor por separado.
 
 Todo el juego funciona sin cuenta, base de datos o servidor. Ajustes y marcas se guardan en JSON local. El turno en curso no se conserva entre sesiones. No hay anuncios implementados; el plan para iPhone es que sea gratuito y siga siendo jugable en modo avión.
 
@@ -36,7 +36,7 @@ Capturas de partidas reales en Godot para escritorio, a 390 × 844. No son captu
 
 ## Ejecutar y probar
 
-Abre `project.godot` con **Godot 4.7.2** y pulsa **F5**. El juego usa GDScript, sprites originales y escalado por vecino más cercano. No hay dependencias externas para jugar. Usa ratón, pantalla táctil o Tab e Intro.
+Abre `project.godot` con **Godot 4.8 estable** y pulsa **F5**. El juego usa GDScript, sprites originales y escalado por vecino más cercano. No hay dependencias externas para jugar. Usa ratón, pantalla táctil o Tab e Intro.
 
 ```sh
 godot --headless --path . --editor --import --quit
@@ -49,9 +49,10 @@ godot --headless --path . --script tests/test_depth.gd
 godot --headless --path . --script tests/test_ui.gd
 godot --headless --path . --script tests/test_advanced_ui.gd
 godot --headless --path . --script tests/test_desk.gd
+godot --headless --path . --script tests/test_music.gd
 ```
 
-Las pruebas comprueban los 24 casos, la firma, el corte 23:59 / 00:00 / 00:01, el orden reproducible de repetición, la migración del guardado, el bucle de partida y la separación entre marcas y práctica. Para capturar los mismos estados con un Godot gráfico, usa `godot --path . --script tools/capture.gd -- /ruta/absoluta/de/capturas`. El script envía clics al viewport, permite decidir desde el parte abierto y recorre dos turnos completos. Para regenerar los sprites originales (solo edición de arte), ejecuta `python3 tools/render_art.py` con Pillow y DejaVu Sans Mono instalados.
+Las pruebas comprueban los 24 casos, la firma, el corte 23:59 / 00:00 / 00:01, el orden reproducible de repetición, la migración del guardado, el bucle de partida y la separación entre marcas y práctica. Para capturar los mismos estados con un Godot gráfico, usa `godot --path . --script tools/capture.gd -- /ruta/absoluta/de/capturas`. El script envía clics al viewport, permite decidir desde el parte abierto y recorre dos turnos completos. Para medir la música y los golpes en la mezcla con el juego abierto, ejecuta `godot --path . --script tools/verify_score.gd` con un dispositivo de audio activo. Las cuatro pistas están incluidas y reproducen en bucle sin conexión. Puedes regenerarlas con `python3 tools/compose_score.py` (NumPy y FFmpeg con libvorbis; sin muestras externas). Para regenerar los sprites originales (solo edición de arte), ejecuta `python3 tools/render_art.py` con Pillow y DejaVu Sans Mono instalados.
 
 ## iPhone y App Store
 

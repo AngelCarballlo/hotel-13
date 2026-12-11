@@ -2,6 +2,7 @@ extends Control
 
 const Shift = preload("res://game/shift.gd")
 const Record = preload("res://game/record.gd")
+const Music = preload("res://game/music.gd")
 const C_INK := Color("#221c21")
 const PAPER := Color("#d8bf8c")
 const LIGHT := Color("#f1e4c4")
@@ -27,6 +28,7 @@ var report_saved := false
 var clock: Label
 var door_motion: Tween
 var audio_player: AudioStreamPlayer
+var music := Music.new()
 var artwork: Dictionary = {}
 var document_nodes: Array[Node] = []
 var font := SystemFont.new()
@@ -40,12 +42,16 @@ func _ready() -> void:
 	audio_player = AudioStreamPlayer.new()
 	audio_player.name = "Audio"
 	add_child(audio_player)
+	music.name = "Score"
+	add_child(music)
+	music.set_enabled(record.sound)
 	_title()
 
 func _process(delta: float) -> void:
 	if practice or state not in ["arrival","inspect","ledger","feedback"]:
 		return
 	remaining = maxf(0.0, remaining - delta)
+	_sync_music()
 	if is_instance_valid(clock):
 		var time := ceili(remaining)
 		clock.text = "%02d:%02d" % [floori(time / 60.0), time % 60]
@@ -53,14 +59,24 @@ func _process(delta: float) -> void:
 		shift.expire()
 		_report()
 
+func _sync_music() -> void:
+	var cue := "lobby"
+	match state:
+		"pause": cue = ""
+		"report","review": cue = "report"
+		"arrival","inspect","ledger","feedback":
+			cue = "midnight" if shift.protocol == 2 or (not practice and remaining <= 25.0) else "desk"
+	music.switch_to(cue)
+
 func _reset(next: String) -> void:
 	if door_motion and door_motion.is_valid():
 		door_motion.kill()
 	state = next
+	_sync_music()
 	clock = null
 	document_nodes.clear()
 	for n in get_children():
-		if n != audio_player:
+		if n != audio_player and n != music:
 			remove_child(n)
 			n.queue_free()
 	_panel(Rect2(0,0,390,844), C_INK)
@@ -176,12 +192,13 @@ func _settings() -> void:
 	_header("Ajustes")
 	_button("Sound", "Sonido: sí" if record.sound else "Sonido: no", Rect2(37,254,316,61), _toggle_sound)
 	_button("Motion","Animación: sí" if record.motion else "Animación: no", Rect2(37,343,316,61), _toggle_motion)
-	_label("SettingsNote","Las pistas de sonido tienen texto. Desactiva la animación si prefieres evitar el movimiento de las puertas.",Rect2(37,442,316,113),16,MUTED)
+	_label("SettingsNote","Sonido controla música y efectos. Las pistas siempre tienen texto. Puedes desactivar el movimiento de las puertas.",Rect2(37,442,316,113),16,MUTED)
 	_button("Back","Volver", Rect2(37,661,316,64),_title)
 
 func _toggle_sound() -> void:
 	record.sound = not record.sound
 	audio_player.stop()
+	music.set_enabled(record.sound)
 	Record.write(save_path, record)
 	_settings()
 
@@ -385,7 +402,9 @@ func _hear() -> void:
 	sample.mix_rate = rate
 	sample.data = buffer
 	audio_player.stream = sample
-	audio_player.play()
+	music.duck(sample.get_length()+.10)
+	if DisplayServer.get_name() != "headless":
+		audio_player.play()
 
 func _decide(admit: bool) -> void:
 	if state not in ["arrival","inspect","ledger"]:
@@ -417,6 +436,7 @@ func _next() -> void:
 		_arrival(true)
 
 func _pause() -> void:
+	audio_player.stop()
 	var return_to := state
 	_reset("pause")
 	_header("Turno en pausa")
@@ -500,4 +520,6 @@ func _cycle_case(delta: int) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED and state in ["arrival","inspect","ledger","feedback"]:
+		audio_player.stop()
+		music.silence_now()
 		call_deferred("_pause")
