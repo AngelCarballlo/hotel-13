@@ -13,7 +13,7 @@ Estas capturas corresponden al juego real en Godot 4.8 a 390 × 844. La primera 
 ## Controles
 
 - **Táctil:** pulsa una flecha de la cruceta para avanzar una casilla. Mantenerla pulsada no repite. También puedes tocar una loseta contigua para dar ese paso. **Actuar** usa el objeto próximo.
-- **Escritorio:** un clic o una pulsación de flecha por casilla; espacio o Intro para actuar. Si encuentras el registro y llegas a la calle, usa arriba o abajo para elegir e Intro o espacio para confirmar. Dentro de la habitación 13, espacio cambia la luz e Intro reinicia. El icono de nota musical o **M** silencia música y timbre.
+- **Escritorio:** un clic o una pulsación de flecha por casilla; espacio o Intro para actuar. Si encuentras el registro y llegas a la calle, usa arriba o abajo para elegir e Intro o espacio para confirmar. Dentro de la habitación 13, espacio cambia la luz, ↑ examina el cristal e Intro reinicia. El icono de nota musical o **M** silencia música y timbre.
 - El sonido no es necesario para jugar: el timbre, el ruido y la mirada tienen señales visibles. La música original cambia entre plantas.
 
 ## Probar

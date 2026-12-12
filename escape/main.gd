@@ -17,6 +17,7 @@ const ACTION_LABEL_BASELINE := 802.0
 const ACTION_HINT_BASELINE := 827.0
 const REPLAY := Rect2(85,457,220,58)
 const FOLLOW := Rect2(85,417,220,35)
+const ROOM_GLASS := Rect2(152,325,86,96)
 const ROOM_LAMP := Rect2(253,333,57,75)
 const FACE := Color("#d0d5b9")
 const HONEY := Color("#f5cf82")
@@ -52,6 +53,7 @@ var seen_event := -1
 var reveal_age := 0.0
 var report_focus := -1
 var room_light_on := true
+var room_imprint_examined := false
 var room_lighting := 1.0
 var use_hint := true
 var quiet := false
@@ -241,6 +243,8 @@ func _input(e: InputEvent) -> void:
 		if e.physical_keycode in ARROW_KEYS:
 			if run.end_state.is_empty():
 				_step(ARROW_KEYS[e.physical_keycode])
+			elif e.physical_keycode==KEY_UP and run.end_state=="room13":
+				_examine_room_glass()
 			elif e.physical_keycode in [KEY_UP,KEY_DOWN] and report_evidence_card().has_area():
 				report_focus = 1 if e.physical_keycode==KEY_DOWN else 0
 				queue_redraw()
@@ -248,7 +252,7 @@ func _input(e: InputEvent) -> void:
 		elif e.physical_keycode in [KEY_SPACE,KEY_ENTER]:
 			_enable_audio()
 			if e.physical_keycode==KEY_SPACE and run.end_state=="room13":
-				room_light_on = not room_light_on
+				_toggle_room_light()
 			else:
 				_use()
 			get_viewport().set_input_as_handled()
@@ -323,7 +327,9 @@ func _press(at: Vector2) -> void:
 		elif REPLAY.has_point(at):
 			_retry()
 		elif run.end_state=="room13" and ROOM_LAMP.has_point(at):
-			room_light_on = not room_light_on
+			_toggle_room_light()
+		elif run.end_state=="room13" and ROOM_GLASS.has_point(at):
+			_examine_room_glass()
 		return
 	for direction: Vector2i in Run.DIRECTIONS:
 		var center := _pad_point(direction)
@@ -368,6 +374,7 @@ func _retry() -> void:
 	door_player.stop()
 	reveal_age = 0.0
 	room_light_on = true
+	room_imprint_examined = false
 	room_lighting = 1.0
 	_stop_heartbeat()
 	# Keep claimed touch IDs until release, even across a new run.
@@ -990,6 +997,19 @@ func _draw_listen_icon(center: Vector2) -> void:
 	draw_arc(center+Vector2(-.5,-5),6.8,-PI,.8,11,ink,2.4,true)
 	draw_line(center+Vector2(0,0),center+Vector2(-3,6),ink,2.4,true)
 
+func _toggle_room_light() -> void:
+	room_light_on = not room_light_on
+	if room_light_on:
+		room_imprint_examined = false
+
+func _examine_room_glass() -> void:
+	if not room_light_on:
+		room_imprint_examined = true
+		queue_redraw()
+
+func room_imprint_visible() -> bool:
+	return run.end_state=="room13" and room_imprint_examined and room_lighting<.12
+
 func _draw_room_reveal() -> void:
 	var reveal := smoothstep(.08,.57,reveal_age)
 	var glow := reveal*room_lighting
@@ -1008,6 +1028,14 @@ func _draw_room_reveal() -> void:
 	_tile(mirror_tile(),Vector2(174,341),Vector2(42,57),glass_color)
 	draw_line(Vector2(160,359),Vector2(183,333),Color("#77909f"),1.0)
 	draw_line(Vector2(160,368),Vector2(190,334),Color("#4b6578"),1.0)
+	# In the dark, a tiny spot of silver marks where the print can be read.
+	if room_lighting<.12:
+		if room_imprint_visible():
+			var seal := Color("#b5d4ce")
+			draw_rect(Rect2(210,391,18,14),seal,false,1)
+			_center("13",Vector2(219,402),10,seal)
+		else:
+			draw_line(Vector2(221,398),Vector2(225,394),Color("#b5d4ce"),1.5)
 	draw_rect(Rect2(260,373,42,18),Color("#202b36").lerp(Color("#39424a"),glow))
 	var base := Color("#576062").lerp(Color("#9b815b"),glow)
 	draw_rect(Rect2(273,369,14,4),base)

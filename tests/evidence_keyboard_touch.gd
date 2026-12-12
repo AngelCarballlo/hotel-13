@@ -32,8 +32,20 @@ func after_evidence() -> void:
 			expect(game.run.end_state=="room13","The covered path reaches the real room")
 			await press_key(KEY_SPACE)
 			expect(game.run.end_state=="room13" and not game.room_light_on,"Space turns off the lamp without restarting")
+			if not game.has_method("room_imprint_visible"):
+				expect(false,"There is no optional glass discovery")
+			else:
+				expect(not game.room_imprint_visible(),"Darkness alone does not inspect the glass")
+				await tap(Vector2(195,370))
+				expect(game.room_imprint_visible(),"Examine dark glass to reveal the marked register entry")
 			await press_key(KEY_SPACE)
 			expect(game.run.end_state=="room13" and game.room_light_on,"Space restores the lamp")
+			if game.has_method("room_imprint_visible"):
+				expect(not game.room_imprint_visible(),"The lamp washes the imprint away")
+				await tap(Vector2(280,369))
+				expect(not game.room_imprint_visible(),"Darkness restores only the glint")
+				await press_key(KEY_UP)
+				expect(game.room_imprint_visible(),"Keyboard examination and touch lamp reach the same clue")
 			await press_key(KEY_ENTER)
 			expect(game.run.level==0,"Enter retains its explicit restart")
 		return
