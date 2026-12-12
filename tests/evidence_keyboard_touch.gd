@@ -27,6 +27,16 @@ func after_evidence() -> void:
 		"Enter follows the optional register; it must not silently erase the evidence")
 	if game.run.level!=2:
 		return
+	if OS.get_cmdline_user_args().has("lamp"):
+		if await travel(Vector2i(3,13),false) and await travel(Vector2i(3,9),false) and await reach("T"):
+			expect(game.run.end_state=="room13","The covered path reaches the real room")
+			await press_key(KEY_SPACE)
+			expect(game.run.end_state=="room13" and not game.room_light_on,"Space turns off the lamp without restarting")
+			await press_key(KEY_SPACE)
+			expect(game.run.end_state=="room13" and game.room_light_on,"Space restores the lamp")
+			await press_key(KEY_ENTER)
+			expect(game.run.level==0,"Enter retains its explicit restart")
+		return
 	await tile(game.run.marker("Q"))
 	expect(game.run.end_state=="left","The original leave choice is still there after keyboard entry")
 	await press_key(KEY_ENTER)

@@ -247,7 +247,10 @@ func _input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif e.physical_keycode in [KEY_SPACE,KEY_ENTER]:
 			_enable_audio()
-			_use()
+			if e.physical_keycode==KEY_SPACE and run.end_state=="room13":
+				room_light_on = not room_light_on
+			else:
+				_use()
 			get_viewport().set_input_as_handled()
 		elif e.physical_keycode == KEY_M:
 			_toggle_sound()
