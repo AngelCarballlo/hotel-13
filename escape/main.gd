@@ -77,7 +77,7 @@ var step_samples: Dictionary = {}
 const DoorFoley = preload("res://escape/door_foley.gd")
 var door_player := AudioStreamPlayer.new()
 var door_samples: Dictionary = {}
-var footstep_sample: AudioStreamWAV
+var footstep_samples: Dictionary[int, AudioStreamWAV] = {}
 var heartbeat := AudioStreamPlayer.new()
 var heartbeat_wait := 0.0
 var heartbeat_level := 0
@@ -176,12 +176,10 @@ func _process(dt: float) -> void:
 					# Brief gain priority, not a louder guard or a larger hearing radius.
 					echo_mix_left = ECHO_SPACE
 					step_player.volume_db = STEP_VOLUME_DB-8.0
+					chime.stream = _watcher_step_clip(opening)
+					chime.pitch_scale = 1.0
+					chime.volume_db = -18.0
 					if DisplayServer.get_name()!="headless":
-						if not footstep_sample:
-							footstep_sample = _step_sound()
-						chime.stream = footstep_sample
-						chime.pitch_scale = 1.0
-						chime.volume_db = -18.0
 						chime.play()
 		var settle := 1.0-exp(-dt*21.0)
 		var player_target := Vector2(run.player)
@@ -543,21 +541,34 @@ func _bell_sound() -> AudioStreamWAV:
 	player.data = pcm
 	return player
 
-func _step_sound() -> AudioStreamWAV:
+func _watcher_step_clip(opening: Vector2i) -> AudioStreamWAV:
+	# Stereo follows the corridor mouth already shown by the mute cue, never
+	# the hidden watcher's actual position. Vertical mouths stay centered.
+	var side := signi(opening.x-run.player.x)
+	if not footstep_samples.has(side):
+		footstep_samples[side] = _step_sound(side)
+	return footstep_samples[side]
+
+func _step_sound(side: int = 0) -> AudioStreamWAV:
 	const RATE := 14000
 	var pcm := PackedByteArray()
-	pcm.resize(3600)
+	var channels := 1 if side==0 else 2
+	pcm.resize(1800*channels*2)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 13
 	var filtered := 0.0
-	for i in range(pcm.size()/2):
+	for i in range(1800):
 		var t := float(i)/RATE
 		filtered = lerpf(filtered,rng.randf_range(-1.0,1.0),.18)
 		var heel := (sin(TAU*(110.0-75.0*t)*t)+.64*filtered)*minf(1.0,t*390.0)*exp(-45.0*t)
-		pcm.encode_s16(i*2,roundi(heel*5900.0))
+		var at := i*channels*2
+		pcm.encode_s16(at,roundi(heel*(3150.0 if side>0 else 5900.0)))
+		if channels==2:
+			pcm.encode_s16(at+2,roundi(heel*(3150.0 if side<0 else 5900.0)))
 	var clip := AudioStreamWAV.new()
 	clip.format = AudioStreamWAV.FORMAT_16_BITS
 	clip.mix_rate = RATE
+	clip.stereo = channels==2
 	clip.data = pcm
 	return clip
 
