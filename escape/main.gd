@@ -83,6 +83,7 @@ var heartbeat_wait := 0.0
 var heartbeat_level := 0
 var echo_cell := Run.NONE
 var echo_for := 0.0
+var listen_response := 0.0
 var last_enemy_cell := Run.NONE
 var portraits: Font = ThemeDB.fallback_font
 
@@ -115,6 +116,7 @@ func _ready() -> void:
 	queue_redraw()
 
 func _follow_floor() -> void:
+	listen_response = 0.0
 	report_focus = -1
 	view_player = Vector2(run.player)
 	view_enemy = Vector2(run.enemy)
@@ -143,6 +145,8 @@ func _process(dt: float) -> void:
 	var before_enemy := view_enemy
 	var last_cell := last_enemy_cell
 	var before_echo := echo_for
+	var before_listen := listen_response
+	listen_response = maxf(0.0,listen_response-dt)
 	var before_notice := notice_for > 0.0
 	var before_step := step_flash > 0.0
 	var before_noise := run.noise_time > 0.0
@@ -194,7 +198,7 @@ func _process(dt: float) -> void:
 		reveal_age = minf(1.05,reveal_age+dt)
 		room_lighting = move_toward(room_lighting,1.0 if room_light_on else 0.0,dt*7.0)
 	_refresh_underlay()
-	if before_echo!=echo_for or before_reveal!=reveal_age or before_room_light!=room_lighting or changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state or before_ledger!=run.ledger_time or before_easing!=run.easing_left or before_bell!=run.bell_left:
+	if before_echo!=echo_for or before_listen!=listen_response or before_reveal!=reveal_age or before_room_light!=room_lighting or changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state or before_ledger!=run.ledger_time or before_easing!=run.easing_left or before_bell!=run.bell_left:
 		queue_redraw()
 
 func _refresh_underlay() -> void:
@@ -224,6 +228,7 @@ func _pad_point(direction: Vector2i) -> Vector2:
 	return DPAD_CENTER+Vector2(direction)*DPAD_STEP
 
 func _step(direction: Vector2i) -> void:
+	listen_response = 0.0
 	_enable_audio()
 	pressed_direction = direction
 	echo_for = 0.0
@@ -414,6 +419,7 @@ func _retry() -> void:
 func _event(key: String) -> void:
 	use_hint = not run.started
 	match key:
+		"listen": listen_response = .46
 		"key": _say("Llave de servicio",1.3)
 		"bell","emergency_power":
 			var emergency := key=="emergency_power"
@@ -952,6 +958,13 @@ func _draw() -> void:
 		_ledger_glyph(self,ENTER-Vector2(14,15),1.6)
 	elif action=="listen":
 		_draw_listen_icon(ENTER)
+		# Button feedback only. A map echo still needs a real audible footstep.
+		if listen_response>0.0:
+			var response := Color("#e6f4ce")
+			response.a = listen_response/.46
+			var radius := 25.0+(1.0-response.a)*13.0
+			draw_arc(ENTER,radius,-.72,.72,15,response,2.1,true)
+			draw_arc(ENTER,radius,PI-.72,PI+.72,15,response,2.1,true)
 	elif action=="bell":
 		_bell_glyph(self,ENTER,BellFace.READY,1.9)
 	elif action in ["power","emergency_power"]:
