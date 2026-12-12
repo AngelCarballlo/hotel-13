@@ -74,6 +74,16 @@ func _test() -> void:
 	finger(game._at(Vector2(start+Vector2i.UP)),true)
 	finger(game._at(Vector2(start+Vector2i.UP)),false)
 	check(game.run.hiding(),"tapping an adjacent linen closet still enters it in one step")
+	game.run.lose()
+	await process_frame
+	finger(Vector2(195,485),true)
+	check(game.run.end_state.is_empty() and game.run.player==start,"a retry press restarts at the entrance")
+	finger(Vector2(157,749),true)
+	check(game.run.player==start,"a repeated press from the retry finger cannot advance the new run")
+	finger(Vector2(157,749),false)
+	finger(Vector2(157,749),true)
+	finger(Vector2(157,749),false)
+	check(game.run.player==start+Vector2i.RIGHT,"the next tap after releasing really moves")
 	game.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
 	var paused: Vector2i = game.run.player
 	finger(Vector2(157,749),true)

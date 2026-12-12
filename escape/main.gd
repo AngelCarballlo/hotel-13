@@ -11,10 +11,18 @@ const DPAD_STEP := 54.0
 const DPAD_SIZE := Vector2(49,49)
 const ARROW_KEYS := {KEY_UP: Vector2i.UP, KEY_RIGHT: Vector2i.RIGHT, KEY_DOWN: Vector2i.DOWN, KEY_LEFT: Vector2i.LEFT}
 const ENTER := Vector2(304,732)
+const ACTION_LABEL_FONT := 15
+const ACTION_HINT_FONT := 16
+const ACTION_LABEL_BASELINE := 802.0
+const ACTION_HINT_BASELINE := 827.0
+const REPLAY := Rect2(85,457,220,58)
+const FOLLOW := Rect2(85,417,220,35)
+const ROOM_LAMP := Rect2(253,333,57,75)
 const FACE := Color("#d0d5b9")
 const HONEY := Color("#f5cf82")
 const WARM := Color("#e6a180")
 const BLACK := Color("#111c23")
+enum BellFace { READY, ARMED, SPENT }
 
 # Fixtures inset into walls; floors are kept clear for thumb routing.
 const WALL_ART := [
@@ -32,18 +40,44 @@ var view_enemy := Vector2.ZERO
 var previous_level := -1
 var motion_clock := 0.0
 var fingers: Dictionary = {}
+const MOUSE_DOOR_POINTER := -1
+const NO_DOOR_POINTER := -2
+var door_finger := NO_DOOR_POINTER
 var last_touch_msec := -999
 var pressed_direction := Vector2i.ZERO
 var step_flash := 0.0
 var notice := ""
 var notice_for := 0.0
 var seen_event := -1
+var reveal_age := 0.0
+var room_light_on := true
+var room_lighting := 1.0
 var use_hint := true
 var quiet := false
 var audio_ready := false
-var world_dim := false
+const BACKGROUNDED := 1
+const WINDOW_UNFOCUSED := 2
+const APP_UNFOCUSED := 4
+var suspension := 0
 var chime := AudioStreamPlayer.new()
 var bell_sample: AudioStreamWAV
+var latch_sample: AudioStreamWAV
+const StepFoley = preload("res://escape/step_foley.gd")
+const STEP_VOLUME_DB := -12.0
+const ECHO_SPACE := .14
+var step_player := AudioStreamPlayer.new()
+var echo_mix_left := 0.0
+var step_samples: Dictionary = {}
+const DoorFoley = preload("res://escape/door_foley.gd")
+var door_player := AudioStreamPlayer.new()
+var door_samples: Dictionary = {}
+var footstep_sample: AudioStreamWAV
+var heartbeat := AudioStreamPlayer.new()
+var heartbeat_wait := 0.0
+var heartbeat_level := 0
+var echo_cell := Run.NONE
+var echo_for := 0.0
+var last_enemy_cell := Run.NONE
 var portraits: Font = ThemeDB.fallback_font
 
 # Render the room to a native-size texture only when a visible tile changes.
@@ -55,6 +89,11 @@ func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(score)
 	add_child(chime)
+	add_child(door_player)
+	add_child(step_player)
+	step_player.volume_db = STEP_VOLUME_DB
+	door_player.volume_db = -12.0
+	add_child(heartbeat)
 	underlay.name = "FloorCache"
 	underlay.disable_3d = true
 	underlay.gui_disable_input = true
@@ -72,21 +111,36 @@ func _ready() -> void:
 func _follow_floor() -> void:
 	view_player = Vector2(run.player)
 	view_enemy = Vector2(run.enemy)
+	last_enemy_cell = run.enemy
+	step_player.stop()
+	_clear_echo_mix()
 	previous_level = run.level
+	echo_for = 0.0
+	echo_cell = Run.NONE
 	if audio_ready:
 		score.switch_to("desk" if run.level==0 else "midnight")
 	step_flash = 0.0
 
 func _process(dt: float) -> void:
-	if world_dim:
+	if suspension!=0:
 		return
+	if echo_mix_left>0.0:
+		echo_mix_left = maxf(0.0,echo_mix_left-dt)
+		step_player.volume_db = STEP_VOLUME_DB-8.0*smoothstep(0.0,.085,echo_mix_left)
 	var before_player := view_player
 	var before_enemy := view_enemy
+	var last_cell := last_enemy_cell
+	var before_echo := echo_for
 	var before_notice := notice_for > 0.0
 	var before_step := step_flash > 0.0
 	var before_noise := run.noise_time > 0.0
 	var before_watch := run.visible_watch
 	var before_end := run.end_state
+	var before_ledger := run.ledger_time
+	var before_easing := run.easing_left
+	var before_bell := run.bell_left
+	var before_reveal := reveal_age
+	var before_room_light := room_lighting
 	motion_clock += dt
 	notice_for = maxf(0,notice_for-dt)
 	step_flash = maxf(0.0,step_flash-dt)
@@ -94,17 +148,41 @@ func _process(dt: float) -> void:
 	if run.level != previous_level:
 		_follow_floor()
 	else:
+		echo_for = maxf(0.0,echo_for-dt)
+		if not run.end_state.is_empty() or run.player_sees_watcher():
+			echo_for = 0.0
+		elif last_cell!=run.enemy:
+			var opening := run.watcher_echo(run.enemy)
+			if opening!=Run.NONE:
+				echo_cell = opening
+				echo_for = .40
+				if audio_ready and not quiet and not chime.playing:
+					# Brief gain priority, not a louder guard or a larger hearing radius.
+					echo_mix_left = ECHO_SPACE
+					step_player.volume_db = STEP_VOLUME_DB-8.0
+					if DisplayServer.get_name()!="headless":
+						if not footstep_sample:
+							footstep_sample = _step_sound()
+						chime.stream = footstep_sample
+						chime.pitch_scale = 1.0
+						chime.volume_db = -18.0
+						chime.play()
 		var settle := 1.0-exp(-dt*21.0)
 		var player_target := Vector2(run.player)
 		var enemy_target := Vector2(run.enemy)
 		view_player = player_target if view_player.distance_squared_to(player_target)<.000001 else view_player.lerp(player_target,settle)
 		view_enemy = enemy_target if view_enemy.distance_squared_to(enemy_target)<.000001 else view_enemy.lerp(enemy_target,1.0-exp(-dt*13.0))
+	last_enemy_cell = run.enemy
 	var changed := seen_event!=run.serial
 	if changed:
 		seen_event = run.serial
 		_event(run.event)
+	_update_heartbeat(minf(dt,.10))
+	if run.end_state=="room13":
+		reveal_age = minf(1.05,reveal_age+dt)
+		room_lighting = move_toward(room_lighting,1.0 if room_light_on else 0.0,dt*7.0)
 	_refresh_underlay()
-	if changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state:
+	if before_echo!=echo_for or before_reveal!=reveal_age or before_room_light!=room_lighting or changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state or before_ledger!=run.ledger_time or before_easing!=run.easing_left or before_bell!=run.bell_left:
 		queue_redraw()
 
 func _refresh_underlay() -> void:
@@ -117,7 +195,7 @@ func _refresh_underlay() -> void:
 	if physical.x<=0 or physical.y<=0:
 		physical = Vector2i(logical)
 	var enemy_decoration: Vector2i = run.enemy if run.cell(run.enemy)=="." and posmod(run.enemy.x*17+run.enemy.y*11,23)==0 else Run.NONE
-	var stamp := [logical,physical,run.level,run.player,run.has_key,run.power,run.doors.hash(),run.spent_bells.hash(),enemy_decoration]
+	var stamp := [logical,physical,run.level,run.player,run.has_key,run.has_ledger,run.power,run.doors.hash(),run.spent_bells.hash(),run.armed_bell,enemy_decoration]
 	if stamp==last_surface:
 		return
 	last_surface = stamp
@@ -136,17 +214,26 @@ func _pad_point(direction: Vector2i) -> Vector2:
 func _step(direction: Vector2i) -> void:
 	_enable_audio()
 	pressed_direction = direction
+	echo_for = 0.0
 	step_flash = .11
-	run.walk(direction)
+	if run.walk(direction) and run.end_state.is_empty() and not quiet:
+		var soft := run.soft_floor(run.player)
+		if not step_samples.has(soft):
+			step_samples[soft] = StepFoley.clip(soft)
+		step_player.stream = step_samples[soft]
+		if DisplayServer.get_name()!="headless":
+			step_player.play()
 	queue_redraw()
 
 func _unwind_input() -> void:
+	door_finger = NO_DOOR_POINTER
+	run.cancel_easing_door()
 	fingers.clear()
 	step_flash = 0.0
 
 func _input(e: InputEvent) -> void:
 	# Godot can emit its compatibility mouse press before its physical touch on Web.
-	if world_dim or e.device==InputEvent.DEVICE_ID_EMULATION:
+	if suspension!=0 or e.device==InputEvent.DEVICE_ID_EMULATION:
 		return
 	if e is InputEventKey and not e.echo and e.pressed:
 		if e.physical_keycode in ARROW_KEYS:
@@ -165,16 +252,53 @@ func _input(e: InputEvent) -> void:
 		if e.pressed and not e.is_canceled():
 			if not fingers.has(e.index):
 				fingers[e.index] = true
-				_press(e.position)
+				if not _door_touch_down(e.position,e.index):
+					_press(e.position)
 		else:
+			_finish_door_touch(e.position,e.index,e.is_canceled())
 			fingers.erase(e.index)
 		get_viewport().set_input_as_handled()
 	elif e is InputEventScreenDrag:
 		last_touch_msec = Time.get_ticks_msec()
+		if e.index==door_finger and not _over_action(e.position):
+			_cancel_door_touch()
 		get_viewport().set_input_as_handled()
-	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and e.pressed and Time.get_ticks_msec()-last_touch_msec>200:
-		_press(e.position)
+	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and Time.get_ticks_msec()-last_touch_msec>200:
+		if e.pressed and not _door_touch_down(e.position,MOUSE_DOOR_POINTER):
+			_press(e.position)
+		elif not e.pressed:
+			_finish_door_touch(e.position,MOUSE_DOOR_POINTER)
 		get_viewport().set_input_as_handled()
+	elif e is InputEventMouseMotion and door_finger==MOUSE_DOOR_POINTER and not _over_action(e.position):
+		_cancel_door_touch()
+
+func _over_action(at: Vector2) -> bool:
+	return (at-_scene_offset()).distance_to(ENTER)<61.0
+
+func _door_touch_down(at: Vector2,who: int) -> bool:
+	if not _over_action(at):
+		return false
+	if door_finger!=NO_DOOR_POINTER:
+		return true
+	var target := run.nearby()
+	if not run.begin_easing_door(target) and not run.begin_winding_bell(target) and not run.begin_quiet_search(target):
+		return false
+	_enable_audio()
+	door_finger = who
+	return true
+
+func _finish_door_touch(at: Vector2,who: int,canceled := false) -> void:
+	if who!=door_finger:
+		return
+	var target := run.easing_door
+	_cancel_door_touch()
+	if target!=Run.NONE and not canceled and _over_action(at):
+		run.interact(target)
+
+func _cancel_door_touch() -> void:
+	door_finger = NO_DOOR_POINTER
+	run.cancel_easing_door()
+	queue_redraw()
 
 func _scene_offset() -> Vector2:
 	return (get_viewport_rect().size-DESIGN_SIZE)*.5
@@ -186,8 +310,13 @@ func _press(at: Vector2) -> void:
 		_toggle_sound()
 		return
 	if not run.end_state.is_empty():
-		if Rect2(85,457,220,58).has_point(at):
+		if FOLLOW.has_point(at) and run.follow_ledger():
+			_follow_floor()
+			queue_redraw()
+		elif REPLAY.has_point(at):
 			_retry()
+		elif run.end_state=="room13" and ROOM_LAMP.has_point(at):
+			room_light_on = not room_light_on
 		return
 	for direction: Vector2i in Run.DIRECTIONS:
 		var center := _pad_point(direction)
@@ -211,14 +340,22 @@ func _use() -> void:
 func _touch_tile(at: Vector2i) -> void:
 	# Map taps can act or take one local step, never queue movement off-screen.
 	var adjacent := run.dist(run.player,at)
-	if adjacent<=1 and not run.action_at(at).is_empty():
+	var action := run.action_at(at)
+	# An open door is a route first; the action button can still close it.
+	if adjacent<=1 and not action.is_empty() and action!="shut" and (action!="listen" or adjacent==0):
 		run.interact(at)
 	elif adjacent==1:
 		_step(at-run.player)
 
 func _retry() -> void:
 	run = Run.new()
-	_unwind_input()
+	door_player.stop()
+	reveal_age = 0.0
+	room_light_on = true
+	room_lighting = 1.0
+	_stop_heartbeat()
+	# Keep claimed touch IDs until release, even across a new run.
+	step_flash = 0.0
 	_follow_floor()
 	queue_redraw()
 
@@ -226,19 +363,36 @@ func _event(key: String) -> void:
 	use_hint = not run.started
 	match key:
 		"key": _say("Llave de servicio",1.3)
-		"bell":
-			_say("Alguien ha oído el timbre",1.4)
+		"bell","emergency_power":
+			var emergency := key=="emergency_power"
+			_say("Persiana abierta · demasiado ruido" if emergency else "Alguien ha oído el timbre",1.7 if emergency else 1.4)
 			if not quiet and DisplayServer.get_name()!="headless":
 				if not bell_sample:
 					bell_sample = _bell_sound()
 				chime.stream = bell_sample
-				chime.volume_db = -9.0
+				chime.pitch_scale = .65 if emergency else 1.0
+				chime.volume_db = -6.0 if emergency else -9.0
 				chime.play()
+		"ledger_open":
+			if not quiet and DisplayServer.get_name()!="headless":
+				if not latch_sample:
+					latch_sample = _latch_sound()
+				chime.stream = latch_sample
+				chime.pitch_scale = 1.0
+				chime.volume_db = -12.0
+				chime.play()
+		"door","eased_door","door_close":
+			if not quiet and audio_ready and DisplayServer.get_name()!="headless":
+				if not door_samples.has(key):
+					door_samples[key]=DoorFoley.clip(key)
+				door_player.stream=door_samples[key]
+				door_player.play()
+		"ledger": _say("Registro guardado",1.3)
 		"power": _say("Se levanta la persiana",1.5)
 		"locked": _say("Falta la llave" if run.level==0 else "Falta corriente",1.4)
-		"escaped","caught":
-			score.switch_to("report" if key=="escaped" else "")
-			_unwind_input()
+		"escaped","caught","room13","left":
+			score.switch_to("" if key=="caught" else "report")
+			step_flash = 0.0
 
 func _say(what: String,seconds: float) -> void:
 	notice = what
@@ -255,7 +409,66 @@ func _toggle_sound() -> void:
 	queue_redraw()
 	score.set_enabled(not quiet)
 	if quiet:
+		door_player.stop()
+		step_player.stop()
+		_clear_echo_mix()
 		chime.stop()
+		_stop_heartbeat()
+
+func _clear_echo_mix() -> void:
+	echo_mix_left = 0.0
+	step_player.volume_db = STEP_VOLUME_DB
+
+func tension_level() -> int:
+	if not run.end_state.is_empty() or run.hiding():
+		return 0
+	if run.visible_watch:
+		return 2
+	for cell: Vector2i in watcher_hint_tiles():
+		if run.dist(cell,run.player)==1:
+			return 1
+	return 0
+
+func _stop_heartbeat() -> void:
+	heartbeat.stop()
+	heartbeat_wait = 0.0
+	heartbeat_level = 0
+
+func _update_heartbeat(dt: float) -> void:
+	var level := tension_level() if audio_ready and not quiet else 0
+	if level==0:
+		if heartbeat_level>0:
+			_stop_heartbeat()
+		return
+	if level!=heartbeat_level:
+		heartbeat_wait = 0.0
+	heartbeat_level = level
+	heartbeat_wait -= dt
+	if heartbeat_wait>0.0:
+		return
+	if not heartbeat.stream:
+		heartbeat.stream = _heartbeat_sound()
+	heartbeat_wait = 1.18 if level==1 else .63
+	heartbeat.volume_db = -23.0 if level==1 else -16.0
+	if DisplayServer.get_name()!="headless":
+		heartbeat.play()
+
+func _heartbeat_sound() -> AudioStreamWAV:
+	const RATE := 14000
+	var pcm := PackedByteArray()
+	pcm.resize(RATE*2/4)
+	for i in range(pcm.size()/2):
+		var time := float(i)/RATE
+		var double := time>=.148
+		var t := time-.148 if double else time
+		var envelope := minf(1.0,230.0*t)*exp(-47.0*t)*(0.58 if double else 1.0)
+		var pulse := sin(TAU*(80.0-75.0*t)*t)+.67*sin(TAU*166.0*t)
+		pcm.encode_s16(i*2,roundi(pulse*envelope*7300.0))
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = RATE
+	clip.data = pcm
+	return clip
 
 func _bell_sound() -> AudioStreamWAV:
 	var pcm := PackedByteArray()
@@ -272,17 +485,59 @@ func _bell_sound() -> AudioStreamWAV:
 	player.data = pcm
 	return player
 
+func _step_sound() -> AudioStreamWAV:
+	const RATE := 14000
+	var pcm := PackedByteArray()
+	pcm.resize(3600)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 13
+	var filtered := 0.0
+	for i in range(pcm.size()/2):
+		var t := float(i)/RATE
+		filtered = lerpf(filtered,rng.randf_range(-1.0,1.0),.18)
+		var heel := (sin(TAU*(110.0-75.0*t)*t)+.64*filtered)*minf(1.0,t*390.0)*exp(-45.0*t)
+		pcm.encode_s16(i*2,roundi(heel*5900.0))
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = RATE
+	clip.data = pcm
+	return clip
+
+func _latch_sound() -> AudioStreamWAV:
+	var rate := 14000
+	var pcm := PackedByteArray()
+	pcm.resize(2800)
+	for i in range(1400):
+		var t := float(i)/rate
+		var knock := (sin(TAU*124.0*t)+.48*sin(TAU*437.0*t))*exp(-55.0*t)
+		pcm.encode_s16(i*2,roundi(knock*9400.0))
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = rate
+	clip.data = pcm
+	return clip
+
 func _notification(what: int) -> void:
-	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_WM_WINDOW_FOCUS_OUT]:
+	var previous := suspension
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED: suspension |= BACKGROUNDED
+		NOTIFICATION_APPLICATION_RESUMED: suspension &= ~BACKGROUNDED
+		NOTIFICATION_WM_WINDOW_FOCUS_OUT: suspension |= WINDOW_UNFOCUSED
+		NOTIFICATION_WM_WINDOW_FOCUS_IN: suspension &= ~WINDOW_UNFOCUSED
+		NOTIFICATION_APPLICATION_FOCUS_OUT: suspension |= APP_UNFOCUSED
+		NOTIFICATION_APPLICATION_FOCUS_IN: suspension &= ~APP_UNFOCUSED
+		_: return
+	if previous==0 and suspension!=0:
 		_unwind_input()
-		world_dim = true
+		_stop_heartbeat()
 		if audio_ready:
-			score.silence_now()
-	elif what in [NOTIFICATION_APPLICATION_RESUMED,NOTIFICATION_WM_WINDOW_FOCUS_IN]:
-		world_dim = false
-		if audio_ready and not quiet:
-			score.switch_to("")
-			score.switch_to("desk" if run.level==0 else "midnight")
+			door_player.stop()
+			step_player.stop()
+			_clear_echo_mix()
+			chime.stop()
+			score.set_enabled(false)
+	elif previous!=0 and suspension==0 and audio_ready:
+		score.set_enabled(not quiet)
 
 func _at(at: Vector2) -> Vector2:
 	return MAP_CORNER+(at+Vector2(.5,.5))*TILE
@@ -314,13 +569,16 @@ func _room() -> void:
 			var light := run.is_lit(at)
 			var shade := _glow_color(at,light)
 			if kind=="#":
+				if run.level==2 and not _wing_edge(at):
+					surface.draw_rect(Rect2(pos,Vector2(TILE,TILE)),Color("#101b22"))
+					continue
 				_tile(6+(x*3+y*5)%3,pos,Vector2(TILE,TILE),shade,surface)
 				var edge := Color("#739181") if light else Color("#4c6b68")
 				if run.cell(at+Vector2i.DOWN)!="#":
 					surface.draw_rect(Rect2(pos+Vector2(0,TILE-3),Vector2(TILE,2)),edge)
 				if run.cell(at+Vector2i.RIGHT)!="#":
 					surface.draw_rect(Rect2(pos+Vector2(TILE-3,0),Vector2(2,TILE)),edge.darkened(.17))
-				if WALL_ART[run.level].has(at):
+				if run.level<WALL_ART.size() and WALL_ART[run.level].has(at):
 					_tile(WALL_ART[run.level][at],pos,Vector2(TILE,TILE),shade.lightened(.13),surface)
 				continue
 			var floor_code := code
@@ -331,12 +589,17 @@ func _room() -> void:
 					floor_code = 30
 			elif (at.y<=5 and at.x<=6) or (at.y>=11 and at.x<=4):
 				floor_code = 28+(x+y)%2
+			if run.level==2 and at.y<=8:
+				floor_code = 28+(x+y)%2
 			if kind=="C":
 				floor_code = 4
 			_tile(floor_code,pos,Vector2(TILE,TILE),shade,surface)
+			if kind=="C":
+				_rug(at,pos,shade)
 			match kind:
 				"+":
 					_tile(10 if run.doors.has(at) else 9,pos,Vector2(TILE,TILE),shade.lightened(.13),surface)
+				"V": _draw_slide_panel(pos,shade,run.doors.has(at))
 				"H": _tile(11,pos,Vector2(TILE,TILE),shade.lightened(.12),surface)
 				"L":
 					for radius: float in [27.0,23.0,19.0,15.0]:
@@ -345,25 +608,187 @@ func _room() -> void:
 				"K":
 					if not run.has_key:
 						_tile(13,pos,Vector2(TILE,TILE),Color.WHITE,surface)
-				"B":
-					_tile(12,pos,Vector2(TILE,TILE),Color("#74776d") if run.spent_bells.has(at) else WARM,surface)
-				"P": _tile(14,pos,Vector2(TILE,TILE),FACE if run.power else HONEY,surface)
+				"B": _bell_glyph(surface,_at(Vector2(at)),bell_face(at),1.0)
+				"P","F":
+					_power_symbol(surface,_at(Vector2(at)),panel_marker(at),1.0)
+				"R":
+					surface.draw_rect(Rect2(pos+Vector2(4,5),Vector2(22,20)),Color("#304246"))
+					if not run.has_ledger:
+						_ledger_glyph(surface,pos+Vector2(8,7),.85)
+				"T":
+					_tile(9,pos,Vector2(TILE,TILE),HONEY,surface)
+					surface.draw_rect(Rect2(pos+Vector2(7,3),Vector2(16,12)),Color("#111c23"))
+					surface.draw_string(portraits,pos+Vector2(9,13),"13",HORIZONTAL_ALIGNMENT_LEFT,-1,10,HONEY)
+				"Q": _tile(15,pos,Vector2(TILE,TILE),FACE,surface)
 				"D","E":
-					_tile(15 if run.action_at(at)=="exit" else 16,pos,Vector2(TILE,TILE),Color.WHITE,surface)
+					_draw_exit(at,pos,shade)
 				".":
 					if (x*17+y*11)%23==0 and at!=run.player and at!=run.enemy:
 						_tile(31 if run.level==0 and at.y>7 else 25,pos,Vector2(TILE,TILE),shade,surface)
 
+func bell_face(cell: Vector2i) -> BellFace:
+	if cell==run.armed_bell:
+		return BellFace.ARMED
+	return BellFace.SPENT if run.spent_bells.has(cell) else BellFace.READY
+
+func _bell_glyph(painter: CanvasItem, at: Vector2, state: BellFace, scale_: float) -> void:
+	var brass := Color("#d9aa65")
+	if state==BellFace.SPENT:
+		brass = Color("#706e5e")
+	elif state==BellFace.ARMED:
+		brass = HONEY
+	# A low counter bell: square striker, stepped dome and wide felt foot.
+	var silhouette := PackedVector2Array([Vector2(-11,7),Vector2(-11,2),Vector2(-8,2),
+		Vector2(-8,-2),Vector2(-5,-6),Vector2(-3,-6),Vector2(-3,-10),Vector2(3,-10),
+		Vector2(3,-6),Vector2(5,-6),Vector2(8,-2),Vector2(8,2),Vector2(11,2),Vector2(11,7)])
+	for i in range(silhouette.size()):
+		silhouette[i] = at+silhouette[i]*scale_
+	painter.draw_colored_polygon(silhouette,Color("#1a2429"))
+	for bar: Rect2 in [Rect2(-2,-9,4,3),Rect2(-4,-5,8,2),Rect2(-6,-3,12,2),Rect2(-8,-1,16,4),Rect2(-10,3,20,2)]:
+		painter.draw_rect(Rect2(at+bar.position*scale_,bar.size*scale_),brass)
+	painter.draw_rect(Rect2(at+Vector2(-5,-3)*scale_,Vector2(4,1)*scale_),brass.lightened(.32))
+	painter.draw_rect(Rect2(at+Vector2(-9,5)*scale_,Vector2(18,1)*scale_),brass.darkened(.44))
+
+func panel_marker(cell: Vector2i) -> String:
+	var kind := run.cell(cell)
+	if kind not in ["P","F"]:
+		return ""
+	return "powered" if run.power else ("warning" if kind=="F" else "breaker")
+
+func _power_symbol(painter: CanvasItem, at: Vector2, symbol: String, scale_: float) -> void:
+	var ink := Color("#202c31")
+	var face := Color("#e8a277") if symbol=="warning" else (Color("#b2d8af") if symbol=="powered" else HONEY)
+	var housing := Rect2(at-Vector2(10,11)*scale_,Vector2(20,22)*scale_)
+	painter.draw_rect(Rect2(housing.position+Vector2(1,2)*scale_,housing.size),Color("#142225"))
+	painter.draw_rect(housing,face)
+	painter.draw_rect(housing.grow(-2.0*scale_),ink)
+	if symbol=="warning":
+		painter.draw_colored_polygon(PackedVector2Array([at+Vector2(0,-6)*scale_,at+Vector2(-6,5)*scale_,at+Vector2(6,5)*scale_]),face)
+		painter.draw_line(at-Vector2(0,2)*scale_,at+Vector2(0,1)*scale_,ink,1.15*scale_)
+		painter.draw_circle(at+Vector2(0,3.35)*scale_,.95*scale_,ink)
+	elif symbol=="breaker":
+		painter.draw_rect(Rect2(at-Vector2(4,6)*scale_,Vector2(8,12)*scale_),Color("#776c59"))
+		painter.draw_rect(Rect2(at+Vector2(-4,1)*scale_,Vector2(8,4)*scale_),face)
+	else:
+		painter.draw_circle(at,3.0*scale_,face)
+		painter.draw_arc(at,5.0*scale_,0,TAU,12,face.darkened(.3),.9*scale_)
+
+func exit_signal(cell: Vector2i) -> int:
+	if run.cell(cell) not in ["D","E"]:
+		return 0
+	return 2 if run.action_at(cell)=="exit" else 1
+
+func _draw_slide_panel(at: Vector2,tint: Color,opened: bool) -> void:
+	var steel := Color("#6a6e68")*tint
+	var brass := Color("#c59b6d")*tint
+	for x: float in [1.0,26.0]:
+		surface.draw_rect(Rect2(at+Vector2(x,1),Vector2(3,28)),steel.darkened(.22))
+	if opened:
+		for y: float in [2.0,26.0]:
+			surface.draw_line(at+Vector2(4,y),at+Vector2(26,y),steel,1.35)
+		return
+	surface.draw_rect(Rect2(at+Vector2(4,4),Vector2(22,22)),steel)
+	for y: float in [7.0,10.0,20.0,23.0]:
+		surface.draw_line(at+Vector2(6,y),at+Vector2(24,y),steel.darkened(.40),1.25)
+	surface.draw_rect(Rect2(at+Vector2(10,12),Vector2(10,5)),brass)
+	surface.draw_line(at+Vector2(12,14),at+Vector2(18,14),steel.darkened(.58),1.2)
+
+func _rug(cell: Vector2i,pos: Vector2,shade: Color) -> void:
+	# Braid only the outside of a runner so adjacent pieces read as one rug.
+	var braid := Color("#a87d59")*shade
+	for side: Vector2i in Run.DIRECTIONS:
+		if run.cell(cell+side)=="C":
+			continue
+		var forward := Vector2(side)
+		var across := forward.orthogonal()
+		var hem := pos+Vector2(15,15)+forward*12.0
+		surface.draw_line(hem-across*12.0,hem+across*12.0,braid,1.45)
+	var c := pos+Vector2(15,15)
+	surface.draw_polyline(PackedVector2Array([c+Vector2(0,-5),c+Vector2(4,0),c+Vector2(0,5),c+Vector2(-4,0),c+Vector2(0,-5)]),braid.darkened(.3),1.0)
+
+func _draw_exit(cell: Vector2i,pos: Vector2,tint: Color) -> void:
+	var ready := exit_signal(cell)==2
+	var light := Color("#b9ecba") if ready else Color("#dc8457")
+	var door_tint := tint.lightened(.23)
+	_tile(15 if ready else 16,pos,Vector2(TILE,TILE),door_tint,surface)
+	# Mounted at the doorway, also uses a shape so color is not the only signal.
+	var panel := Rect2(pos+Vector2(7,2),Vector2(16,7))
+	if run.dist(cell,run.player)<=5:
+		var spill := light
+		spill.a = .15
+		surface.draw_circle(panel.get_center(),14.0,spill)
+	surface.draw_rect(panel,Color("#26362f"))
+	var c := panel.get_center()
+	if ready:
+		surface.draw_polyline(PackedVector2Array([c+Vector2(-4,1),c+Vector2(0,-2),c+Vector2(4,1)]),light,1.5)
+	else:
+		surface.draw_line(c-Vector2(4,0),c+Vector2(4,0),light,1.5)
+
+func _wing_edge(at: Vector2i) -> bool:
+	for direction: Vector2i in Run.DIRECTIONS:
+		if run.cell(at+direction)!="#":
+			return true
+	return false
+
+func _ledger_glyph(painter: CanvasItem, at: Vector2, scale_: float) -> void:
+	painter.draw_rect(Rect2(at,Vector2(17,19)*scale_),Color("#a97c4e"))
+	painter.draw_rect(Rect2(at+Vector2(2,2)*scale_,Vector2(13,15)*scale_),HONEY)
+	for y in [5,8,11]:
+		painter.draw_rect(Rect2(at+Vector2(4,y)*scale_,Vector2(9,1)*scale_),Color("#6a614d"))
+
+func watcher_hint_tiles() -> Array[Vector2i]:
+	if not run.end_state.is_empty() or run.dist(run.player,run.enemy)>6:
+		return []
+	return run.watched_tiles()
+
+func _watcher_light() -> void:
+	for cell: Vector2i in watcher_hint_tiles():
+		var origin := MAP_CORNER+Vector2(cell)*TILE
+		var warmth := Color("#d9a371")
+		warmth.a = .35 if run.dist(run.enemy,cell)<=3 else .22
+		draw_rect(Rect2(origin+Vector2(2,2),Vector2(TILE-4,TILE-4)),Color(0.85,0.59,0.36,.065))
+		for corner: Vector2 in [Vector2(3,3),Vector2(TILE-3,TILE-3)]:
+			var side := 1.0 if corner.x<10 else -1.0
+			var at := origin+corner
+			draw_line(at,at+Vector2(5*side,0),warmth,1.15)
+			draw_line(at,at+Vector2(0,5*side),warmth,1.15)
+
+func _draw_pursuit_signal() -> void:
+	if run.noise_time<=0.0 or run.heard_target==Run.NONE:
+		return
+	var at := _at(Vector2(run.heard_target))
+	if run.target_signal==Run.TargetSignal.SIGHT:
+		# Direct sight already has a line; only mark the spot when that line breaks.
+		if run.visible_watch:
+			return
+		var mark := Color("#e88b79")
+		mark.a = .84*smoothstep(0.0,.48,run.noise_time)
+		for side: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(-1,1),Vector2(1,1)]:
+			var corner := at+side*12.0
+			draw_line(corner,corner-Vector2(side.x*5,0),mark,1.65,true)
+			draw_line(corner,corner-Vector2(0,side.y*5),mark,1.65,true)
+		return
+	var ring := 5.0+fposmod(motion_clock*24.0,13.0)
+	draw_arc(at,ring,0,TAU,22,Color("#edd080a1") if run.forced_sound else Color("#eb9d6c6b"),1.4)
+
 func _map_motion() -> void:
-	if run.noise_time>0.0 and run.heard_target!=Run.NONE:
-		var ring := 5.0+fposmod(motion_clock*24.0,13.0)
-		draw_arc(_at(Vector2(run.heard_target)),ring,0,TAU,22,Color("#edd080a1") if run.forced_sound else Color("#eb9d6c6b"),1.4)
+	_watcher_light()
+	if run.ledger_time>0.0:
+		var paper := _at(Vector2(run.marker("R")))+Vector2(-10,14)
+		draw_rect(Rect2(paper,Vector2(20,3)),Color("#213030"))
+		draw_rect(Rect2(paper,Vector2(20*(1.0-run.ledger_time/Run.LEDGER_WAIT),3)),HONEY)
+	if run.bell_left>0.0:
+		var spring := _at(Vector2(run.armed_bell))
+		var sweep := TAU*run.bell_left/Run.BELL_DELAY
+		draw_arc(spring,12.5,0.0,TAU,24,BLACK,4.0,true)
+		draw_arc(spring,12.5,-PI*.5,-PI*.5+sweep,24,HONEY,2.4,true)
+	_draw_pursuit_signal()
 	var near := run.nearby()
 	if near!=Run.NONE:
 		draw_rect(Rect2(_at(Vector2(near))-Vector2(11,11),Vector2(22,22)),Color("#f7cd8caf"),false,1)
 	var my_center := _at(view_player)
 	var ghost := _at(view_enemy)
-	if run.dist(run.player,run.enemy)<=9:
+	if run.player_sees_watcher():
 		if run.visible_watch:
 			draw_line(ghost,my_center,Color("#de735c73"),2.0)
 		var pacing := view_enemy.distance_squared_to(Vector2(run.enemy))>.008
@@ -375,6 +800,15 @@ func _map_motion() -> void:
 		if run.visible_watch:
 			draw_arc(ghost+Vector2(0,8),14.0,0,TAU,24,Color("#e38e6955"),1.0)
 		_tile(enemy_frame,ghost-Vector2(15,21+rise),Vector2(30,31),Color("#ffd7bc") if run.visible_watch else Color("#ede1c5"))
+	if echo_for>0.0 and echo_cell!=Run.NONE:
+		var color := Color("#e8bf7c")
+		color.a = .65*minf(1.0,echo_for/.23)
+		var arc_origin := _at(Vector2(echo_cell))
+		var direction := Vector2(echo_cell-run.player).angle()
+		var swept := direction+PI
+		var r := 7.0+(1.0-echo_for/.40)*5.0
+		draw_arc(arc_origin,r,swept-.57,swept+.57,10,color,1.35,true)
+		draw_arc(arc_origin,r+4.0,swept-.44,swept+.44,10,color,1.1,true)
 	var moving := view_player.distance_squared_to(Vector2(run.player))>.007
 	var phase := int(motion_clock*13.0)%2
 	var facing := (Run.DIRECTIONS.find(run.facing)+4)%4
@@ -413,10 +847,27 @@ func _draw_underlay() -> void:
 		for column in range(first_column,last_column):
 			if column>=0 and column<13 and row>=0 and row<18:
 				continue
+			if run.level==2:
+				continue
 			var tile := 28+posmod(column+row,2) if run.level==1 else posmod(column*7+row*41,4)
 			var coord := MAP_CORNER+Vector2(column,row)*TILE
 			_tile(tile,coord,Vector2(TILE,TILE),Color("#41545a"),surface)
 	_room()
+
+func _sound_icon() -> void:
+	var center := Vector2(353,64)
+	draw_circle(center,21.0,Color("#25363d"))
+	var base := PackedVector2Array([Vector2(-10,-3),Vector2(-5,-3),Vector2(0,-8),
+		Vector2(0,8),Vector2(-5,3),Vector2(-10,3)])
+	for i in range(base.size()):
+		base[i] += center
+	draw_colored_polygon(base,FACE)
+	if quiet:
+		draw_line(center+Vector2(5,-4),center+Vector2(12,4),WARM,1.8,true)
+		draw_line(center+Vector2(5,4),center+Vector2(12,-4),WARM,1.8,true)
+	else:
+		draw_arc(center+Vector2(1,0),6.0,-.8,.8,10,FACE,1.45,true)
+		draw_arc(center+Vector2(1,0),10.0,-.86,.86,12,FACE,1.45,true)
 
 func _draw() -> void:
 	var offset := _scene_offset()
@@ -426,24 +877,110 @@ func _draw() -> void:
 		draw_texture_rect(underlay.get_texture(),bounds,false)
 	_copy("HOTEL 13",Vector2(24,59),29,FACE)
 	_copy("0%d  /  %s" % [run.level+1,Run.FLOOR_NAMES[run.level]],Vector2(26,82),14,HONEY)
-	draw_circle(Vector2(353,64),21,Color("#25363d"))
-	_center("×" if quiet else "♪",Vector2(353,71),19,FACE)
+	_sound_icon()
 	_map_motion()
 	var goal_text := "Encuentra la llave" if run.level==0 and not run.has_key else ("Sube al vestíbulo" if run.level==0 else ("Devuelve la corriente" if not run.power else "Sal a la calle"))
-	_center(notice if notice_for>0 else ("Fuera de la vista" if run.hiding() else goal_text),Vector2(195,662),15,HONEY)
+	if run.level==2:
+		goal_text = "Habitación 13"
+	var status := "Te ha visto" if run.visible_watch else ("Fuera de la vista" if run.hiding() else "")
+	if status.is_empty():
+		_center(notice if notice_for>0 else goal_text,Vector2(195,662),15,HONEY)
+	else:
+		_center(status,Vector2(195,657),15,WARM if run.visible_watch else FACE)
+		_center(goal_text,Vector2(195,679),12,HONEY)
 	_draw_dpad()
-	var action := run.action_at(run.nearby())
-	draw_circle(ENTER,54,Color("#b28d62") if not action.is_empty() else Color("#323e43"))
+	var action := run.action_at(run.easing_door if run.easing_door!=Run.NONE else run.nearby())
+	var action_tint := Color("#b06b4d") if action=="emergency_power" else Color("#b28d62")
+	draw_circle(ENTER,54,action_tint if not action.is_empty() else Color("#323e43"))
 	draw_arc(ENTER,54,0,TAU,44,HONEY if not action.is_empty() else Color("#687977"),1.3)
-	var picture: int = {"locked":16,"key":13,"door":9,"shut":10,"bell":12,"power":14,"exit":15}.get(action,15)
-	_tile(picture,ENTER-Vector2(18,18),Vector2(36,36),Color.WHITE if not action.is_empty() else Color("#92978a"))
-	var call: String = {"locked":"Cerrado","key":"Recoger","door":"Abrir","shut":"Cerrar","bell":"Tocar","power":"Subir corriente","exit":"Salir"}.get(action,"Actuar")
-	_center(call,ENTER+Vector2(0,77),13,FACE)
+	var picture: int = {"locked":16,"key":13,"door":9,"shut":10,"exit":15,"room13":9,"leave_wing":15,"listen":12}.get(action,15)
+	if action in ["ledger","ledger_opening"]:
+		_ledger_glyph(self,ENTER-Vector2(14,15),1.6)
+	elif action=="listen":
+		_draw_listen_icon(ENTER)
+	elif action=="bell":
+		_bell_glyph(self,ENTER,BellFace.READY,1.9)
+	elif action in ["power","emergency_power"]:
+		_power_symbol(self,ENTER,panel_marker(run.nearby()),1.75)
+	else:
+		_tile(picture,ENTER-Vector2(18,18),Vector2(36,36),Color.WHITE if not action.is_empty() else Color("#92978a"))
+	_center(_action_copy(action),Vector2(ENTER.x,ACTION_LABEL_BASELINE),ACTION_LABEL_FONT,FACE)
+	if action in ["door","ledger"] or (action=="bell" and run.can_wind_bell(run.nearby())):
+		_center("Mantén: sin ruido" if action!="bell" else "Mantén: dar cuerda",Vector2(ENTER.x,ACTION_HINT_BASELINE),ACTION_HINT_FONT,HONEY)
+		if run.easing_left>0.0:
+			draw_arc(ENTER,54,-PI*.5,-PI*.5+TAU*(1.0-run.easing_left/run.ease_total()),32,HONEY,3.8)
 	if not run.end_state.is_empty():
 		draw_rect(bounds,Color("#0c151acb"))
 		draw_rect(Rect2(37,315,316,230),Color("#27373d"))
-		var win := run.end_state=="escaped"
-		_center("Ya estás fuera" if win else "Te encontró",Vector2(195,388),30,FACE if win else WARM)
-		_center("La calle está en silencio." if win else "La alfombra calla tus pasos.",Vector2(195,421),13,FACE)
-		draw_rect(Rect2(85,457,220,58),Color("#b29369"))
+		var ending: String = run.end_state
+		var title: String = {"escaped":"Ya estás fuera","caught":"Te encontró","left":"Te das la vuelta","room13":"Habitación 13"}[ending]
+		if ending=="room13":
+			_draw_room_reveal()
+		else:
+			_center(title,Vector2(195,388),30,FACE if ending!="caught" else WARM)
+			var caption: String = {"escaped":_escape_caption(),"caught":_capture_caption(),"left":"Dejas la luz encendida."}[ending]
+			_center(caption,Vector2(195,405 if ending=="escaped" and run.has_ledger else 421),13,FACE)
+		if ending=="escaped" and run.has_ledger:
+			draw_rect(FOLLOW,Color("#47594f"))
+			draw_rect(FOLLOW,HONEY,false,1)
+			_center("Seguir el registro",Vector2(195,440),15,HONEY)
+		draw_rect(REPLAY,Color("#b29369"))
 		_center("Volver al hotel",Vector2(195,492),17,BLACK)
+
+func mirror_tile() -> int:
+	# Two short turns, drawn independently of the character outside the room.
+	if reveal_age<.32:
+		return 17
+	return 18 if reveal_age<.54 else 19
+
+func _draw_listen_icon(center: Vector2) -> void:
+	var ink := Color("#172729")
+	var profile := PackedVector2Array([Vector2(-13,-3),Vector2(-13,-10),Vector2(-7,-16),
+		Vector2(5,-16),Vector2(12,-10),Vector2(12,-2),Vector2(6,5),Vector2(4,11),
+		Vector2(-1,15),Vector2(-7,12),Vector2(-7,7)])
+	for i in range(profile.size()):
+		profile[i] += center
+	draw_polyline(profile,ink,3.0,true)
+	draw_arc(center+Vector2(-.5,-5),6.8,-PI,.8,11,ink,2.4,true)
+	draw_line(center+Vector2(0,0),center+Vector2(-3,6),ink,2.4,true)
+
+func _draw_room_reveal() -> void:
+	var reveal := smoothstep(.08,.57,reveal_age)
+	var glow := reveal*room_lighting
+	draw_rect(Rect2(67,321,256,108),Color("#101820").lerp(Color("#172027"),glow))
+	# Ambient bedside light makes the room warmer, but the glass keeps its own light.
+	for i in range(5):
+		draw_line(Vector2(68,395+i*6),Vector2(321,395+i*6),Color("#1a242e").lerp(Color("#2c3339"),glow),1.0)
+	draw_rect(Rect2(85,350,51,43),Color("#171f28").lerp(Color("#263035"),glow))
+	draw_rect(Rect2(90,354,41,17),Color("#212d37").lerp(Color("#3a494c"),glow))
+	draw_rect(Rect2(92,388,42,4),Color("#352f31").lerp(Color("#6b5140"),glow))
+	if glow>.0:
+		draw_colored_polygon(PackedVector2Array([Vector2(280,356),Vector2(229,405),Vector2(322,405)]),Color(1.0,.73,.38,.07*glow))
+	draw_rect(Rect2(152,325,86,96),Color("#53413a").lerp(Color("#85644c"),glow))
+	draw_rect(Rect2(158,331,74,84),Color("#212e3a").lerp(Color("#3a5362"),reveal*(.58+.42*room_lighting)))
+	var glass_color := Color("#40535b").lerp(Color("#9bbbc5").lerp(Color("#dfdbbd"),room_lighting),reveal)
+	_tile(mirror_tile(),Vector2(174,341),Vector2(42,57),glass_color)
+	draw_line(Vector2(160,359),Vector2(183,333),Color("#77909f"),1.0)
+	draw_line(Vector2(160,368),Vector2(190,334),Color("#4b6578"),1.0)
+	draw_rect(Rect2(260,373,42,18),Color("#202b36").lerp(Color("#39424a"),glow))
+	var base := Color("#576062").lerp(Color("#9b815b"),glow)
+	draw_rect(Rect2(273,369,14,4),base)
+	draw_line(Vector2(280,353),Vector2(280,369),base,2.0)
+	var shade := PackedVector2Array([Vector2(273,346),Vector2(287,346),Vector2(292,359),Vector2(268,359)])
+	draw_colored_polygon(shade,Color("#4e5e67").lerp(HONEY,glow))
+	draw_line(Vector2(290,359),Vector2(290,365),Color("#96a3a2").lerp(HONEY,glow),1.0)
+	draw_circle(Vector2(290,365),1.4,Color("#96a3a2").lerp(HONEY,glow))
+	_center("Habitación 13",Vector2(195,445),17,HONEY)
+
+func _capture_caption() -> String:
+	match run.capture_cause:
+		"sound": return "El ruido lo guio hasta ti."
+		"sight": return "Te vio desde el pasillo."
+		"lure": return "Se acercó a la distracción."
+		_: return "Os cruzasteis en su ronda."
+
+func _escape_caption() -> String:
+	return "Habitación 13. Tu nombre, de ayer." if run.has_ledger else "La calle está en silencio."
+
+func _action_copy(action: String) -> String:
+	return {"ledger":"Abrir registro","ledger_opening":"Abriendo…","locked":"Cerrado","key":"Recoger","door":"Abrir","shut":"Cerrar","bell":"Tocar","power":"Subir corriente","emergency_power":"Relé rápido · ruido","exit":"Salir","room13":"Abrir habitación","leave_wing":"Volver a la calle","listen":"Escuchar"}.get(action,"Actuar")
