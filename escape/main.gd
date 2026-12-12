@@ -54,6 +54,8 @@ var notice_for := 0.0
 var seen_event := -1
 var reveal_age := 0.0
 var report_focus := -1
+enum Receipt { NONE, SMUDGED, READABLE }
+var room_receipt := Receipt.NONE
 var hatch_overlay
 var room_light_on := true
 var room_imprint_examined := false
@@ -402,6 +404,7 @@ func _touch_tile(at: Vector2i) -> void:
 
 func _retry() -> void:
 	run = Run.new()
+	room_receipt = Receipt.NONE
 	door_player.stop()
 	reveal_age = 0.0
 	room_light_on = true
@@ -1061,7 +1064,17 @@ func _open_hatch() -> void:
 	hatch_overlay = HatchView.new()
 	hatch_overlay.position = _scene_offset()
 	hatch_overlay.retreat.connect(_leave_hatch)
+	hatch_overlay.receipt_ready.connect(_carry_receipt)
 	add_child(hatch_overlay)
+
+func _carry_receipt(readable: bool) -> void:
+	if readable:
+		room_receipt = Receipt.READABLE
+	elif room_receipt == Receipt.NONE:
+		room_receipt = Receipt.SMUDGED
+
+func room_receipt_card() -> Rect2:
+	return Rect2(103,386,28,30) if run.end_state=="room13" and room_receipt!=Receipt.NONE else Rect2()
 
 func _leave_hatch() -> void:
 	hatch_overlay.queue_free()
@@ -1110,6 +1123,16 @@ func _draw_room_reveal() -> void:
 	draw_colored_polygon(shade,Color("#4e5e67").lerp(HONEY,glow))
 	draw_line(Vector2(290,359),Vector2(290,365),Color("#96a3a2").lerp(HONEY,glow),1.0)
 	draw_circle(Vector2(290,365),1.4,Color("#96a3a2").lerp(HONEY,glow))
+	var receipt := room_receipt_card()
+	if receipt.has_area():
+		var ink := Color("#433130")
+		draw_rect(receipt.grow(2),Color("#142228"))
+		draw_rect(receipt,Color("#d7c399") if room_receipt==Receipt.READABLE else Color("#817870"))
+		if room_receipt==Receipt.READABLE:
+			_center("13",receipt.get_center()+Vector2(0,5),16,ink)
+		else:
+			draw_line(receipt.position+Vector2(6,12),receipt.position+Vector2(22,21),ink,4)
+
 	if room_imprint_visible():
 		draw_rect(FOLLOW,Color("#47594f"))
 		draw_rect(FOLLOW,HONEY,false,1)

@@ -1,0 +1,49 @@
+extends "res://tests/evidence_keyboard_touch.gd"
+
+func test_title() -> String:
+	return "Room 13 receives the physical service-hatch receipt"
+
+func after_evidence() -> void:
+	await tap(Vector2(195,435))
+	if not (await travel(Vector2i(3,13),false) and await travel(Vector2i(3,9),false) and await reach("T")):
+		expect(false,"Covered route must reach Room 13")
+		return
+	await tap(Vector2(280,369))
+	await frames(12)
+	await tap(Vector2(195,370))
+	await tap(Vector2(195,435))
+	if not is_instance_valid(game.hatch_overlay):
+		expect(false,"Dark inspection must open the real hatch")
+		return
+	var carries_receipt: bool=game.has_method("room_receipt_card") and "room_receipt" in game
+	await tap(Vector2(75,115))
+	if carries_receipt:
+		expect(not game.room_receipt_card().has_area(),"Returning before completion does not invent a receipt")
+
+	await tap(Vector2(195,435))
+	await tap(Vector2(111,245))
+	await tap(Vector2(270,409))
+	for x in [2,3,4,5]:
+		await tap(Vector2(58+54*x,245))
+	expect(game.hatch_overlay.hatch.finished and not game.hatch_overlay.hatch.rubbing,"Spending the rubbing finishes quickly but leaves smudged proof")
+	await tap(Vector2(75,115))
+	if not carries_receipt:
+		expect(false,"After the physical completed receipt, returning cannot carry it into Room 13")
+		await tap(Vector2(195,485))
+		return
+
+	var card: Rect2=game.room_receipt_card()
+	expect(game.room_receipt==1 and card.has_area() and not card.intersects(game.ROOM_GLASS) and not card.intersects(game.ROOM_LAMP) and not card.intersects(game.REPLAY),"Smudged paper is physically visible without covering room actions")
+	await tap(Vector2(195,435))
+	await tap(Vector2(111,245))
+	await tap(Vector2(90,409))
+	for x in [2,3,4,5]:
+		await tap(Vector2(58+54*x,245))
+	expect(game.hatch_overlay.hatch.finished and game.hatch_overlay.hatch.rubbing,"Timing keeps the legible rubbing")
+	await tap(Vector2(195,500))
+	await tap(Vector2(75,115))
+	expect(game.room_receipt==2 and game.room_receipt_card().has_area(),"Completed best evidence survives a hatch retry and return")
+	await tap(Vector2(280,369))
+	expect(game.room_light_on and game.room_receipt==2 and game.room_receipt_card().has_area(),"A physical document persists in light, unlike the mirror print")
+	await tap(Vector2(195,485))
+	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area(),"A fresh run never inherits the receipt")

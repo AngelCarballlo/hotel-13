@@ -1,6 +1,7 @@
 extends Node2D
 
 signal retreat
+signal receipt_ready(readable: bool)
 const Hatch = preload("res://escape/service_hatch/hatch.gd")
 const ORIGIN := Vector2(32,220)
 const TILE := 54.0
@@ -16,10 +17,10 @@ func _input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
-			KEY_LEFT: hatch.step(Vector2i.LEFT)
-			KEY_RIGHT: hatch.step(Vector2i.RIGHT)
-			KEY_UP: hatch.step(Vector2i.UP)
-			KEY_DOWN: hatch.step(Vector2i.DOWN)
+			KEY_LEFT: _step(Vector2i.LEFT)
+			KEY_RIGHT: _step(Vector2i.RIGHT)
+			KEY_UP: _step(Vector2i.UP)
+			KEY_DOWN: _step(Vector2i.DOWN)
 			KEY_SPACE: hatch.wait()
 			KEY_E: hatch.shade(hatch.position+Vector2i.RIGHT)
 			KEY_R: hatch = Hatch.new()
@@ -40,8 +41,12 @@ func _input(e: InputEvent) -> void:
 			hatch.shade(hatch.position+Vector2i.RIGHT)
 		else:
 			var cell := Vector2i(((at-ORIGIN)/TILE).floor())
-			hatch.step(cell-hatch.position)
+			_step(cell-hatch.position)
 		queue_redraw()
+
+func _step(direction: Vector2i) -> void:
+	if hatch.step(direction) and hatch.finished:
+		receipt_ready.emit(hatch.rubbing)
 
 func button(rect: Rect2, label: String, enabled := true) -> void:
 	draw_rect(rect,Color("#344944") if enabled else Color("#252f33"))
