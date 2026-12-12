@@ -18,6 +18,7 @@ const ACTION_HINT_BASELINE := 827.0
 const REPLAY := Rect2(85,457,220,58)
 const FOLLOW := Rect2(85,417,220,35)
 const ROOM_GLASS := Rect2(152,325,86,96)
+const HatchView = preload("res://escape/service_hatch/view.gd")
 const ROOM_LAMP := Rect2(253,333,57,75)
 const FACE := Color("#d0d5b9")
 const HONEY := Color("#f5cf82")
@@ -53,6 +54,7 @@ var notice_for := 0.0
 var seen_event := -1
 var reveal_age := 0.0
 var report_focus := -1
+var hatch_overlay
 var room_light_on := true
 var room_imprint_examined := false
 var room_lighting := 1.0
@@ -127,6 +129,11 @@ func _follow_floor() -> void:
 	step_flash = 0.0
 
 func _process(dt: float) -> void:
+	if hatch_overlay!=null:
+		var offset := _scene_offset()
+		if hatch_overlay.position!=offset:
+			hatch_overlay.position = offset
+			hatch_overlay.queue_redraw()
 	if suspension!=0:
 		return
 	if echo_mix_left>0.0:
@@ -238,6 +245,11 @@ func _unwind_input() -> void:
 	step_flash = 0.0
 
 func _input(e: InputEvent) -> void:
+	if hatch_overlay!=null:
+		if suspension==0 and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode==KEY_M:
+			_toggle_sound()
+			get_viewport().set_input_as_handled()
+		return
 	# Godot can emit its compatibility mouse press before its physical touch on Web.
 	if suspension!=0 or e.device==InputEvent.DEVICE_ID_EMULATION:
 		return
@@ -257,6 +269,9 @@ func _input(e: InputEvent) -> void:
 				_toggle_room_light()
 			else:
 				_use()
+			get_viewport().set_input_as_handled()
+		elif e.physical_keycode==KEY_E and room_imprint_visible():
+			_open_hatch()
 			get_viewport().set_input_as_handled()
 		elif e.physical_keycode == KEY_M:
 			_toggle_sound()
@@ -333,6 +348,9 @@ func _press(at: Vector2) -> void:
 		_toggle_sound()
 		return
 	if not run.end_state.is_empty():
+		if FOLLOW.has_point(at) and room_imprint_visible():
+			_open_hatch()
+			return
 		if FOLLOW.has_point(at) and _follow_report():
 			return
 		elif REPLAY.has_point(at):
@@ -561,6 +579,8 @@ func _notification(what: int) -> void:
 		NOTIFICATION_APPLICATION_FOCUS_OUT: suspension |= APP_UNFOCUSED
 		NOTIFICATION_APPLICATION_FOCUS_IN: suspension &= ~APP_UNFOCUSED
 		_: return
+	if hatch_overlay!=null:
+		hatch_overlay.controls_enabled = suspension==0
 	if previous==0 and suspension!=0:
 		_unwind_input()
 		_stop_heartbeat()
@@ -1013,6 +1033,18 @@ func _toggle_room_light() -> void:
 	if room_light_on:
 		room_imprint_examined = false
 
+func _open_hatch() -> void:
+	_unwind_input()
+	hatch_overlay = HatchView.new()
+	hatch_overlay.position = _scene_offset()
+	hatch_overlay.retreat.connect(_leave_hatch)
+	add_child(hatch_overlay)
+
+func _leave_hatch() -> void:
+	hatch_overlay.queue_free()
+	hatch_overlay = null
+	queue_redraw()
+
 func _examine_room_glass() -> void:
 	if not room_light_on:
 		room_imprint_examined = true
@@ -1055,7 +1087,12 @@ func _draw_room_reveal() -> void:
 	draw_colored_polygon(shade,Color("#4e5e67").lerp(HONEY,glow))
 	draw_line(Vector2(290,359),Vector2(290,365),Color("#96a3a2").lerp(HONEY,glow),1.0)
 	draw_circle(Vector2(290,365),1.4,Color("#96a3a2").lerp(HONEY,glow))
-	_center("Habitación 13",Vector2(195,445),17,HONEY)
+	if room_imprint_visible():
+		draw_rect(FOLLOW,Color("#47594f"))
+		draw_rect(FOLLOW,HONEY,false,1)
+		_center("Postigo de servicio · E",Vector2(195,440),15,HONEY)
+	else:
+		_center("Habitación 13",Vector2(195,445),17,HONEY)
 
 func _capture_caption() -> String:
 	match run.capture_cause:
