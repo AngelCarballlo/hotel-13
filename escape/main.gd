@@ -50,6 +50,7 @@ var notice := ""
 var notice_for := 0.0
 var seen_event := -1
 var reveal_age := 0.0
+var report_focus := -1
 var room_light_on := true
 var room_lighting := 1.0
 var use_hint := true
@@ -109,6 +110,7 @@ func _ready() -> void:
 	queue_redraw()
 
 func _follow_floor() -> void:
+	report_focus = -1
 	view_player = Vector2(run.player)
 	view_enemy = Vector2(run.enemy)
 	last_enemy_cell = run.enemy
@@ -239,6 +241,9 @@ func _input(e: InputEvent) -> void:
 		if e.physical_keycode in ARROW_KEYS:
 			if run.end_state.is_empty():
 				_step(ARROW_KEYS[e.physical_keycode])
+			elif e.physical_keycode in [KEY_UP,KEY_DOWN] and report_evidence_card().has_area():
+				report_focus = 1 if e.physical_keycode==KEY_DOWN else 0
+				queue_redraw()
 			get_viewport().set_input_as_handled()
 		elif e.physical_keycode in [KEY_SPACE,KEY_ENTER]:
 			_enable_audio()
@@ -310,9 +315,8 @@ func _press(at: Vector2) -> void:
 		_toggle_sound()
 		return
 	if not run.end_state.is_empty():
-		if FOLLOW.has_point(at) and run.follow_ledger():
-			_follow_floor()
-			queue_redraw()
+		if FOLLOW.has_point(at) and _follow_report():
+			return
 		elif REPLAY.has_point(at):
 			_retry()
 		elif run.end_state=="room13" and ROOM_LAMP.has_point(at):
@@ -329,8 +333,17 @@ func _press(at: Vector2) -> void:
 	elif Rect2(MAP_CORNER,Vector2(13*TILE,18*TILE)).has_point(at):
 		_touch_tile(_from_screen(at))
 
+func _follow_report() -> bool:
+	if not run.follow_ledger():
+		return false
+	_follow_floor()
+	queue_redraw()
+	return true
+
 func _use() -> void:
 	if not run.end_state.is_empty():
+		if report_focus!=1 and _follow_report():
+			return
 		_retry()
 		return
 	var candidate := run.nearby()
@@ -933,6 +946,9 @@ func _draw() -> void:
 			_center("Seguir el registro",Vector2(195,440),15,HONEY)
 		draw_rect(REPLAY,Color("#b29369"))
 		_center("Volver al hotel",Vector2(195,492),17,BLACK)
+		if report.has_area() and report_focus>=0:
+			var focused := REPLAY if report_focus==1 else FOLLOW
+			draw_rect(focused.grow(3),FACE,false,1.4)
 
 func report_evidence_card() -> Rect2:
 	return Rect2(68,347,65,57) if run.end_state=="escaped" and run.has_ledger else Rect2()
