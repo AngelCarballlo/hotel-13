@@ -914,18 +914,45 @@ func _draw() -> void:
 		draw_rect(Rect2(37,315,316,230),Color("#27373d"))
 		var ending: String = run.end_state
 		var title: String = {"escaped":"Ya estás fuera","caught":"Te encontró","left":"Te das la vuelta","room13":"Habitación 13"}[ending]
+		var report := report_evidence_card()
 		if ending=="room13":
 			_draw_room_reveal()
+		elif report.has_area():
+			_draw_ledger_report(report)
+			_center(title,Vector2(226,373),25,FACE)
+			var clue := _escape_caption().split(". ",false,1)
+			_center(clue[0],Vector2(226,393),14,HONEY)
+			_center(clue[1],Vector2(226,408),14,FACE)
 		else:
 			_center(title,Vector2(195,388),30,FACE if ending!="caught" else WARM)
 			var caption: String = {"escaped":_escape_caption(),"caught":_capture_caption(),"left":"Dejas la luz encendida."}[ending]
-			_center(caption,Vector2(195,405 if ending=="escaped" and run.has_ledger else 421),13,FACE)
-		if ending=="escaped" and run.has_ledger:
+			_center(caption,Vector2(195,421),13,FACE)
+		if report.has_area():
 			draw_rect(FOLLOW,Color("#47594f"))
 			draw_rect(FOLLOW,HONEY,false,1)
 			_center("Seguir el registro",Vector2(195,440),15,HONEY)
 		draw_rect(REPLAY,Color("#b29369"))
 		_center("Volver al hotel",Vector2(195,492),17,BLACK)
+
+func report_evidence_card() -> Rect2:
+	return Rect2(68,347,65,57) if run.end_state=="escaped" and run.has_ledger else Rect2()
+
+func _draw_ledger_report(area: Rect2) -> void:
+	var p := area.position
+	draw_rect(area.grow(2),Color("#1c282d"))
+	draw_rect(area,Color("#713f38"))
+	draw_rect(Rect2(p+Vector2(4,4),Vector2(28,48)),Color("#cdb58b"))
+	draw_rect(Rect2(p+Vector2(33,4),Vector2(28,48)),Color("#ead3a6"))
+	draw_line(p+Vector2(32,5),p+Vector2(32,52),Color("#876c50"),2.0)
+	var ink := Color("#6a5246")
+	for line_ in [14.0,23.0,32.0,41.0]:
+		draw_line(p+Vector2(8,line_),p+Vector2(27,line_),ink,1.15)
+		draw_line(p+Vector2(38,line_),p+Vector2(56,line_),ink,1.15)
+	# The marked row ties the physical evidence to the same numbered door upstairs.
+	draw_rect(Rect2(p+Vector2(6,19),Vector2(24,8)),Color("#e4c078"),false,1.4)
+	draw_rect(Rect2(p+Vector2(37,18),Vector2(21,17)),Color("#b2795a"))
+	draw_rect(Rect2(p+Vector2(39,20),Vector2(17,13)),ink,false,1)
+	_center("13",p+Vector2(47.5,31),11,BLACK)
 
 func mirror_tile() -> int:
 	# Two short turns, drawn independently of the character outside the room.
