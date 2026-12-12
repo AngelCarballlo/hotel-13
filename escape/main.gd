@@ -44,6 +44,7 @@ var fingers: Dictionary = {}
 const MOUSE_DOOR_POINTER := -1
 const NO_DOOR_POINTER := -2
 var door_finger := NO_DOOR_POINTER
+var door_map_target := Run.NONE
 var last_touch_msec := -999
 var pressed_direction := Vector2i.ZERO
 var step_flash := 0.0
@@ -231,6 +232,7 @@ func _step(direction: Vector2i) -> void:
 
 func _unwind_input() -> void:
 	door_finger = NO_DOOR_POINTER
+	door_map_target = Run.NONE
 	run.cancel_easing_door()
 	fingers.clear()
 	step_flash = 0.0
@@ -272,7 +274,7 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif e is InputEventScreenDrag:
 		last_touch_msec = Time.get_ticks_msec()
-		if e.index==door_finger and not _over_action(e.position):
+		if e.index==door_finger and not _over_door_gesture(e.position):
 			_cancel_door_touch()
 		get_viewport().set_input_as_handled()
 	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and Time.get_ticks_msec()-last_touch_msec>200:
@@ -281,34 +283,43 @@ func _input(e: InputEvent) -> void:
 		elif not e.pressed:
 			_finish_door_touch(e.position,MOUSE_DOOR_POINTER)
 		get_viewport().set_input_as_handled()
-	elif e is InputEventMouseMotion and door_finger==MOUSE_DOOR_POINTER and not _over_action(e.position):
+	elif e is InputEventMouseMotion and door_finger==MOUSE_DOOR_POINTER and not _over_door_gesture(e.position):
 		_cancel_door_touch()
 
 func _over_action(at: Vector2) -> bool:
 	return (at-_scene_offset()).distance_to(ENTER)<61.0
 
+func _over_door_gesture(at: Vector2) -> bool:
+	return _over_action(at) if door_map_target==Run.NONE else _from_screen(at-_scene_offset())==door_map_target
+
 func _door_touch_down(at: Vector2,who: int) -> bool:
-	if not _over_action(at):
+	var button := _over_action(at)
+	var tile := _from_screen(at-_scene_offset())
+	if not button and (not run.end_state.is_empty() or run.dist(run.player,tile)!=1 or run.action_at(tile)!="door"):
 		return false
 	if door_finger!=NO_DOOR_POINTER:
 		return true
-	var target := run.nearby()
-	if not run.begin_easing_door(target) and not run.begin_winding_bell(target) and not run.begin_quiet_search(target):
-		return false
+	var target := run.nearby() if button else tile
+	if not run.begin_easing_door(target):
+		if not button or (not run.begin_winding_bell(target) and not run.begin_quiet_search(target)):
+			return false
 	_enable_audio()
 	door_finger = who
+	door_map_target = Run.NONE if button else tile
 	return true
 
 func _finish_door_touch(at: Vector2,who: int,canceled := false) -> void:
 	if who!=door_finger:
 		return
 	var target := run.easing_door
+	var inside := _over_door_gesture(at)
 	_cancel_door_touch()
-	if target!=Run.NONE and not canceled and _over_action(at):
+	if target!=Run.NONE and not canceled and inside:
 		run.interact(target)
 
 func _cancel_door_touch() -> void:
 	door_finger = NO_DOOR_POINTER
+	door_map_target = Run.NONE
 	run.cancel_easing_door()
 	queue_redraw()
 
