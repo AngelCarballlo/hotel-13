@@ -118,7 +118,7 @@ func _draw() -> void:
 				draw_rect(box.grow(-5),Color("#a87d45") if light else Color("#293b40"))
 				for k in range(3):
 					draw_line(box.position+Vector2(10+k*13,8),box.position+Vector2(10+k*13,42),Color("#ecc88d") if light else Color("#567075"),2)
-				if hatch.exposed:
+				if hatch.closed_ahead(cell):
 					draw_line(box.position+Vector2(4,4),box.end-Vector2(4,4),Color("#bc7e6a"),3)
 			if hatch.position==cell:
 				draw_circle(box.get_center(),9,Color("#f4d184"))

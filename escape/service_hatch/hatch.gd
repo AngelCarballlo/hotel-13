@@ -22,13 +22,18 @@ func wait() -> void:
 	if not finished:
 		turns += 1
 
+func closed_ahead(at: Vector2i) -> bool:
+	# Once seen, leave through cover: advancing on the short lane is blocked,
+	# but the way back to its first landing still obeys the actual sweep.
+	return exposed and at.y==0 and at.x>position.x and at.x in [2,3,4]
+
 func step(direction: Vector2i) -> bool:
 	if finished or direction.length_squared()!=1:
 		return false
 	var next := position+direction
 	if next.x<0 or next.x>5 or next.y<0 or next.y>1 or (direction.y!=0 and next.x not in [0,5]):
 		return false
-	if next.y==0 and ((exposed and next.x in [2,3,4]) or lit(next)):
+	if closed_ahead(next) or lit(next):
 		exposed = true
 		rubbing = false
 		turns += 1
