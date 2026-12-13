@@ -73,6 +73,7 @@ const DIRECTIONS := [Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT]
 const NONE := Vector2i(-1,-1)
 const LEDGER_WAIT := .68
 const LEDGER_QUIET_WAIT := 1.10
+const LEDGER_HOLD_INTENT := .25
 const DOOR_EASE_WAIT := .60
 const BELL_DELAY := .95
 const WINDABLE_BELL := Vector2i(4,13)
@@ -250,6 +251,9 @@ func begin_quiet_search(at: Vector2i) -> bool:
 	easing_left = LEDGER_QUIET_WAIT
 	started = true
 	return true
+
+func quiet_search_held() -> bool:
+	return action_at(easing_door)=="ledger" and LEDGER_QUIET_WAIT-easing_left>=LEDGER_HOLD_INTENT
 
 func ease_total() -> float:
 	return LEDGER_QUIET_WAIT if action_at(easing_door)=="ledger" else DOOR_EASE_WAIT

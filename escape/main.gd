@@ -373,8 +373,9 @@ func _finish_door_touch(at: Vector2,who: int,canceled := false) -> void:
 		return
 	var target := run.easing_door
 	var inside := _over_door_gesture(at)
+	var abandon_search := run.quiet_search_held()
 	_cancel_door_touch()
-	if target!=Run.NONE and not canceled and inside:
+	if target!=Run.NONE and not canceled and inside and not abandon_search:
 		run.interact(target)
 
 func _cancel_door_touch() -> void:
@@ -1097,7 +1098,8 @@ func _draw() -> void:
 		_tile(picture,ENTER-Vector2(18,18),Vector2(36,36),Color.WHITE if not action.is_empty() else Color("#92978a"))
 	_center(_action_copy(action),Vector2(ENTER.x,ACTION_LABEL_BASELINE),ACTION_LABEL_FONT,FACE)
 	if action in ["door","ledger"] or (action=="bell" and run.can_wind_bell(run.nearby())):
-		_center("Mantén: sin ruido" if action!="bell" else "Mantén: dar cuerda",Vector2(ENTER.x,ACTION_HINT_BASELINE),ACTION_HINT_FONT,HONEY)
+		var gesture_hint := "Suelta para cancelar" if run.quiet_search_held() else ("Mantén: sin ruido" if action!="bell" else "Mantén: dar cuerda")
+		_center(gesture_hint,Vector2(ENTER.x,ACTION_HINT_BASELINE),ACTION_HINT_FONT,HONEY)
 		if run.easing_left>0.0:
 			draw_arc(ENTER,54,-PI*.5,-PI*.5+TAU*(1.0-run.easing_left/run.ease_total()),32,HONEY,3.8)
 	if not run.end_state.is_empty():
