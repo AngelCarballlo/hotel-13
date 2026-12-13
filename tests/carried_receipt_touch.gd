@@ -3,7 +3,16 @@ extends "res://tests/evidence_keyboard_touch.gd"
 func test_title() -> String:
 	return "Room 13 receives the physical service-hatch receipt"
 
+func expect_replay(wording: String, purpose: String) -> void:
+	if not game.has_method("replay_copy"):
+		expect(false,purpose+" still presents reset as returning to the hotel")
+		return
+	var actual: String=game.replay_copy()
+	var width: float=ThemeDB.fallback_font.get_string_size(actual,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
+	expect(actual==wording and width<=game.REPLAY.size.x-20.0,purpose+" names the reset without clipping")
+
 func after_evidence() -> void:
+	expect_replay("Jugar de nuevo","The exit offers a real return distinct from reset")
 	await tap(Vector2(195,435))
 	if not (await travel(Vector2i(3,13),false) and await travel(Vector2i(3,9),false) and await reach("T")):
 		expect(false,"Covered route must reach Room 13")
@@ -45,5 +54,13 @@ func after_evidence() -> void:
 	expect(game.room_receipt==2 and game.room_receipt_card().has_area(),"Completed best evidence survives a hatch retry and return")
 	await tap(Vector2(280,369))
 	expect(game.room_light_on and game.room_receipt==2 and game.room_receipt_card().has_area(),"A physical document persists in light, unlike the mirror print")
+	expect_replay("Jugar de nuevo","The room with the retained calco")
 	await tap(Vector2(195,485))
 	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area(),"A fresh run never inherits the receipt")
+
+	# The completed touch route above is not a failure fixture. Separately
+	# select the lost state to verify its distinct one-button action copy.
+	game.run.lose()
+	expect_replay("Reintentar","The capture result")
+	await tap(Vector2(195,485))
+	expect(game.run.end_state.is_empty() and not game.run.has_ledger,"Retry from capture still starts a fresh game")

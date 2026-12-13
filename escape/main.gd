@@ -1057,10 +1057,13 @@ func _draw() -> void:
 			draw_rect(FOLLOW,HONEY,false,1)
 			_center("Seguir el registro",Vector2(195,440),15,HONEY)
 		draw_rect(REPLAY,Color("#b29369"))
-		_center("Jugar de nuevo" if ending=="left" else "Volver al hotel",Vector2(195,492),17,BLACK)
+		_center(replay_copy(),Vector2(195,492),17,BLACK)
 		if report.has_area() and report_focus>=0:
 			var focused := REPLAY if report_focus==1 else FOLLOW
 			draw_rect(focused.grow(3),FACE,false,1.4)
+
+func replay_copy() -> String:
+	return "Reintentar" if run.end_state=="caught" else "Jugar de nuevo"
 
 func report_evidence_card() -> Rect2:
 	return LEDGER_CARD if run.end_state=="escaped" and run.has_ledger else Rect2()
