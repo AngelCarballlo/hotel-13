@@ -17,6 +17,7 @@ const ACTION_LABEL_BASELINE := 802.0
 const ACTION_HINT_BASELINE := 827.0
 const REPLAY := Rect2(85,457,220,58)
 const FOLLOW := Rect2(85,417,220,35)
+const LEDGER_CARD := Rect2(68,365,254,45)
 const ROOM_GLASS := Rect2(152,325,86,96)
 const HatchView = preload("res://escape/service_hatch/view.gd")
 const ROOM_LAMP := Rect2(253,333,57,75)
@@ -1011,11 +1012,12 @@ func _draw() -> void:
 		var ending: String = run.end_state
 		var title: String = {"escaped":"Ya estás fuera","caught":"Te encontró","left":"Te das la vuelta","room13":"Habitación 13"}[ending]
 		var report := report_evidence_card()
+		var retained := withdrawal_evidence_card()
 		if ending=="room13":
 			_draw_room_reveal()
-		elif report.has_area():
-			_center(title,Vector2(195,350),25,FACE)
-			_draw_ledger_report(report)
+		elif report.has_area() or retained.has_area():
+			_center("Sales con el registro" if retained.has_area() else title,Vector2(195,350),25,FACE)
+			_draw_ledger_report(retained if retained.has_area() else report)
 		else:
 			_center(title,Vector2(195,388),30,FACE if ending!="caught" else WARM)
 			var caption: String = {"escaped":_escape_caption(),"caught":_capture_caption(),"left":"Dejas la luz encendida."}[ending]
@@ -1025,13 +1027,16 @@ func _draw() -> void:
 			draw_rect(FOLLOW,HONEY,false,1)
 			_center("Seguir el registro",Vector2(195,440),15,HONEY)
 		draw_rect(REPLAY,Color("#b29369"))
-		_center("Volver al hotel",Vector2(195,492),17,BLACK)
+		_center("Jugar de nuevo" if ending=="left" else "Volver al hotel",Vector2(195,492),17,BLACK)
 		if report.has_area() and report_focus>=0:
 			var focused := REPLAY if report_focus==1 else FOLLOW
 			draw_rect(focused.grow(3),FACE,false,1.4)
 
 func report_evidence_card() -> Rect2:
-	return Rect2(68,365,254,45) if run.end_state=="escaped" and run.has_ledger else Rect2()
+	return LEDGER_CARD if run.end_state=="escaped" and run.has_ledger else Rect2()
+
+func withdrawal_evidence_card() -> Rect2:
+	return LEDGER_CARD if run.end_state=="left" and run.has_ledger else Rect2()
 
 func report_entry_fields(area: Rect2) -> Array:
 	if not area.has_area():

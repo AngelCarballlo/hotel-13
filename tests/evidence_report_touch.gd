@@ -29,5 +29,17 @@ func after_evidence() -> void:
 		"Only the explicit report action returns upstairs and clears the result")
 	await tile(game.run.marker("Q"))
 	expect(game.run.end_state=="left" and not game.report_evidence_card().has_area(),"You can leave without having to reach the mirror")
+	expect(game.run.has_ledger and game.room_receipt==0,"Leaving alive retains the existing proof but does not award the missing calco")
+	if not game.has_method("withdrawal_evidence_card"):
+		expect(false,"Returning alive falsely loses the visible ledger and doesn't distinguish the chosen withdrawal")
+	else:
+		var retained: Rect2=game.withdrawal_evidence_card()
+		expect(retained==piece,"The same dated entry is shown after leaving, not an invented new clue")
+		await tap(retained.get_center())
+		await tap(game.FOLLOW.get_center())
+		expect(game.run.end_state=="left" and game.run.level==2,"The terminal choice leaves no invisible follow button")
+
 	await tap(Vector2(195,485))
 	expect(not game.report_evidence_card().has_area(),"A new run cannot inherit the evidence art")
+	if game.has_method("withdrawal_evidence_card"):
+		expect(not game.withdrawal_evidence_card().has_area() and not game.run.has_ledger,"Explicit new run clears the old ledger")
