@@ -21,6 +21,10 @@ const LEDGER_CARD := Rect2(68,365,254,45)
 const ROOM_GLASS := Rect2(152,325,86,96)
 const HatchView = preload("res://escape/service_hatch/view.gd")
 const ROOM_LAMP := Rect2(253,333,57,75)
+const ROOM_PAPER_TOUCH := Rect2(72,347,74,70)
+const AUDIT_YESTERDAY := Rect2(68,384,121,66)
+const AUDIT_TODAY := Rect2(201,384,121,66)
+const AUDIT_BACK := Rect2(99,470,192,66)
 const FACE := Color("#d0d5b9")
 const HONEY := Color("#f5cf82")
 const WARM := Color("#e6a180")
@@ -58,6 +62,9 @@ var reveal_age := 0.0
 var report_focus := -1
 enum Receipt { NONE, SMUDGED, READABLE }
 var room_receipt := Receipt.NONE
+var room_audit_open := false
+var room_dispatch := false
+var room_audit_note := ""
 var hatch_overlay
 var room_light_on := true
 const GLASS_GLARE := .42
@@ -275,7 +282,17 @@ func _input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if e is InputEventKey and not e.echo and e.pressed:
-		if e.physical_keycode in ARROW_KEYS:
+		if room_audit_open:
+			match e.physical_keycode:
+				KEY_ESCAPE, KEY_F: _toggle_room_audit()
+				KEY_1: _match_room_slot(true)
+				KEY_2: _match_room_slot(false)
+				KEY_M: _toggle_sound()
+			get_viewport().set_input_as_handled()
+		elif e.physical_keycode==KEY_F and room_receipt_card().has_area():
+			_toggle_room_audit()
+			get_viewport().set_input_as_handled()
+		elif e.physical_keycode in ARROW_KEYS:
 			if run.end_state.is_empty():
 				_step(ARROW_KEYS[e.physical_keycode])
 			elif e.physical_keycode==KEY_UP and run.end_state=="room13":
@@ -302,7 +319,7 @@ func _input(e: InputEvent) -> void:
 		if e.pressed and not e.is_canceled():
 			if not fingers.has(e.index):
 				fingers[e.index] = true
-				if not _door_touch_down(e.position,e.index):
+				if (not room_audit_open or fingers.size()==1) and not _door_touch_down(e.position,e.index):
 					_press(e.position)
 		else:
 			_finish_door_touch(e.position,e.index,e.is_canceled())
@@ -372,6 +389,12 @@ func _press(at: Vector2) -> void:
 	if Rect2(329,39,48,48).has_point(at):
 		_toggle_sound()
 		return
+	if room_audit_open:
+		if AUDIT_BACK.has_point(at):
+			_toggle_room_audit()
+		elif AUDIT_YESTERDAY.has_point(at) or AUDIT_TODAY.has_point(at):
+			_match_room_slot(AUDIT_YESTERDAY.has_point(at))
+		return
 	if not run.end_state.is_empty():
 		if FOLLOW.has_point(at) and room_imprint_visible():
 			_open_hatch()
@@ -384,6 +407,8 @@ func _press(at: Vector2) -> void:
 			_toggle_room_light()
 		elif run.end_state=="room13" and ROOM_GLASS.has_point(at):
 			_examine_room_glass()
+		elif room_receipt_card().has_area() and ROOM_PAPER_TOUCH.has_point(at):
+			_toggle_room_audit()
 		return
 	for direction: Vector2i in Run.DIRECTIONS:
 		var center := _pad_point(direction)
@@ -442,6 +467,9 @@ func _touch_tile(at: Vector2i) -> void:
 func _retry() -> void:
 	run = Run.new()
 	room_receipt = Receipt.NONE
+	room_audit_open = false
+	room_dispatch = false
+	room_audit_note = ""
 	door_player.stop()
 	reveal_age = 0.0
 	room_light_on = true
@@ -1061,6 +1089,8 @@ func _draw() -> void:
 		if report.has_area() and report_focus>=0:
 			var focused := REPLAY if report_focus==1 else FOLLOW
 			draw_rect(focused.grow(3),FACE,false,1.4)
+		if room_audit_open:
+			_draw_room_audit()
 
 func replay_copy() -> String:
 	return "Reintentar" if run.end_state=="caught" else "Jugar de nuevo"
@@ -1140,6 +1170,54 @@ func _carry_receipt(readable: bool) -> void:
 func room_receipt_card() -> Rect2:
 	return Rect2(103,386,28,30) if run.end_state=="room13" and room_receipt!=Receipt.NONE else Rect2()
 
+func _toggle_room_audit() -> void:
+	room_audit_open = not room_audit_open
+	room_audit_note = ""
+	queue_redraw()
+
+func _match_room_slot(yesterday: bool) -> void:
+	if room_dispatch:
+		return
+	if room_receipt!=Receipt.READABLE:
+		room_audit_note = "La fecha no se lee. El cajón no cede."
+	elif not yesterday:
+		room_audit_note = "El sello no encaja. Recuperas el calco."
+	else:
+		room_dispatch = true
+		if audio_ready and not quiet and DisplayServer.get_name()!="headless":
+			if not latch_sample:
+				latch_sample = _latch_sound()
+			chime.stream = latch_sample
+			chime.pitch_scale = .84
+			chime.volume_db = -12.0
+			chime.play()
+	queue_redraw()
+
+func _draw_room_audit() -> void:
+	var panel := Rect2(37,302,316,243)
+	draw_rect(panel,Color("#26363b"))
+	draw_rect(panel,Color("#63584a"),false,1)
+	_center("Cajón de partes",Vector2(195,330),20,FACE)
+	if room_dispatch:
+		draw_rect(Rect2(67,347,256,109),Color("#151e21"))
+		draw_rect(Rect2(81,355,227,81),Color("#d4bd90"))
+		_center("PARTE 13  ·  03:17",Vector2(195,380),17,BLACK)
+		draw_line(Vector2(96,391),Vector2(294,391),Color("#8d7455"),1)
+		_center("Traslado por el andén de servicio",Vector2(195,414),13,BLACK)
+		_center("Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
+	else:
+		draw_rect(Rect2(81,343,227,39),Color("#ccb98e") if room_receipt==Receipt.READABLE else Color("#817870"))
+		_center("AYER   ·   TU NOMBRE   ·   13" if room_receipt==Receipt.READABLE else "13   ·   Fecha corrida",Vector2(195,368),15,BLACK)
+		for index in 2:
+			var slot: Rect2 = AUDIT_YESTERDAY if index==0 else AUDIT_TODAY
+			draw_rect(slot,Color("#495248"))
+			draw_rect(Rect2(slot.position+Vector2(9,8),Vector2(slot.size.x-18,6)),BLACK)
+			_center("Ayer · 1" if index==0 else "Hoy · 2",slot.get_center()+Vector2(0,11),15,HONEY)
+		_center(room_audit_note if not room_audit_note.is_empty() else "Busca la ranura del mismo día.",Vector2(195,463),13,FACE)
+	draw_rect(AUDIT_BACK,Color("#3a484a"))
+	draw_rect(AUDIT_BACK,Color("#798781"),false,1)
+	_center("Volver al cuarto",AUDIT_BACK.get_center()+Vector2(0,6),15,FACE)
+
 func _leave_hatch() -> void:
 	hatch_overlay.queue_free()
 	hatch_overlay = null
@@ -1201,6 +1279,10 @@ func _draw_room_reveal() -> void:
 	var receipt := room_receipt_card()
 	if receipt.has_area():
 		var ink := Color("#433130")
+		_center("Papel · F",Vector2(115,380),12,HONEY)
+		if room_dispatch:
+			draw_rect(Rect2(72,390,39,22),Color("#998465"))
+			_center("03:17",Vector2(91,405),10,BLACK)
 		draw_rect(receipt.grow(2),Color("#142228"))
 		draw_rect(receipt,Color("#d7c399") if room_receipt==Receipt.READABLE else Color("#817870"))
 		if room_receipt==Receipt.READABLE:

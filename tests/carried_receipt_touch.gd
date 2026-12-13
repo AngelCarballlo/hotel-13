@@ -1,7 +1,7 @@
 extends "res://tests/evidence_keyboard_touch.gd"
 
 func test_title() -> String:
-	return "Room 13 receives the physical service-hatch receipt"
+	return "Room 13 receives the physical service-hatch receipt and can match its date"
 
 func expect_replay(wording: String, purpose: String) -> void:
 	if not game.has_method("replay_copy"):
@@ -43,6 +43,14 @@ func after_evidence() -> void:
 
 	var card: Rect2=game.room_receipt_card()
 	expect(game.room_receipt==1 and card.has_area() and not card.intersects(game.ROOM_GLASS) and not card.intersects(game.ROOM_LAMP) and not card.intersects(game.REPLAY),"Smudged paper is physically visible without covering room actions")
+	await tap(card.get_center())
+	if not ("room_audit_open" in game) or not game.room_audit_open:
+		expect(false,"The actual smudged paper opens an optional drawer inspection")
+		return
+	await tap(Vector2(129,425))
+	expect(not game.room_dispatch and game.room_receipt==1,"Smudged paper cannot match a slot or disappear")
+	await press_key(KEY_ESCAPE)
+	expect(not game.room_audit_open and game.run.end_state=="room13","Back keeps the room ending")
 	await tap(Vector2(195,435))
 	await tap(Vector2(111,245))
 	await tap(Vector2(90,409))
@@ -54,9 +62,20 @@ func after_evidence() -> void:
 	expect(game.room_receipt==2 and game.room_receipt_card().has_area(),"Completed best evidence survives a hatch retry and return")
 	await tap(Vector2(280,369))
 	expect(game.room_light_on and game.room_receipt==2 and game.room_receipt_card().has_area(),"A physical document persists in light, unlike the mirror print")
+	await press_key(KEY_F)
+	expect(game.room_audit_open,"Keyboard can open the same inspection")
+	await tap(Vector2(261,425))
+	expect(not game.room_dispatch and game.room_receipt==2,"The other date returns the legible copy")
+	await press_key(KEY_1)
+	expect(game.room_dispatch and game.room_receipt==2 and game.run.end_state=="room13","Matching the date opens and keeps a distinct dispatch slip")
+	await tap(Vector2(195,493))
+	expect(not game.room_audit_open and game.room_dispatch,"Tapping back closes without overwriting the optional result")
+	await tap(card.get_center())
+	expect(game.room_audit_open and game.room_dispatch,"Reopening still shows the physical slip")
+	await tap(Vector2(195,493))
 	expect_replay("Jugar de nuevo","The room with the retained calco")
 	await tap(Vector2(195,485))
-	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area(),"A fresh run never inherits the receipt")
+	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area() and not game.room_dispatch and not game.room_audit_open,"A fresh run never inherits the receipt or dispatch")
 
 	# The completed touch route above is not a failure fixture. Separately
 	# select the lost state to verify its distinct one-button action copy.
