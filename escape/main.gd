@@ -44,6 +44,7 @@ var motion_clock := 0.0
 var fingers: Dictionary = {}
 const MOUSE_DOOR_POINTER := -1
 const NO_DOOR_POINTER := -2
+const KEYBOARD_DOOR_POINTER := -3
 var door_finger := NO_DOOR_POINTER
 var door_map_target := Run.NONE
 var last_touch_msec := -999
@@ -258,6 +259,16 @@ func _input(e: InputEvent) -> void:
 	# Godot can emit its compatibility mouse press before its physical touch on Web.
 	if suspension!=0 or e.device==InputEvent.DEVICE_ID_EMULATION:
 		return
+	if e is InputEventKey and not e.echo and e.physical_keycode==KEY_SPACE:
+		if e.pressed and e.shift_pressed and run.end_state.is_empty():
+			if door_finger==NO_DOOR_POINTER and _begin_deliberate_action(run.nearby(),true):
+				door_finger = KEYBOARD_DOOR_POINTER
+			get_viewport().set_input_as_handled()
+			return
+		if not e.pressed and door_finger==KEYBOARD_DOOR_POINTER:
+			_cancel_door_touch()
+			get_viewport().set_input_as_handled()
+			return
 	if e is InputEventKey and not e.echo and e.pressed:
 		if e.physical_keycode in ARROW_KEYS:
 			if run.end_state.is_empty():
@@ -320,11 +331,16 @@ func _door_touch_down(at: Vector2,who: int) -> bool:
 	if door_finger!=NO_DOOR_POINTER:
 		return true
 	var target := run.nearby() if button else tile
-	if not run.begin_easing_door(target) and not (button and run.begin_winding_bell(target)) and not run.begin_quiet_search(target):
+	if not _begin_deliberate_action(target,button):
 		return false
-	_enable_audio()
 	door_finger = who
 	door_map_target = Run.NONE if button else tile
+	return true
+
+func _begin_deliberate_action(target: Vector2i,can_wind: bool) -> bool:
+	if not run.begin_easing_door(target) and not (can_wind and run.begin_winding_bell(target)) and not run.begin_quiet_search(target):
+		return false
+	_enable_audio()
 	return true
 
 func _finish_door_touch(at: Vector2,who: int,canceled := false) -> void:
