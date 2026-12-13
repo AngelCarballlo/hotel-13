@@ -30,11 +30,14 @@ func _ready() -> void:
 func switch_to(next: String) -> void:
 	if next == cue:
 		return
+	_remember_phase()
+	cue = next
+	_begin()
+
+func _remember_phase() -> void:
 	var current: AudioStreamPlayer = channel.get(cue)
 	if is_instance_valid(current) and current.playing:
 		resume_at = current.get_playback_position()
-	cue = next
-	_begin()
 
 func _begin() -> void:
 	if not enabled or cue.is_empty() or DisplayServer.get_name() == "headless":
@@ -56,6 +59,7 @@ func set_enabled(next: bool) -> void:
 	if enabled:
 		_begin()
 	else:
+		_remember_phase()
 		silence_now()
 
 func silence_now() -> void:
