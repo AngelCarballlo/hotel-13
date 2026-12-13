@@ -9,8 +9,16 @@ const BACK := Rect2(32,87,135,55)
 const WAIT := Rect2(32,385,146,52)
 const SHADE := Rect2(207,385,146,52)
 const RETRY := Rect2(116,478,158,52)
+const NO_POINTER := -1
+const MOUSE_POINTER := -2
 var hatch := Hatch.new()
-var controls_enabled := true
+var tap_pointer := NO_POINTER
+var tap_target := Rect2()
+var controls_enabled := true:
+	set(enabled):
+		controls_enabled = enabled
+		if not enabled:
+			_cancel_tap()
 
 func _input(e: InputEvent) -> void:
 	if not controls_enabled or e.device==InputEvent.DEVICE_ID_EMULATION:
@@ -26,23 +34,62 @@ func _input(e: InputEvent) -> void:
 			KEY_R: hatch = Hatch.new()
 			KEY_ESCAPE: retreat.emit()
 			_: return
+		_cancel_tap()
 		get_viewport().set_input_as_handled()
 		queue_redraw()
-	elif (e is InputEventScreenTouch or (e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT)) and e.pressed:
-		var at: Vector2 = e.position-position
+	elif e is InputEventScreenTouch:
+		_point(e.position-position,e.index,e.pressed,e.is_canceled())
 		get_viewport().set_input_as_handled()
-		if BACK.has_point(at):
-			retreat.emit()
-		elif RETRY.has_point(at) and (hatch.exposed or hatch.finished):
-			hatch = Hatch.new()
-		elif WAIT.has_point(at):
-			hatch.wait()
-		elif SHADE.has_point(at):
-			hatch.shade(hatch.position+Vector2i.RIGHT)
-		else:
-			var cell := Vector2i(((at-ORIGIN)/TILE).floor())
-			_step(cell-hatch.position)
-		queue_redraw()
+	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT:
+		_point(e.position-position,MOUSE_POINTER,e.pressed)
+		get_viewport().set_input_as_handled()
+	elif e is InputEventScreenDrag:
+		_leave_target(e.position-position,e.index)
+		get_viewport().set_input_as_handled()
+	elif e is InputEventMouseMotion:
+		_leave_target(e.position-position,MOUSE_POINTER)
+
+func _cancel_tap() -> void:
+	tap_pointer = NO_POINTER
+	tap_target = Rect2()
+
+func _leave_target(at: Vector2,who: int) -> void:
+	if tap_pointer==who and not tap_target.has_point(at):
+		_cancel_tap()
+
+func _target(at: Vector2) -> Rect2:
+	for button_area: Rect2 in [BACK, WAIT, SHADE, RETRY]:
+		if button_area.has_point(at):
+			return button_area
+	if Rect2(ORIGIN,Vector2(6,2)*TILE).has_point(at):
+		return Rect2(ORIGIN+((at-ORIGIN)/TILE).floor()*TILE,Vector2.ONE*TILE)
+	return Rect2()
+
+func _point(at: Vector2,who: int,down: bool,canceled := false) -> void:
+	if down and not canceled:
+		if tap_pointer==NO_POINTER:
+			tap_target = _target(at)
+			if tap_target.has_area():
+				tap_pointer = who
+	elif tap_pointer==who:
+		var commit := not canceled and tap_target.has_point(at)
+		_cancel_tap()
+		if commit:
+			_activate(at)
+
+func _activate(at: Vector2) -> void:
+	if BACK.has_point(at):
+		retreat.emit()
+	elif RETRY.has_point(at) and (hatch.exposed or hatch.finished):
+		hatch = Hatch.new()
+	elif WAIT.has_point(at):
+		hatch.wait()
+	elif SHADE.has_point(at):
+		hatch.shade(hatch.position+Vector2i.RIGHT)
+	else:
+		var cell := Vector2i(((at-ORIGIN)/TILE).floor())
+		_step(cell-hatch.position)
+	queue_redraw()
 
 func _step(direction: Vector2i) -> void:
 	if hatch.step(direction) and hatch.finished:
