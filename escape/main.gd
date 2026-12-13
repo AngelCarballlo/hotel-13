@@ -60,6 +60,8 @@ enum Receipt { NONE, SMUDGED, READABLE }
 var room_receipt := Receipt.NONE
 var hatch_overlay
 var room_light_on := true
+const GLASS_GLARE := .42
+var room_glare_left := 0.0
 var room_imprint_examined := false
 var room_lighting := 1.0
 var use_hint := true
@@ -161,6 +163,8 @@ func _process(dt: float) -> void:
 	var before_bell := run.bell_left
 	var before_reveal := reveal_age
 	var before_room_light := room_lighting
+	var before_glare := room_glare_left
+	room_glare_left = maxf(room_glare_left-dt,0.0)
 	motion_clock += dt
 	notice_for = maxf(0,notice_for-dt)
 	step_flash = maxf(0.0,step_flash-dt)
@@ -200,7 +204,7 @@ func _process(dt: float) -> void:
 		reveal_age = minf(1.05,reveal_age+dt)
 		room_lighting = move_toward(room_lighting,1.0 if room_light_on else 0.0,dt*7.0)
 	_refresh_underlay()
-	if before_echo!=echo_for or before_listen!=listen_response or before_reveal!=reveal_age or before_room_light!=room_lighting or changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state or before_ledger!=run.ledger_time or before_easing!=run.easing_left or before_bell!=run.bell_left:
+	if before_echo!=echo_for or before_listen!=listen_response or before_reveal!=reveal_age or before_room_light!=room_lighting or before_glare!=room_glare_left or changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state or before_ledger!=run.ledger_time or before_easing!=run.easing_left or before_bell!=run.bell_left:
 		queue_redraw()
 
 func _refresh_underlay() -> void:
@@ -441,6 +445,7 @@ func _retry() -> void:
 	door_player.stop()
 	reveal_age = 0.0
 	room_light_on = true
+	room_glare_left = 0.0
 	room_imprint_examined = false
 	room_lighting = 1.0
 	_stop_heartbeat()
@@ -1111,6 +1116,7 @@ func _draw_listen_icon(center: Vector2) -> void:
 
 func _toggle_room_light() -> void:
 	room_light_on = not room_light_on
+	room_glare_left = 0.0
 	if room_light_on:
 		room_imprint_examined = false
 
@@ -1137,9 +1143,14 @@ func _leave_hatch() -> void:
 	queue_redraw()
 
 func _examine_room_glass() -> void:
-	if not room_light_on:
+	if room_light_on:
+		room_glare_left = GLASS_GLARE
+	else:
 		room_imprint_examined = true
-		queue_redraw()
+	queue_redraw()
+
+func room_glare_visible() -> bool:
+	return run.end_state=="room13" and room_light_on and room_glare_left>0.0
 
 func room_imprint_visible() -> bool:
 	return run.end_state=="room13" and room_imprint_examined and room_lighting<.12
@@ -1162,6 +1173,12 @@ func _draw_room_reveal() -> void:
 	_tile(mirror_tile(),Vector2(174,341),Vector2(42,57),glass_color)
 	draw_line(Vector2(160,359),Vector2(183,333),Color("#77909f"),1.0)
 	draw_line(Vector2(160,368),Vector2(190,334),Color("#4b6578"),1.0)
+	if room_glare_visible():
+		var flash := smoothstep(0.0,GLASS_GLARE,room_glare_left)*room_lighting
+		# Looking into the lit glass catches the bedside light, not another clue.
+		draw_colored_polygon(PackedVector2Array([Vector2(230,337),Vector2(230,352),
+			Vector2(193,398),Vector2(184,398)]),Color(1.0,.83,.57,.45*flash))
+		draw_line(Vector2(184,397),Vector2(228,340),Color(1.0,.93,.72,.72*flash),1.6,true)
 	# In the dark, a tiny spot of silver marks where the print can be read.
 	if room_lighting<.12:
 		if room_imprint_visible():
