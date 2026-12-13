@@ -49,4 +49,4 @@ func open_route() -> bool:
 	return prepared
 
 func after_evidence() -> void:
-	await tap(Vector2(195,485))
+	await tap(game.replay_target().get_center())

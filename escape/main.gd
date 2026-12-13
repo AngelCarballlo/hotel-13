@@ -17,6 +17,8 @@ const ACTION_LABEL_BASELINE := 802.0
 const ACTION_HINT_BASELINE := 827.0
 const REPLAY := Rect2(85,457,220,58)
 const FOLLOW := Rect2(85,417,220,35)
+const REPORT_FOLLOW := Rect2(85,417,220,66)
+const REPORT_REPLAY := Rect2(85,495,220,66)
 const LEDGER_CARD := Rect2(68,365,254,45)
 const ROOM_GLASS := Rect2(152,325,86,96)
 const HatchView = preload("res://escape/service_hatch/view.gd")
@@ -405,9 +407,9 @@ func _press(at: Vector2) -> void:
 		if FOLLOW.has_point(at) and room_imprint_visible():
 			_open_hatch()
 			return
-		if FOLLOW.has_point(at) and _follow_report():
+		if report_follow_target().has_point(at) and _follow_report():
 			return
-		elif REPLAY.has_point(at):
+		elif replay_target().has_point(at):
 			_retry()
 		elif run.end_state=="room13" and ROOM_LAMP.has_point(at):
 			_toggle_room_light()
@@ -1104,10 +1106,10 @@ func _draw() -> void:
 			draw_arc(ENTER,54,-PI*.5,-PI*.5+TAU*(1.0-run.easing_left/run.ease_total()),32,HONEY,3.8)
 	if not run.end_state.is_empty():
 		draw_rect(bounds,Color("#0c151acb"))
-		draw_rect(Rect2(37,315,316,230),Color("#27373d"))
+		var report := report_evidence_card()
+		draw_rect(Rect2(37,315,316,260 if report.has_area() else 230),Color("#27373d"))
 		var ending: String = run.end_state
 		var title: String = {"escaped":"Ya estás fuera","caught":"Te encontró","left":"Te das la vuelta","room13":"Habitación 13"}[ending]
-		var report := report_evidence_card()
 		var retained := withdrawal_evidence_card()
 		if ending=="room13":
 			_draw_room_reveal()
@@ -1118,20 +1120,30 @@ func _draw() -> void:
 			_center(title,Vector2(195,388),30,FACE if ending!="caught" else WARM)
 			var caption: String = {"escaped":_escape_caption(),"caught":_capture_caption(),"left":"Dejas la luz encendida."}[ending]
 			_center(caption,Vector2(195,421),13,FACE)
-		if report.has_area():
-			draw_rect(FOLLOW,Color("#47594f"))
-			draw_rect(FOLLOW,HONEY,false,1)
-			_center("Seguir el registro",Vector2(195,440),15,HONEY)
-		draw_rect(REPLAY,Color("#b29369"))
-		_center(replay_copy(),Vector2(195,492),17,BLACK)
-		if report.has_area() and report_focus>=0:
-			var focused := REPLAY if report_focus==1 else FOLLOW
+		var follow_area := report_follow_target()
+		var replay_area := replay_target()
+		if follow_area.has_area():
+			draw_rect(follow_area,Color("#b29369"))
+			draw_rect(follow_area,HONEY,false,1)
+			_center("Seguir el registro",follow_area.get_center()+Vector2(0,5),16,BLACK)
+		draw_rect(replay_area,Color("#47594f") if follow_area.has_area() else Color("#b29369"))
+		if follow_area.has_area():
+			draw_rect(replay_area,Color("#798781"),false,1)
+		_center(replay_copy(),replay_area.get_center()+Vector2(0,6),17,FACE if follow_area.has_area() else BLACK)
+		if follow_area.has_area() and report_focus>=0:
+			var focused := replay_area if report_focus==1 else follow_area
 			draw_rect(focused.grow(3),FACE,false,1.4)
 		if room_audit_open:
 			_draw_room_audit()
 
 func replay_copy() -> String:
 	return "Reintentar" if run.end_state=="caught" else "Jugar de nuevo"
+
+func report_follow_target() -> Rect2:
+	return REPORT_FOLLOW if report_evidence_card().has_area() else Rect2()
+
+func replay_target() -> Rect2:
+	return REPORT_REPLAY if report_evidence_card().has_area() else REPLAY
 
 func report_evidence_card() -> Rect2:
 	return LEDGER_CARD if run.end_state=="escaped" and run.has_ledger else Rect2()

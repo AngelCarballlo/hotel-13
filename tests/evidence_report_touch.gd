@@ -24,7 +24,18 @@ func after_evidence() -> void:
 
 	await tap(piece.get_center())
 	expect(game.run.end_state=="escaped" and game.run.level==1,"Touching the clue is not an accidental commitment")
-	await tap(Vector2(195,435))
+	if not game.has_method("report_follow_target"):
+		expect(false,"An escaped report must offer two separated full-size targets on a compact touch screen")
+	else:
+		var enter: Rect2=game.report_follow_target()
+		var replay: Rect2=game.replay_target()
+		expect(enter.size.y>=66 and replay.size.y>=66 and replay.position.y-enter.end.y>=12,"Both evidence actions are at least 44 CSS px at 320 by 568 without sharing a boundary")
+		expect(not piece.intersects(enter) and not piece.intersects(replay),"The larger choices do not obscure the real paper")
+	await tap(Vector2(195,489))
+	expect(game.run.end_state=="escaped" and game.run.has_ledger,"A tap in the gap between the choices must not discard the ledger")
+	if not game.run.has_ledger:
+		return
+	await tap(Vector2(195,473))
 	expect(game.run.level==2 and game.run.end_state.is_empty() and not game.report_evidence_card().has_area(),
 		"Only the explicit report action returns upstairs and clears the result")
 	await tile(game.run.marker("Q"))
