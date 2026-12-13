@@ -27,7 +27,7 @@ const ROOM_PAPER_TOUCH := Rect2(72,347,74,70)
 const AUDIT_YESTERDAY := Rect2(68,384,121,66)
 const AUDIT_TODAY := Rect2(201,384,121,66)
 const AUDIT_BACK := Rect2(99,470,192,66)
-const AUDIT_PLATFORM := Rect2(86,542,218,52)
+const AUDIT_PLATFORM := Rect2(86,542,218,66)
 const FACE := Color("#d0d5b9")
 const HONEY := Color("#f5cf82")
 const WARM := Color("#e6a180")
@@ -1254,7 +1254,7 @@ func _match_room_slot(yesterday: bool) -> void:
 	queue_redraw()
 
 func _draw_room_audit() -> void:
-	var panel := Rect2(37,302,316,302 if room_dispatch else 243)
+	var panel := Rect2(37,302,316,316 if room_dispatch else 243)
 	draw_rect(panel,Color("#26363b"))
 	draw_rect(panel,Color("#63584a"),false,1)
 	_center("Cajón de partes",Vector2(195,330),20,FACE)

@@ -49,7 +49,7 @@ func after_evidence() -> void:
 		return
 	await tap(Vector2(129,425))
 	expect(not game.room_dispatch and game.room_receipt==1,"Smudged paper cannot match a slot or disappear")
-	await tap(Vector2(195,565))
+	await tap(Vector2(195,602))
 	await press_key(KEY_E)
 	expect(game.hatch_overlay==null and game.room_audit_open,"Both entry controls require a matched dispatch")
 	await press_key(KEY_ESCAPE)
@@ -71,9 +71,9 @@ func after_evidence() -> void:
 	expect(not game.room_dispatch and game.room_receipt==2,"The other date returns the legible copy")
 	await press_key(KEY_1)
 	expect(game.room_dispatch and game.room_receipt==2 and game.run.end_state=="room13","Matching the date opens and keeps a distinct dispatch slip")
-	await tap(Vector2(195,565))
+	await tap(Vector2(195,602))
 	if not is_instance_valid(game.hatch_overlay) or not ("platform" in game.hatch_overlay) or game.hatch_overlay.platform==null:
-		expect(false,"The actual stamped dispatch must lead to the optional playable platform")
+		expect(false,"A touch at the lower edge of the stamped dispatch must enter the platform")
 		return
 	var platform=game.hatch_overlay.platform
 	expect(platform.position==0 and platform.clock()=="03:15","The passage starts at its own clock and upstream landing")
