@@ -443,7 +443,7 @@ func _follow_report() -> bool:
 	return true
 
 func _return_from_room() -> bool:
-	if not room_receipt_card().has_area() or room_audit_open or not run.return_from_room():
+	if not room_receipt_card().has_area() or room_audit_open or not run.return_from_room(platform_evidence==2):
 		return false
 	queue_redraw()
 	return true
@@ -1296,7 +1296,7 @@ func _draw_room_audit() -> void:
 		draw_rect(Rect2(81,355,227,81),Color("#d4bd90"))
 		_center("PARTE 13  ·  03:17",Vector2(195,380),17,BLACK)
 		draw_line(Vector2(96,391),Vector2(294,391),Color("#8d7455"),1)
-		_center("Traslado por el andén de servicio",Vector2(195,414),13,BLACK)
+		_center("Paso de ropa · ala cerrada" if platform_evidence==2 else "Traslado por el andén de servicio",Vector2(195,414),13,BLACK)
 		_center(wagon_evidence_line() if platform_tag else "Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
 		draw_rect(AUDIT_PLATFORM,Color("#47594f"))
 		draw_rect(AUDIT_PLATFORM,HONEY,false,1)
@@ -1408,6 +1408,8 @@ func _escape_caption() -> String:
 	return "Habitación 13. Tu nombre, de ayer." if run.has_ledger else "La calle está en silencio."
 
 func _action_copy(action: String) -> String:
+	if action=="door" and run.level==2 and run.nearby()==Run.LINEN_CROSSOVER:
+		return "Paso de ropa"
 	if run.level==0:
 		if action=="exit": return "Subir"
 		if action=="locked": return "Falta la llave"

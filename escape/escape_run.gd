@@ -77,6 +77,7 @@ const LEDGER_HOLD_INTENT := .25
 const DOOR_EASE_WAIT := .60
 const BELL_DELAY := .95
 const WINDABLE_BELL := Vector2i(4,13)
+const LINEN_CROSSOVER := Vector2i(5,11)
 enum TargetSignal { NONE, NOISE, LURE, SIGHT }
 var level := 0
 var player := Vector2i.ZERO
@@ -94,6 +95,7 @@ var patrol_index := 0
 var enemy_clock := 0.0
 var has_key := false
 var has_ledger := false
+var linen_crossover := false
 var ledger_time := 0.0
 var easing_door := NONE
 var easing_left := 0.0
@@ -152,9 +154,10 @@ func follow_ledger() -> bool:
 	_load_floor(2)
 	return true
 
-func return_from_room() -> bool:
+func return_from_room(signed_dispatch := false) -> bool:
 	if end_state!="room13" or level!=2:
 		return false
+	linen_crossover = signed_dispatch
 	end_state = ""
 	started = false
 	emit_event("return_from_room")
@@ -173,6 +176,11 @@ func markers(what: String) -> Array[Vector2i]:
 func cell(at: Vector2i) -> String:
 	if at.y < 0 or at.y >= MAPS[level].size() or at.x < 0 or at.x >= 13:
 		return "#"
+	if level==2 and linen_crossover:
+		if at==LINEN_CROSSOVER:
+			return "V"
+		if at==LINEN_CROSSOVER+Vector2i.LEFT:
+			return "C"
 	return MAPS[level][at.y][at.x]
 
 func goal() -> Vector2i:

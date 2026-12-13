@@ -14,6 +14,7 @@ func expect_replay(wording: String, purpose: String) -> void:
 func after_evidence() -> void:
 	expect_replay("Jugar de nuevo","The exit offers a real return distinct from reset")
 	await tap(Vector2(195,435))
+	expect(game.run.cell(Vector2i(5,11))=="#","The ordinary wing has no crossover without a signed dispatch")
 	if not (await travel(Vector2i(3,13),false) and await travel(Vector2i(3,9),false) and await reach("T")):
 		expect(false,"Covered route must reach Room 13")
 		return
@@ -173,7 +174,12 @@ func after_evidence() -> void:
 		await frames(36)
 		expect(game.run.player==threshold and game.run.enemy==guard and game.run.enemy_clock==beat and not game.run.started,"The live wing and its beat do not move until the next deliberate action")
 		expect(game.platform_evidence==2 and game.room_dispatch and not game.room_receipt_card().has_area(),"Returning to play keeps evidence without keeping the room overlay")
-		if await travel(Vector2i(3,9),false) and await travel(Vector2i(3,13),false) and await reach("Q"):
+		var returned := false
+		if OS.get_cmdline_user_args().has("old-wing"):
+			returned = await travel(Vector2i(3,9),false) and await travel(Vector2i(3,13),false)
+		else:
+			returned = await signed_crossover()
+		if returned and await reach("Q"):
 			expect(game.run.end_state=="left" and game.run.has_ledger and game.withdrawal_evidence_card().has_area(),"The actual street exit closes the return route with the ledger")
 			if game.has_method("withdrawal_receipt_line"):
 				var line: String = game.withdrawal_receipt_line()
@@ -199,3 +205,35 @@ func revisit_wagon() -> void:
 	for x in [2,3,4,5]:
 		await tap(Vector2(58+54*x,245))
 	expect(game.hatch_overlay.platform.finished,"The optional document still requires physically reaching the wagon")
+
+
+func signed_crossover() -> bool:
+	var panel := Vector2i(5,11)
+	var run = game.run
+	var unlocked: bool = run.cell(panel)=="V"
+	expect(unlocked and not run.walkable(panel),"A genuine wagon signature reveals an actual closed service panel on return")
+	if not unlocked:
+		return false
+	var quiet_panel := OS.get_cmdline_user_args().has("quiet-cross")
+	if not await travel(Vector2i(6,11),false):
+		return false
+	print("CROSS start ",run.player," guard=",run.enemy," beat=",run.enemy_clock)
+	var at: Vector2 = game._at(Vector2(panel))
+	if quiet_panel:
+		var input := InputEventScreenTouch.new()
+		input.index=0
+		input.position=at+game._scene_offset()
+		input.pressed=true
+		root.push_input(input,true)
+		await frames(37)
+		input.pressed=false
+		root.push_input(input,true)
+	else:
+		await tap(at)
+	print("CROSS open ",run.player," guard=",run.enemy," event=",run.event," end=",run.end_state)
+	expect(run.walkable(panel) and run.player==Vector2i(6,11) and run.event==("eased_door" if quiet_panel else "door"),"Hold and tap reuse distinct quiet and noisy panel actions without teleporting")
+	for x in [5,4,3]:
+		await tap(game._pad_point(Vector2i.LEFT))
+		expect(run.player==Vector2i(x,11) and run.end_state.is_empty(),"Physically cross each of the three westward steps: "+str(x))
+	expect(run.hiding(),"The crossover reaches the linen refuge without ending the attempt")
+	return run.hiding()
