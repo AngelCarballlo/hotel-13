@@ -255,7 +255,7 @@ func _draw_platform(font: Font) -> void:
 			if not platform.opened:
 				for k in 3:
 					draw_line(box.position+Vector2(9+k*14,6),box.position+Vector2(9+k*14,45),Color("#c1ab82"),2)
-			elif platform.alert>0:
+			elif platform.alert>0 and not platform.finished:
 				draw_rect(box.grow(-5),Color("#794b45"))
 				draw_circle(box.get_center(),9,red,false,2)
 		if x==5:
@@ -278,18 +278,38 @@ func _draw_platform(font: Font) -> void:
 		draw_circle(Vector2(x,334),7,Color("#101b20"))
 		draw_circle(Vector2(x,334),3,Color("#657777"))
 	draw_circle(Vector2(143,309),3,light if platform.motor_running() else Color("#675d4e"))
-	button(PLATFORM_WAIT,"Esperar",not platform.finished)
+	if platform.finished:
+		_draw_wagon_document(font,light,faded,red)
+		return
+	button(PLATFORM_WAIT,"Esperar")
 	button(PLATFORM_LEVER,"Tirar palanca",platform.position==1 and not platform.opened)
 	for index in 2:
 		var box := PLATFORM_LEFT if index==0 else PLATFORM_RIGHT
-		button(box,"",not platform.finished and (platform.position>0 if index==0 else platform.position<5))
+		button(box,"",platform.position>0 if index==0 else platform.position<5)
 		var mid := box.get_center()
 		var dir := -1.0 if index==0 else 1.0
 		draw_polyline(PackedVector2Array([mid+Vector2(-dir*4.0,-10),mid+Vector2(dir*6.0,0),mid+Vector2(-dir*4.0,10)]),faded,2,true)
-	if platform.finished:
-		draw_rect(Rect2(36,478,318,64),Color("#233139"))
-		draw_string(font,Vector2(53,516),"Etiqueta · Vagón 06",HORIZONTAL_ALIGNMENT_LEFT,-1,19,light)
-	elif not platform.notice.is_empty():
+	if not platform.notice.is_empty():
 		draw_string(font,Vector2(32,475),platform.notice,HORIZONTAL_ALIGNMENT_LEFT,-1,15,red if platform.alert>0 else faded)
 	elif not platform.opened:
 		draw_string(font,Vector2(32,475),"La palanca da un golpe de metal.",HORIZONTAL_ALIGNMENT_LEFT,-1,15,faded)
+
+
+func _draw_wagon_document(font: Font, light: Color, faded: Color, red: Color) -> void:
+	var flap := Rect2(264,300,67,24)
+	if platform.flap_open:
+		draw_rect(flap,Color("#162026"))
+		draw_rect(Rect2(278,305,31,16),Color("#c8b486"))
+		if platform.alert>0:
+			draw_circle(Vector2(327,303),5,red)
+	button(PLATFORM_WAIT,"Cubrirte" if platform.flap_open else "Calcar destino",
+		platform.alert>0 if platform.flap_open else platform.evidence==0)
+	button(PLATFORM_LEVER,"Copiar firma" if platform.flap_open else "Abrir ventanilla",platform.evidence<2)
+	draw_string(font,Vector2(32,475),platform.notice if not platform.notice.is_empty() else "La firma está dentro de la ventanilla.",
+		HORIZONTAL_ALIGNMENT_LEFT,-1,15,red if platform.alert>0 else faded)
+	draw_rect(Rect2(36,501,318,93),Color("#233139"))
+	draw_string(font,Vector2(53,533),"Etiqueta · Vagón 06",HORIZONTAL_ALIGNMENT_LEFT,-1,19,light)
+	if platform.evidence>0:
+		draw_rect(Rect2(52,548,287,29),Color("#c8b486"))
+		draw_string(font,Vector2(62,568),"MUELLE NORTE  /  A. LAGO" if platform.evidence==2 else "MUELLE NORTE",
+			HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("#162026"))

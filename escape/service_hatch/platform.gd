@@ -6,6 +6,8 @@ var beat := 0
 var alert := 0
 var opened := false
 var finished := false
+var flap_open := false
+var evidence := 0
 var notice := ""
 
 func clock() -> String:
@@ -19,11 +21,34 @@ func _advance() -> void:
 	alert = maxi(0,alert-1)
 
 func wait() -> void:
-	if not finished:
+	if finished:
+		if flap_open:
+			if alert>0:
+				alert -= 1
+				notice = "El vigilante se aleja." if alert==0 else "Sigue junto al vagón."
+		elif evidence==0:
+			evidence = 1
+			notice = "El calco dice Muelle Norte."
+	else:
 		_advance()
 		notice = ""
 
 func pull() -> void:
+	if finished:
+		if evidence==2:
+			return
+		if not flap_open:
+			flap_open = true
+			alert = 2
+			notice = "El golpe atrae al vigilante."
+		elif alert>0:
+			flap_open = false
+			alert = 0
+			notice = "El vigilante cierra la ventanilla."
+		else:
+			evidence = 2
+			notice = "Firma: A. Lago."
+		return
 	if position!=1 or opened:
 		return
 	var masked := motor_running()

@@ -125,6 +125,31 @@ func after_evidence() -> void:
 	expect(platform.finished and platform.position==5,"The tag requires physically reaching the far car")
 	await press_key(KEY_ESCAPE)
 	expect(game.platform_tag and game.room_audit_open and game.run.end_state=="room13","Return retains the recovered tag without replacing the room ending")
+	if not ("platform_evidence" in game):
+		expect(false,"An optional wagon document can be collected without replacing the existing tag")
+		return
+	expect(game.platform_evidence==0,"Simply returning with the tag never invents destination or signature")
+	await revisit_wagon()
+	await tap(Vector2(90,409))
+	await press_key(KEY_ESCAPE)
+	expect(game.platform_evidence==1 and game.platform_tag,"A silent rubbing brings only the destination back")
+	await revisit_wagon()
+	await tap(Vector2(270,409))
+	var flap=game.hatch_overlay.platform
+	expect(flap.flap_open and flap.alert==2,"The open vent draws the watcher to the wagon")
+	await tap(Vector2(270,409))
+	expect(not flap.flap_open and flap.evidence<2,"Trying to copy under the watcher closes the vent without granting a signature")
+	await press_key(KEY_E)
+	await tap(Vector2(90,409))
+	await press_key(KEY_SPACE)
+	expect(flap.flap_open and flap.alert==0,"Taking cover twice gives a safe chance to copy")
+	await press_key(KEY_E)
+	await press_key(KEY_ESCAPE)
+	expect(game.platform_evidence==2 and game.platform_tag and game.room_dispatch,"Signed destination persists with the separately earned tag and dispatch")
+	await revisit_wagon()
+	await tap(Vector2(90,409))
+	await press_key(KEY_ESCAPE)
+	expect(game.platform_evidence==2,"A later unsigned rubbing never downgrades the retained signed one")
 	await tap(Vector2(195,493))
 	expect(not game.room_audit_open and game.room_dispatch,"Tapping back closes without overwriting the optional result")
 	await tap(card.get_center())
@@ -132,7 +157,7 @@ func after_evidence() -> void:
 	await tap(Vector2(195,493))
 	expect_replay("Jugar de nuevo","The room with the retained calco")
 	await tap(Vector2(195,485))
-	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area() and not game.room_dispatch and not game.room_audit_open and not game.platform_tag,"A fresh run never inherits the receipt or dispatch")
+	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area() and not game.room_dispatch and not game.room_audit_open and not game.platform_tag and game.platform_evidence==0,"A fresh run never inherits the receipt or dispatch")
 
 	# The completed touch route above is not a failure fixture. Separately
 	# select the lost state to verify its distinct one-button action copy.
@@ -140,3 +165,13 @@ func after_evidence() -> void:
 	expect_replay("Reintentar","The capture result")
 	await tap(Vector2(195,485))
 	expect(game.run.end_state.is_empty() and not game.run.has_ledger,"Retry from capture still starts a fresh game")
+
+
+func revisit_wagon() -> void:
+	await press_key(KEY_E)
+	await press_key(KEY_RIGHT)
+	await press_key(KEY_SPACE)
+	await press_key(KEY_E)
+	for x in [2,3,4,5]:
+		await tap(Vector2(58+54*x,245))
+	expect(game.hatch_overlay.platform.finished,"The optional document still requires physically reaching the wagon")

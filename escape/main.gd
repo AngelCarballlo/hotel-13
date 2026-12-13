@@ -68,6 +68,7 @@ var room_receipt := Receipt.NONE
 var room_audit_open := false
 var room_dispatch := false
 var platform_tag := false
+var platform_evidence := 0
 var room_audit_note := ""
 var hatch_overlay
 var room_light_on := true
@@ -478,6 +479,7 @@ func _retry() -> void:
 	room_audit_open = false
 	room_dispatch = false
 	platform_tag = false
+	platform_evidence = 0
 	room_audit_note = ""
 	door_player.stop()
 	reveal_age = 0.0
@@ -1262,7 +1264,8 @@ func _draw_room_audit() -> void:
 		_center("PARTE 13  ·  03:17",Vector2(195,380),17,BLACK)
 		draw_line(Vector2(96,391),Vector2(294,391),Color("#8d7455"),1)
 		_center("Traslado por el andén de servicio",Vector2(195,414),13,BLACK)
-		_center("Etiqueta del vagón 06 junto al parte." if platform_tag else "Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
+		var wagon_note := ["Etiqueta del vagón 06 junto al parte.","Vagón 06 · Muelle Norte","Vagón 06 · Muelle Norte · A. Lago"][platform_evidence] as String
+		_center(wagon_note if platform_tag else "Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
 		draw_rect(AUDIT_PLATFORM,Color("#47594f"))
 		draw_rect(AUDIT_PLATFORM,HONEY,false,1)
 		_center("Ir al andén · E",AUDIT_PLATFORM.get_center()+Vector2(0,6),16,HONEY)
@@ -1283,6 +1286,7 @@ func _leave_hatch() -> void:
 	hatch_overlay.controls_enabled = false
 	if hatch_overlay.platform!=null and hatch_overlay.platform.finished:
 		platform_tag = true
+		platform_evidence = maxi(platform_evidence,hatch_overlay.platform.evidence)
 	hatch_overlay.queue_free()
 	hatch_overlay = null
 	queue_redraw()
