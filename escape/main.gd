@@ -853,11 +853,36 @@ func _rug(cell: Vector2i,pos: Vector2,shade: Color) -> void:
 	var c := pos+Vector2(15,15)
 	surface.draw_polyline(PackedVector2Array([c+Vector2(0,-5),c+Vector2(4,0),c+Vector2(0,5),c+Vector2(-4,0),c+Vector2(0,-5)]),braid.darkened(.3),1.0)
 
+func exit_kind(cell: Vector2i) -> String:
+	match run.cell(cell):
+		"D": return "stairs"
+		"E": return "street"
+		_: return ""
+
+func _stairs_glyph(painter: CanvasItem, box: Rect2, tint: Color) -> void:
+	var stone := Color("#a3ae9a")*tint
+	var rail := Color("#667e78")*tint
+	painter.draw_rect(box.grow(-1),Color("#203234"))
+	for index in 4:
+		var y := 0.39+0.14*index
+		var inset := 0.32-0.049*index
+		var left := box.position+box.size*Vector2(inset,y)
+		var right := box.position+box.size*Vector2(1.0-inset,y)
+		painter.draw_line(left,right,stone,2)
+		painter.draw_line(left+Vector2(0,2),right+Vector2(0,2),rail,1)
+	for side: float in [1.0,-1.0]:
+		var top := box.position+box.size*Vector2(.5+side*.20,.33)
+		var bottom := box.position+box.size*Vector2(.5+side*.38,.87)
+		painter.draw_line(top,bottom,rail,1.7)
+
 func _draw_exit(cell: Vector2i,pos: Vector2,tint: Color) -> void:
 	var ready := exit_signal(cell)==2
 	var light := Color("#b9ecba") if ready else Color("#dc8457")
 	var door_tint := tint.lightened(.23)
-	_tile(15 if ready else 16,pos,Vector2(TILE,TILE),door_tint,surface)
+	if exit_kind(cell)=="stairs":
+		_stairs_glyph(surface,Rect2(pos,Vector2(TILE,TILE)),door_tint.lightened(.36))
+	else:
+		_tile(15 if ready else 16,pos,Vector2(TILE,TILE),door_tint,surface)
 	# Mounted at the doorway, also uses a shape so color is not the only signal.
 	var panel := Rect2(pos+Vector2(7,2),Vector2(16,7))
 	if run.dist(cell,run.player)<=5:
@@ -1045,12 +1070,15 @@ func _draw() -> void:
 		_center(status,Vector2(195,657),15,WARM if run.visible_watch else FACE)
 		_center(goal_text,Vector2(195,679),12,HONEY)
 	_draw_dpad()
-	var action := run.action_at(_action_focus())
+	var action_tile := _action_focus()
+	var action := run.action_at(action_tile)
 	var action_tint := Color("#b06b4d") if action=="emergency_power" else Color("#b28d62")
 	draw_circle(ENTER,54,action_tint if not action.is_empty() else Color("#323e43"))
 	draw_arc(ENTER,54,0,TAU,44,HONEY if not action.is_empty() else Color("#687977"),1.3)
 	var picture: int = {"locked":16,"key":13,"door":9,"shut":10,"exit":15,"room13":9,"leave_wing":15,"listen":12}.get(action,15)
-	if action in ["ledger","ledger_opening"]:
+	if exit_kind(action_tile)=="stairs":
+		_stairs_glyph(self,Rect2(ENTER-Vector2(18,18),Vector2(36,36)),Color.WHITE)
+	elif action in ["ledger","ledger_opening"]:
 		_ledger_glyph(self,ENTER-Vector2(14,15),1.6)
 	elif action=="listen":
 		_draw_listen_icon(ENTER)
@@ -1330,4 +1358,7 @@ func _escape_caption() -> String:
 	return "Habitación 13. Tu nombre, de ayer." if run.has_ledger else "La calle está en silencio."
 
 func _action_copy(action: String) -> String:
+	if run.level==0:
+		if action=="exit": return "Subir"
+		if action=="locked": return "Falta la llave"
 	return {"ledger":"Abrir registro","ledger_opening":"Abriendo…","locked":"Cerrado","key":"Recoger","door":"Abrir","shut":"Cerrar","bell":"Tocar","power":"Subir corriente","emergency_power":"Relé rápido · ruido","exit":"Salir","room13":"Abrir habitación","leave_wing":"Volver a la calle","listen":"Escuchar"}.get(action,"Actuar")
