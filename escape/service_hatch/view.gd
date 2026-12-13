@@ -3,15 +3,22 @@ extends Node2D
 signal retreat
 signal receipt_ready(readable: bool)
 const Hatch = preload("res://escape/service_hatch/hatch.gd")
+const Platform = preload("res://escape/service_hatch/platform.gd")
 const ORIGIN := Vector2(32,220)
 const TILE := 54.0
 const BACK := Rect2(32,87,135,55)
 const WAIT := Rect2(32,385,146,52)
 const SHADE := Rect2(207,385,146,52)
 const RETRY := Rect2(116,478,158,52)
+const PLATFORM_BACK := Rect2(32,69,135,66)
+const PLATFORM_WAIT := Rect2(32,378,146,66)
+const PLATFORM_LEVER := Rect2(207,378,146,66)
+const PLATFORM_LEFT := Rect2(95,592,91,66)
+const PLATFORM_RIGHT := Rect2(205,592,91,66)
 const NO_POINTER := -1
 const MOUSE_POINTER := -2
 var hatch := Hatch.new()
+var platform: Platform
 var tap_pointer := NO_POINTER
 var tap_target := Rect2()
 var controls_enabled := true:
@@ -29,9 +36,11 @@ func _input(e: InputEvent) -> void:
 			KEY_RIGHT: _step(Vector2i.RIGHT)
 			KEY_UP: _step(Vector2i.UP)
 			KEY_DOWN: _step(Vector2i.DOWN)
-			KEY_SPACE: hatch.wait()
-			KEY_E: hatch.shade(hatch.position+Vector2i.RIGHT)
-			KEY_R: hatch = Hatch.new()
+			KEY_SPACE: _wait()
+			KEY_E: _secondary()
+			KEY_R:
+				if platform==null:
+					hatch = Hatch.new()
 			KEY_ESCAPE: retreat.emit()
 			_: return
 		_cancel_tap()
@@ -58,10 +67,11 @@ func _leave_target(at: Vector2,who: int) -> void:
 		_cancel_tap()
 
 func _target(at: Vector2) -> Rect2:
-	for button_area: Rect2 in [BACK, WAIT, SHADE, RETRY]:
+	var zones := [BACK,WAIT,SHADE,RETRY] if platform==null else [PLATFORM_BACK,PLATFORM_WAIT,PLATFORM_LEVER,PLATFORM_LEFT,PLATFORM_RIGHT]
+	for button_area: Rect2 in zones:
 		if button_area.has_point(at):
 			return button_area
-	if Rect2(ORIGIN,Vector2(6,2)*TILE).has_point(at):
+	if Rect2(ORIGIN,Vector2(6,2 if platform==null else 1)*TILE).has_point(at):
 		return Rect2(ORIGIN+((at-ORIGIN)/TILE).floor()*TILE,Vector2.ONE*TILE)
 	return Rect2()
 
@@ -78,20 +88,50 @@ func _point(at: Vector2,who: int,down: bool,canceled := false) -> void:
 			_activate(at)
 
 func _activate(at: Vector2) -> void:
+	if platform!=null:
+		if PLATFORM_BACK.has_point(at):
+			retreat.emit()
+		elif PLATFORM_WAIT.has_point(at):
+			_wait()
+		elif PLATFORM_LEVER.has_point(at):
+			_secondary()
+		elif PLATFORM_LEFT.has_point(at) or PLATFORM_RIGHT.has_point(at):
+			platform.step(1 if PLATFORM_RIGHT.has_point(at) else -1)
+		else:
+			platform.step(floori((at.x-ORIGIN.x)/TILE)-platform.position)
+		queue_redraw()
+		return
 	if BACK.has_point(at):
 		retreat.emit()
-	elif RETRY.has_point(at) and (hatch.exposed or hatch.finished):
-		hatch = Hatch.new()
+	elif RETRY.has_point(at):
+		if platform==null and (hatch.exposed or hatch.finished):
+			hatch = Hatch.new()
 	elif WAIT.has_point(at):
-		hatch.wait()
+		_wait()
 	elif SHADE.has_point(at):
-		hatch.shade(hatch.position+Vector2i.RIGHT)
+		_secondary()
 	else:
 		var cell := Vector2i(((at-ORIGIN)/TILE).floor())
 		_step(cell-hatch.position)
 	queue_redraw()
 
+func _wait() -> void:
+	if platform==null:
+		hatch.wait()
+	else:
+		platform.wait()
+
+func _secondary() -> void:
+	if platform==null:
+		hatch.shade(hatch.position+Vector2i.RIGHT)
+	else:
+		platform.pull()
+
 func _step(direction: Vector2i) -> void:
+	if platform!=null:
+		if direction.y==0:
+			platform.step(direction.x)
+		return
 	if hatch.step(direction) and hatch.finished:
 		receipt_ready.emit(hatch.rubbing)
 
@@ -103,6 +143,10 @@ func button(rect: Rect2, label: String, enabled := true) -> void:
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_rect(Rect2(-position,get_viewport_rect().size),Color("#142228"))
+	if platform!=null:
+		button(PLATFORM_BACK,"Habitación 13")
+		_draw_platform(font)
+		return
 	button(BACK,"Habitación 13")
 	draw_string(font,Vector2(32,182),"Postigo de servicio",HORIZONTAL_ALIGNMENT_LEFT,-1,26,Color("#d4d7bf"))
 	for y in range(2):
@@ -140,3 +184,60 @@ func _draw() -> void:
 		else:
 			draw_line(Vector2(60,593),Vector2(82,611),Color("#554b46"),5)
 		draw_string(font,Vector2(105,606),"Calco intacto" if hatch.rubbing else "Calco velado",HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#e0d4b8"))
+
+func _draw_platform(font: Font) -> void:
+	var light := Color("#ebcb86")
+	var faded := Color("#b4bfae")
+	var red := Color("#e6a180")
+	draw_string(font,Vector2(32,169),"Andén de servicio",HORIZONTAL_ALIGNMENT_LEFT,-1,26,Color("#d4d7bf"))
+	draw_string(font,Vector2(33,201),platform.clock()+"  /  "+("Motor en marcha" if platform.motor_running() else "Motor en silencio"),HORIZONTAL_ALIGNMENT_LEFT,-1,15,light if platform.motor_running() else faded)
+	for x in 6:
+		var box := Rect2(ORIGIN+Vector2(x*TILE,0),Vector2.ONE*TILE).grow(-2.0)
+		draw_rect(box,Color("#3a4d47") if x<=1 else Color("#3d4d53"))
+		for y in [10,23,36]:
+			draw_line(box.position+Vector2(5,y),box.position+Vector2(45,y),Color("#526562"),1)
+		if x==1:
+			draw_rect(Rect2(box.position+Vector2(18,9),Vector2(15,9)),Color("#988066"))
+			draw_line(box.position+Vector2(26,12),box.position+Vector2(35,5),light,2)
+		if x==2:
+			if not platform.opened:
+				for k in 3:
+					draw_line(box.position+Vector2(9+k*14,6),box.position+Vector2(9+k*14,45),Color("#c1ab82"),2)
+			elif platform.alert>0:
+				draw_rect(box.grow(-5),Color("#794b45"))
+				draw_circle(box.get_center(),9,red,false,2)
+		if x==5:
+			draw_rect(Rect2(box.position+Vector2(18,7),Vector2(19,15)),light)
+			draw_line(box.position+Vector2(22,13),box.position+Vector2(32,13),Color("#77624b"),1)
+			draw_line(box.position+Vector2(22,17),box.position+Vector2(30,17),Color("#77624b"),1)
+		if x==platform.position:
+			draw_circle(box.get_center()+Vector2(0,8),8,light)
+	for y in [287,312]:
+		draw_line(Vector2(32,y),Vector2(355,y),Color("#718283"),2)
+	for x in range(43,355,24):
+		draw_line(Vector2(x,281),Vector2(x,319),Color("#425957"),5)
+	# The freight car occupies the rail visually; its amber lamp reinforces the motor state.
+	var car := Rect2(139,291,210,41)
+	draw_rect(car,Color("#26383b"))
+	draw_rect(car,Color("#56696a"),false,1)
+	draw_line(car.position+Vector2(7,7),car.position+Vector2(199,7),Color("#71807b"),2)
+	draw_rect(Rect2(264,300,67,24),Color("#34494a"))
+	for x in [166,192,292,319]:
+		draw_circle(Vector2(x,334),7,Color("#101b20"))
+		draw_circle(Vector2(x,334),3,Color("#657777"))
+	draw_circle(Vector2(143,309),3,light if platform.motor_running() else Color("#675d4e"))
+	button(PLATFORM_WAIT,"Esperar",not platform.finished)
+	button(PLATFORM_LEVER,"Tirar palanca",platform.position==1 and not platform.opened)
+	for index in 2:
+		var box := PLATFORM_LEFT if index==0 else PLATFORM_RIGHT
+		button(box,"",not platform.finished and (platform.position>0 if index==0 else platform.position<5))
+		var mid := box.get_center()
+		var dir := -1.0 if index==0 else 1.0
+		draw_polyline(PackedVector2Array([mid+Vector2(-dir*4.0,-10),mid+Vector2(dir*6.0,0),mid+Vector2(-dir*4.0,10)]),faded,2,true)
+	if platform.finished:
+		draw_rect(Rect2(36,478,318,64),Color("#233139"))
+		draw_string(font,Vector2(53,516),"Etiqueta · Vagón 06",HORIZONTAL_ALIGNMENT_LEFT,-1,19,light)
+	elif not platform.notice.is_empty():
+		draw_string(font,Vector2(32,475),platform.notice,HORIZONTAL_ALIGNMENT_LEFT,-1,15,red if platform.alert>0 else faded)
+	elif not platform.opened:
+		draw_string(font,Vector2(32,475),"La palanca da un golpe de metal.",HORIZONTAL_ALIGNMENT_LEFT,-1,15,faded)

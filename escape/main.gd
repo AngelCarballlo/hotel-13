@@ -25,6 +25,7 @@ const ROOM_PAPER_TOUCH := Rect2(72,347,74,70)
 const AUDIT_YESTERDAY := Rect2(68,384,121,66)
 const AUDIT_TODAY := Rect2(201,384,121,66)
 const AUDIT_BACK := Rect2(99,470,192,66)
+const AUDIT_PLATFORM := Rect2(86,542,218,52)
 const FACE := Color("#d0d5b9")
 const HONEY := Color("#f5cf82")
 const WARM := Color("#e6a180")
@@ -64,6 +65,7 @@ enum Receipt { NONE, SMUDGED, READABLE }
 var room_receipt := Receipt.NONE
 var room_audit_open := false
 var room_dispatch := false
+var platform_tag := false
 var room_audit_note := ""
 var hatch_overlay
 var room_light_on := true
@@ -287,6 +289,7 @@ func _input(e: InputEvent) -> void:
 				KEY_ESCAPE, KEY_F: _toggle_room_audit()
 				KEY_1: _match_room_slot(true)
 				KEY_2: _match_room_slot(false)
+				KEY_E: _follow_dispatch()
 				KEY_M: _toggle_sound()
 			get_viewport().set_input_as_handled()
 		elif e.physical_keycode==KEY_F and room_receipt_card().has_area():
@@ -392,6 +395,8 @@ func _press(at: Vector2) -> void:
 	if room_audit_open:
 		if AUDIT_BACK.has_point(at):
 			_toggle_room_audit()
+		elif AUDIT_PLATFORM.has_point(at):
+			_follow_dispatch()
 		elif AUDIT_YESTERDAY.has_point(at) or AUDIT_TODAY.has_point(at):
 			_match_room_slot(AUDIT_YESTERDAY.has_point(at))
 		return
@@ -469,6 +474,7 @@ func _retry() -> void:
 	room_receipt = Receipt.NONE
 	room_audit_open = false
 	room_dispatch = false
+	platform_tag = false
 	room_audit_note = ""
 	door_player.stop()
 	reveal_age = 0.0
@@ -1153,9 +1159,15 @@ func _toggle_room_light() -> void:
 	if room_light_on:
 		room_imprint_examined = false
 
-func _open_hatch() -> void:
+func _follow_dispatch() -> void:
+	if room_audit_open and room_dispatch and run.end_state=="room13":
+		_open_hatch(true)
+
+func _open_hatch(platform_mode := false) -> void:
 	_unwind_input()
 	hatch_overlay = HatchView.new()
+	if platform_mode:
+		hatch_overlay.platform = HatchView.Platform.new()
 	hatch_overlay.position = _scene_offset()
 	hatch_overlay.retreat.connect(_leave_hatch)
 	hatch_overlay.receipt_ready.connect(_carry_receipt)
@@ -1194,7 +1206,7 @@ func _match_room_slot(yesterday: bool) -> void:
 	queue_redraw()
 
 func _draw_room_audit() -> void:
-	var panel := Rect2(37,302,316,243)
+	var panel := Rect2(37,302,316,302 if room_dispatch else 243)
 	draw_rect(panel,Color("#26363b"))
 	draw_rect(panel,Color("#63584a"),false,1)
 	_center("Cajón de partes",Vector2(195,330),20,FACE)
@@ -1204,7 +1216,10 @@ func _draw_room_audit() -> void:
 		_center("PARTE 13  ·  03:17",Vector2(195,380),17,BLACK)
 		draw_line(Vector2(96,391),Vector2(294,391),Color("#8d7455"),1)
 		_center("Traslado por el andén de servicio",Vector2(195,414),13,BLACK)
-		_center("Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
+		_center("Etiqueta del vagón 06 junto al parte." if platform_tag else "Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
+		draw_rect(AUDIT_PLATFORM,Color("#47594f"))
+		draw_rect(AUDIT_PLATFORM,HONEY,false,1)
+		_center("Ir al andén · E",AUDIT_PLATFORM.get_center()+Vector2(0,6),16,HONEY)
 	else:
 		draw_rect(Rect2(81,343,227,39),Color("#ccb98e") if room_receipt==Receipt.READABLE else Color("#817870"))
 		_center("AYER   ·   TU NOMBRE   ·   13" if room_receipt==Receipt.READABLE else "13   ·   Fecha corrida",Vector2(195,368),15,BLACK)
@@ -1219,6 +1234,8 @@ func _draw_room_audit() -> void:
 	_center("Volver al cuarto",AUDIT_BACK.get_center()+Vector2(0,6),15,FACE)
 
 func _leave_hatch() -> void:
+	if hatch_overlay.platform!=null and hatch_overlay.platform.finished:
+		platform_tag = true
 	hatch_overlay.queue_free()
 	hatch_overlay = null
 	queue_redraw()

@@ -49,6 +49,9 @@ func after_evidence() -> void:
 		return
 	await tap(Vector2(129,425))
 	expect(not game.room_dispatch and game.room_receipt==1,"Smudged paper cannot match a slot or disappear")
+	await tap(Vector2(195,565))
+	await press_key(KEY_E)
+	expect(game.hatch_overlay==null and game.room_audit_open,"Both entry controls require a matched dispatch")
 	await press_key(KEY_ESCAPE)
 	expect(not game.room_audit_open and game.run.end_state=="room13","Back keeps the room ending")
 	await tap(Vector2(195,435))
@@ -68,6 +71,34 @@ func after_evidence() -> void:
 	expect(not game.room_dispatch and game.room_receipt==2,"The other date returns the legible copy")
 	await press_key(KEY_1)
 	expect(game.room_dispatch and game.room_receipt==2 and game.run.end_state=="room13","Matching the date opens and keeps a distinct dispatch slip")
+	await tap(Vector2(195,565))
+	if not is_instance_valid(game.hatch_overlay) or not ("platform" in game.hatch_overlay) or game.hatch_overlay.platform==null:
+		expect(false,"The actual stamped dispatch must lead to the optional playable platform")
+		return
+	var platform=game.hatch_overlay.platform
+	expect(platform.position==0 and platform.clock()=="03:15","The passage starts at its own clock and upstream landing")
+	await tap(Vector2(250,625))
+	await tap(Vector2(270,409))
+	expect(platform.opened and platform.alert>0,"A real early lever pull opens the latch but draws the watcher")
+	await tap(Vector2(166,245))
+	expect(platform.position==1 and platform.notice.contains("vigilante"),"Crossing before the watcher leaves pushes you back to the real recess")
+	await tap(Vector2(90,409))
+	await tap(Vector2(166,245))
+	expect(platform.position==2 and platform.alert==0,"Waiting lets the noisy route recover without teleport or restart")
+	await tap(Vector2(75,115))
+	expect(game.room_dispatch and game.room_audit_open and not game.platform_tag,"Retreat keeps the dispatch but does not award an unseen tag")
+	await press_key(KEY_E)
+	platform=game.hatch_overlay.platform
+	await press_key(KEY_RIGHT)
+	await tap(Vector2(90,409))
+	expect(platform.clock()=="03:17","Wait in the recess advances to the dispatch's motor time")
+	await press_key(KEY_E)
+	expect(platform.opened and platform.alert==0,"Motor at the stamped time masks the same lever")
+	for x in [2,3,4,5]:
+		await tap(Vector2(58+54*x,245))
+	expect(platform.finished and platform.position==5,"The tag requires physically reaching the far car")
+	await press_key(KEY_ESCAPE)
+	expect(game.platform_tag and game.room_audit_open and game.run.end_state=="room13","Return retains the recovered tag without replacing the room ending")
 	await tap(Vector2(195,493))
 	expect(not game.room_audit_open and game.room_dispatch,"Tapping back closes without overwriting the optional result")
 	await tap(card.get_center())
@@ -75,7 +106,7 @@ func after_evidence() -> void:
 	await tap(Vector2(195,493))
 	expect_replay("Jugar de nuevo","The room with the retained calco")
 	await tap(Vector2(195,485))
-	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area() and not game.room_dispatch and not game.room_audit_open,"A fresh run never inherits the receipt or dispatch")
+	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area() and not game.room_dispatch and not game.room_audit_open and not game.platform_tag,"A fresh run never inherits the receipt or dispatch")
 
 	# The completed touch route above is not a failure fixture. Separately
 	# select the lost state to verify its distinct one-button action copy.
