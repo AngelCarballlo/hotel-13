@@ -2,6 +2,7 @@ extends Node2D
 
 signal retreat
 signal receipt_ready(readable: bool)
+signal toggle_sound
 const Hatch = preload("res://escape/service_hatch/hatch.gd")
 const Platform = preload("res://escape/service_hatch/platform.gd")
 const ORIGIN := Vector2(32,220)
@@ -11,6 +12,7 @@ const WAIT := Rect2(32,385,146,52)
 const SHADE := Rect2(207,385,146,52)
 const RETRY := Rect2(116,478,158,52)
 const PLATFORM_BACK := Rect2(32,69,135,66)
+const PLATFORM_SOUND := Rect2(222,69,135,66)
 const PLATFORM_WAIT := Rect2(32,378,146,66)
 const PLATFORM_LEVER := Rect2(207,378,146,66)
 const PLATFORM_LEFT := Rect2(95,592,91,66)
@@ -21,11 +23,56 @@ var hatch := Hatch.new()
 var platform: Platform
 var tap_pointer := NO_POINTER
 var tap_target := Rect2()
+var motor_player: AudioStreamPlayer
+var quiet := false:
+	set(value):
+		quiet = value
+		_sync_motor()
+		queue_redraw()
 var controls_enabled := true:
 	set(enabled):
 		controls_enabled = enabled
 		if not enabled:
 			_cancel_tap()
+		_sync_motor()
+
+func _ready() -> void:
+	if platform!=null:
+		motor_player = AudioStreamPlayer.new()
+		motor_player.volume_db = -17.0
+		add_child(motor_player)
+
+func motor_audible() -> bool:
+	return platform!=null and controls_enabled and not quiet and not platform.finished and platform.motor_running()
+
+func _sync_motor() -> void:
+	if motor_player==null or DisplayServer.get_name()=="headless":
+		return
+	if motor_audible():
+		if motor_player.stream==null:
+			motor_player.stream = _motor_sound()
+		if not motor_player.playing:
+			motor_player.play()
+	elif motor_player.playing:
+		motor_player.stop()
+
+func _motor_sound() -> AudioStreamWAV:
+	const RATE := 14000
+	const FRAMES := int(RATE*0.5)
+	var pcm := PackedByteArray()
+	pcm.resize(FRAMES*2)
+	for i in range(FRAMES):
+		var t := float(i)/RATE
+		var cycle := sin(TAU*48.0*t)*(0.72+0.20*sin(TAU*8.0*t))
+		cycle += .40*sin(TAU*96.0*t)+.18*sin(TAU*144.0*t)
+		pcm.encode_s16(i*2,roundi(cycle*4400.0))
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = RATE
+	clip.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	clip.loop_end = FRAMES
+	clip.data = pcm
+	return clip
 
 func _input(e: InputEvent) -> void:
 	if not controls_enabled or e.device==InputEvent.DEVICE_ID_EMULATION:
@@ -43,6 +90,7 @@ func _input(e: InputEvent) -> void:
 					hatch = Hatch.new()
 			KEY_ESCAPE: retreat.emit()
 			_: return
+		_sync_motor()
 		_cancel_tap()
 		get_viewport().set_input_as_handled()
 		queue_redraw()
@@ -67,7 +115,7 @@ func _leave_target(at: Vector2,who: int) -> void:
 		_cancel_tap()
 
 func _target(at: Vector2) -> Rect2:
-	var zones := [BACK,WAIT,SHADE,RETRY] if platform==null else [PLATFORM_BACK,PLATFORM_WAIT,PLATFORM_LEVER,PLATFORM_LEFT,PLATFORM_RIGHT]
+	var zones := [BACK,WAIT,SHADE,RETRY] if platform==null else [PLATFORM_BACK,PLATFORM_SOUND,PLATFORM_WAIT,PLATFORM_LEVER,PLATFORM_LEFT,PLATFORM_RIGHT]
 	for button_area: Rect2 in zones:
 		if button_area.has_point(at):
 			return button_area
@@ -91,6 +139,8 @@ func _activate(at: Vector2) -> void:
 	if platform!=null:
 		if PLATFORM_BACK.has_point(at):
 			retreat.emit()
+		elif PLATFORM_SOUND.has_point(at):
+			toggle_sound.emit()
 		elif PLATFORM_WAIT.has_point(at):
 			_wait()
 		elif PLATFORM_LEVER.has_point(at):
@@ -99,6 +149,7 @@ func _activate(at: Vector2) -> void:
 			platform.step(1 if PLATFORM_RIGHT.has_point(at) else -1)
 		else:
 			platform.step(floori((at.x-ORIGIN.x)/TILE)-platform.position)
+		_sync_motor()
 		queue_redraw()
 		return
 	if BACK.has_point(at):
@@ -145,6 +196,7 @@ func _draw() -> void:
 	draw_rect(Rect2(-position,get_viewport_rect().size),Color("#142228"))
 	if platform!=null:
 		button(PLATFORM_BACK,"Habitación 13")
+		button(PLATFORM_SOUND,"Silencio · M" if quiet else "Sonido sí · M")
 		_draw_platform(font)
 		return
 	button(BACK,"Habitación 13")

@@ -42,7 +42,7 @@ func step(direction: int) -> void:
 			return
 		if alert>0:
 			_advance()
-			notice = "El vigilante corta el paso. Retrocedes."
+			notice = "El vigilante corta el paso."
 			return
 	position = next
 	_advance()

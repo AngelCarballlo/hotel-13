@@ -77,11 +77,17 @@ func after_evidence() -> void:
 		return
 	var platform=game.hatch_overlay.platform
 	expect(platform.position==0 and platform.clock()=="03:15","The passage starts at its own clock and upstream landing")
+	var deck=game.hatch_overlay
+	var initially_quiet: bool=game.quiet
+	await tap(Vector2(293,104))
+	expect(game.quiet!=initially_quiet and platform.position==0 and platform.clock()=="03:15","Mobile mute on the actual platform stays in the scene and on the same beat")
+	await tap(Vector2(293,104))
+	expect(game.quiet==initially_quiet,"A second touch restores the room audio preference")
 	await tap(Vector2(250,625))
 	await tap(Vector2(270,409))
 	expect(platform.opened and platform.alert>0,"A real early lever pull opens the latch but draws the watcher")
 	await tap(Vector2(166,245))
-	expect(platform.position==1 and platform.notice.contains("vigilante"),"Crossing before the watcher leaves pushes you back to the real recess")
+	expect(platform.position==1 and platform.notice=="El vigilante corta el paso.","Crossing before the watcher leaves blocks the step without displacing you")
 	await tap(Vector2(90,409))
 	await tap(Vector2(166,245))
 	expect(platform.position==2 and platform.alert==0,"Waiting lets the noisy route recover without teleport or restart")
@@ -92,8 +98,28 @@ func after_evidence() -> void:
 	await press_key(KEY_RIGHT)
 	await tap(Vector2(90,409))
 	expect(platform.clock()=="03:17","Wait in the recess advances to the dispatch's motor time")
+	deck=game.hatch_overlay
+	if not deck.has_method("motor_audible"):
+		expect(false,"Motor in motion has an actual audio cue independent of visual clue")
+	else:
+		# The base route is muted. Verify cue availability and preference on real input, not a phase fixture.
+		expect(not deck.motor_audible(),"The same visual timing cue is available with motor audio off")
+		await press_key(KEY_M)
+		expect(deck.motor_audible() and platform.clock()=="03:17","Keyboard sound enables motor without consuming a move")
+		var motor: AudioStreamWAV=deck._motor_sound()
+		expect(motor.loop_mode==AudioStreamWAV.LOOP_FORWARD and motor.loop_end==7000 and motor.data.decode_s16(500)!=0,"The audible cue has a real, gapless motor waveform")
+		game.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		expect(not deck.motor_audible() and platform.clock()=="03:17","Backgrounding stops motor without consuming the visible beat")
+		game.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		expect(deck.motor_audible() and platform.clock()=="03:17","Returning resumes the same unmuted beat")
+		await tap(Vector2(293,104))
+		expect(not deck.motor_audible() and game.quiet and platform.position==1,"Touch mute stops the motor without losing the setup")
+		await tap(Vector2(293,104))
+		expect(deck.motor_audible(),"The remaining route starts with audible motor")
 	await press_key(KEY_E)
 	expect(platform.opened and platform.alert==0,"Motor at the stamped time masks the same lever")
+	if deck.has_method("motor_audible"):
+		expect(not deck.motor_audible(),"Ending the motor phase removes its audible cue")
 	for x in [2,3,4,5]:
 		await tap(Vector2(58+54*x,245))
 	expect(platform.finished and platform.position==5,"The tag requires physically reaching the far car")

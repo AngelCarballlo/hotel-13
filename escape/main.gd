@@ -536,6 +536,8 @@ func _enable_audio() -> void:
 
 func _toggle_sound() -> void:
 	quiet = not quiet
+	if hatch_overlay!=null:
+		hatch_overlay.quiet = quiet
 	queue_redraw()
 	score.set_enabled(not quiet)
 	if quiet:
@@ -1168,6 +1170,8 @@ func _open_hatch(platform_mode := false) -> void:
 	hatch_overlay = HatchView.new()
 	if platform_mode:
 		hatch_overlay.platform = HatchView.Platform.new()
+		hatch_overlay.quiet = quiet
+		hatch_overlay.toggle_sound.connect(_toggle_sound)
 	hatch_overlay.position = _scene_offset()
 	hatch_overlay.retreat.connect(_leave_hatch)
 	hatch_overlay.receipt_ready.connect(_carry_receipt)
@@ -1234,6 +1238,7 @@ func _draw_room_audit() -> void:
 	_center("Volver al cuarto",AUDIT_BACK.get_center()+Vector2(0,6),15,FACE)
 
 func _leave_hatch() -> void:
+	hatch_overlay.controls_enabled = false
 	if hatch_overlay.platform!=null and hatch_overlay.platform.finished:
 		platform_tag = true
 	hatch_overlay.queue_free()
