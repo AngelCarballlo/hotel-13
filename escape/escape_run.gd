@@ -77,6 +77,7 @@ const LEDGER_HOLD_INTENT := .25
 const DOOR_EASE_WAIT := .60
 const BELL_DELAY := .95
 const WINDABLE_BELL := Vector2i(4,13)
+const LAUNDRY_WINDABLE_BELL := Vector2i(3,13)
 const LINEN_CROSSOVER := Vector2i(5,11)
 enum TargetSignal { NONE, NOISE, LURE, SIGHT }
 var level := 0
@@ -275,7 +276,8 @@ func ease_total() -> float:
 	return LEDGER_QUIET_WAIT if action_at(easing_door)=="ledger" else DOOR_EASE_WAIT
 
 func can_wind_bell(at: Vector2i) -> bool:
-	return level==1 and at==WINDABLE_BELL and dist(player,at)<=1 and action_at(at)=="bell"
+	var windable := (level==0 and at==LAUNDRY_WINDABLE_BELL) or (level==1 and at==WINDABLE_BELL)
+	return windable and dist(player,at)<=1 and action_at(at)=="bell"
 
 func begin_winding_bell(at: Vector2i) -> bool:
 	if not end_state.is_empty() or easing_door!=NONE or not can_wind_bell(at):
