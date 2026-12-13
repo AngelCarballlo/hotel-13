@@ -409,14 +409,30 @@ func _use() -> void:
 	if candidate!=Run.NONE:
 		run.interact(candidate)
 
-func _touch_tile(at: Vector2i) -> void:
-	# Map taps can act or take one local step, never queue movement off-screen.
+func _action_focus() -> Vector2i:
+	return run.easing_door if run.easing_door!=Run.NONE else run.nearby()
+
+func _can_tap_action(at: Vector2i) -> bool:
 	var adjacent := run.dist(run.player,at)
 	var action := run.action_at(at)
 	# An open door is a route first; the action button can still close it.
-	if adjacent<=1 and not action.is_empty() and action!="shut" and (action!="listen" or adjacent==0):
+	return adjacent<=1 and not action.is_empty() and action!="shut" and (action!="listen" or adjacent==0)
+
+func alternate_touch_actions(primary: Vector2i) -> Array[Vector2i]:
+	var targets: Array[Vector2i] = []
+	if primary==Run.NONE or not run.end_state.is_empty():
+		return targets
+	for direction: Vector2i in [Vector2i.ZERO,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT]:
+		var at: Vector2i = run.player+direction
+		if at!=primary and _can_tap_action(at):
+			targets.append(at)
+	return targets
+
+func _touch_tile(at: Vector2i) -> void:
+	# Map taps can act or take one local step, never queue movement off-screen.
+	if _can_tap_action(at):
 		run.interact(at)
-	elif adjacent==1:
+	elif run.dist(run.player,at)==1:
 		_step(at-run.player)
 
 func _retry() -> void:
@@ -873,9 +889,18 @@ func _map_motion() -> void:
 		draw_arc(spring,12.5,0.0,TAU,24,BLACK,4.0,true)
 		draw_arc(spring,12.5,-PI*.5,-PI*.5+sweep,24,HONEY,2.4,true)
 	_draw_pursuit_signal()
-	var near := run.nearby()
+	var near := _action_focus()
 	if near!=Run.NONE:
 		draw_rect(Rect2(_at(Vector2(near))-Vector2(11,11),Vector2(22,22)),Color("#f7cd8caf"),false,1)
+	# Secondary targets take a direct tile tap, not the current Actuar command.
+	for alternate: Vector2i in alternate_touch_actions(near):
+		var center := _at(Vector2(alternate))
+		var ink := Color("#e0c995")
+		for side: Vector2 in [Vector2(-1,-1),Vector2(1,1)]:
+			var corner := center+side*11.0
+			draw_line(corner,corner-Vector2(side.x*5,0),ink,1.35)
+			draw_line(corner,corner-Vector2(0,side.y*5),ink,1.35)
+
 	var my_center := _at(view_player)
 	var ghost := _at(view_enemy)
 	if run.player_sees_watcher():
@@ -979,7 +1004,7 @@ func _draw() -> void:
 		_center(status,Vector2(195,657),15,WARM if run.visible_watch else FACE)
 		_center(goal_text,Vector2(195,679),12,HONEY)
 	_draw_dpad()
-	var action := run.action_at(run.easing_door if run.easing_door!=Run.NONE else run.nearby())
+	var action := run.action_at(_action_focus())
 	var action_tint := Color("#b06b4d") if action=="emergency_power" else Color("#b28d62")
 	draw_circle(ENTER,54,action_tint if not action.is_empty() else Color("#323e43"))
 	draw_arc(ENTER,54,0,TAU,44,HONEY if not action.is_empty() else Color("#687977"),1.3)
