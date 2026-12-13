@@ -210,7 +210,10 @@ func is_lit(at: Vector2i) -> bool:
 func action_at(at: Vector2i) -> String:
 	match cell(at):
 		"K": return "" if has_key else "key"
-		"+","V": return "shut" if doors.has(at) else "door"
+		"+","V":
+			if not doors.has(at):
+				return "door"
+			return "" if at==player or at==enemy else "shut"
 		"B": return "" if spent_bells.has(at) else "bell"
 		"P": return "" if power else "power"
 		"F": return "" if power else "emergency_power"
@@ -296,8 +299,6 @@ func interact(at: Vector2i) -> bool:
 				_hear(at,1.28)
 			emit_event("door")
 		"shut":
-			if at == player or at == enemy:
-				return false
 			doors.erase(at)
 			emit_event("door_close")
 		"bell": _ring_bell(at)
