@@ -152,6 +152,14 @@ func follow_ledger() -> bool:
 	_load_floor(2)
 	return true
 
+func return_from_room() -> bool:
+	if end_state!="room13" or level!=2:
+		return false
+	end_state = ""
+	started = false
+	emit_event("return_from_room")
+	return true
+
 func marker(what: String) -> Vector2i:
 	var positions := markers(what)
 	return positions[0] if not positions.is_empty() else NONE

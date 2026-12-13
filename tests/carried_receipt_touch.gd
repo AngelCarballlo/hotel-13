@@ -54,6 +54,14 @@ func after_evidence() -> void:
 	expect(game.hatch_overlay==null and game.room_audit_open,"Both entry controls require a matched dispatch")
 	await press_key(KEY_ESCAPE)
 	expect(not game.room_audit_open and game.run.end_state=="room13","Back keeps the room ending")
+	if OS.get_cmdline_user_args().has("smudged"):
+		await press_key(KEY_ESCAPE)
+		expect(game.run.level==2 and game.run.end_state.is_empty() and not game.run.started,"The room shortcut resumes the wing without an automatic step")
+		if game.run.end_state.is_empty() and await travel(Vector2i(3,9),false) and await travel(Vector2i(3,13),false) and await reach("Q"):
+			expect(game.withdrawal_receipt_line()=="Calco borroso","The real early exit describes only the smudged clue, not a dispatch or signature")
+		await tap(Vector2(195,485))
+		expect(game.run.level==0 and game.room_receipt==0,"Restart empties a smudged withdrawal too")
+		return
 	await tap(Vector2(195,435))
 	await tap(Vector2(111,245))
 	await tap(Vector2(90,409))
@@ -156,6 +164,22 @@ func after_evidence() -> void:
 	expect(game.room_audit_open and game.room_dispatch,"Reopening still shows the physical slip")
 	await tap(Vector2(195,493))
 	expect_replay("Jugar de nuevo","The room with the retained calco")
+	var threshold: Vector2i = game.run.player
+	var guard: Vector2i = game.run.enemy
+	var beat: float = game.run.enemy_clock
+	await tap(Vector2(195,562))
+	expect(game.run.level==2 and game.run.end_state.is_empty(),"A real touch leaves the room with the retained evidence")
+	if game.run.end_state.is_empty():
+		await frames(36)
+		expect(game.run.player==threshold and game.run.enemy==guard and game.run.enemy_clock==beat and not game.run.started,"The live wing and its beat do not move until the next deliberate action")
+		expect(game.platform_evidence==2 and game.room_dispatch and not game.room_receipt_card().has_area(),"Returning to play keeps evidence without keeping the room overlay")
+		if await travel(Vector2i(3,9),false) and await travel(Vector2i(3,13),false) and await reach("Q"):
+			expect(game.run.end_state=="left" and game.run.has_ledger and game.withdrawal_evidence_card().has_area(),"The actual street exit closes the return route with the ledger")
+			if game.has_method("withdrawal_receipt_line"):
+				var line: String = game.withdrawal_receipt_line()
+				expect(line=="Vagón 06 · Muelle Norte · A. Lago" and ThemeDB.fallback_font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x < 270.0,"Only the earned signed wagon note fits below the ledger")
+			else:
+				expect(false,"The street result must visibly present the earned wagon note")
 	await tap(Vector2(195,485))
 	expect(game.run.level==0 and game.room_receipt==0 and not game.room_receipt_card().has_area() and not game.room_dispatch and not game.room_audit_open and not game.platform_tag and game.platform_evidence==0,"A fresh run never inherits the receipt or dispatch")
 

@@ -17,6 +17,7 @@ const ACTION_LABEL_BASELINE := 802.0
 const ACTION_HINT_BASELINE := 827.0
 const REPLAY := Rect2(85,457,220,58)
 const FOLLOW := Rect2(85,417,220,35)
+const ROOM_RETURN := Rect2(85,529,220,66)
 const REPORT_FOLLOW := Rect2(85,417,220,66)
 const REPORT_REPLAY := Rect2(85,495,220,66)
 const LEDGER_CARD := Rect2(68,365,254,45)
@@ -295,6 +296,8 @@ func _input(e: InputEvent) -> void:
 				KEY_E: _follow_dispatch()
 				KEY_M: _toggle_sound()
 			get_viewport().set_input_as_handled()
+		elif e.physical_keycode==KEY_ESCAPE and _return_from_room():
+			get_viewport().set_input_as_handled()
 		elif e.physical_keycode==KEY_F and room_receipt_card().has_area():
 			_toggle_room_audit()
 			get_viewport().set_input_as_handled()
@@ -410,6 +413,8 @@ func _press(at: Vector2) -> void:
 			return
 		if report_follow_target().has_point(at) and _follow_report():
 			return
+		elif ROOM_RETURN.has_point(at) and _return_from_room():
+			return
 		elif replay_target().has_point(at):
 			_retry()
 		elif run.end_state=="room13" and ROOM_LAMP.has_point(at):
@@ -434,6 +439,12 @@ func _follow_report() -> bool:
 	if not run.follow_ledger():
 		return false
 	_follow_floor()
+	queue_redraw()
+	return true
+
+func _return_from_room() -> bool:
+	if not room_receipt_card().has_area() or room_audit_open or not run.return_from_room():
+		return false
 	queue_redraw()
 	return true
 
@@ -523,6 +534,7 @@ func _event(key: String) -> void:
 				door_player.stream=door_samples[key]
 				door_player.play()
 		"ledger": _say("Registro guardado",1.3)
+		"return_from_room": score.switch_to("midnight")
 		"power": _say("Se levanta la persiana",1.5)
 		"locked": _say("Falta la llave" if run.level==0 else "Falta corriente",1.4)
 		"escaped","caught","room13","left":
@@ -1067,7 +1079,7 @@ func _draw() -> void:
 	_map_motion()
 	var goal_text := "Encuentra la llave" if run.level==0 and not run.has_key else ("Sube al vestíbulo" if run.level==0 else ("Devuelve la corriente" if not run.power else "Sal a la calle"))
 	if run.level==2:
-		goal_text = "Habitación 13"
+		goal_text = "Vuelve a la calle" if room_receipt!=Receipt.NONE else "Habitación 13"
 	var status := "Te ha visto" if run.visible_watch else ("Fuera de la vista" if run.hiding() else "")
 	if status.is_empty():
 		_center(notice if notice_for>0 else goal_text,Vector2(195,662),15,HONEY)
@@ -1109,7 +1121,9 @@ func _draw() -> void:
 	if not run.end_state.is_empty():
 		draw_rect(bounds,Color("#0c151acb"))
 		var report := report_evidence_card()
-		draw_rect(Rect2(37,315,316,260 if report.has_area() else 230),Color("#27373d"))
+		var return_available := room_receipt_card().has_area()
+		var panel_height := 294 if return_available else (260 if report.has_area() else 230)
+		draw_rect(Rect2(37,315,316,panel_height),Color("#27373d"))
 		var ending: String = run.end_state
 		var title: String = {"escaped":"Ya estás fuera","caught":"Te encontró","left":"Te das la vuelta","room13":"Habitación 13"}[ending]
 		var retained := withdrawal_evidence_card()
@@ -1118,6 +1132,9 @@ func _draw() -> void:
 		elif report.has_area() or retained.has_area():
 			_center("Sales con el registro" if retained.has_area() else title,Vector2(195,350),25,FACE)
 			_draw_ledger_report(retained if retained.has_area() else report)
+			var receipt_line := withdrawal_receipt_line()
+			if not receipt_line.is_empty():
+				_center(receipt_line,Vector2(195,437),14,HONEY)
 		else:
 			_center(title,Vector2(195,388),30,FACE if ending!="caught" else WARM)
 			var caption: String = {"escaped":_escape_caption(),"caught":_capture_caption(),"left":"Dejas la luz encendida."}[ending]
@@ -1135,6 +1152,10 @@ func _draw() -> void:
 		if follow_area.has_area() and report_focus>=0:
 			var focused := replay_area if report_focus==1 else follow_area
 			draw_rect(focused.grow(3),FACE,false,1.4)
+		if return_available:
+			draw_rect(ROOM_RETURN,Color("#47594f"))
+			draw_rect(ROOM_RETURN,HONEY,false,1)
+			_center("Volver al ala · Esc",ROOM_RETURN.get_center()+Vector2(0,6),16,HONEY)
 		if room_audit_open:
 			_draw_room_audit()
 
@@ -1152,6 +1173,18 @@ func report_evidence_card() -> Rect2:
 
 func withdrawal_evidence_card() -> Rect2:
 	return LEDGER_CARD if run.end_state=="left" and run.has_ledger else Rect2()
+
+func withdrawal_receipt_line() -> String:
+	if not withdrawal_evidence_card().has_area() or room_receipt==Receipt.NONE:
+		return ""
+	if platform_tag:
+		return wagon_evidence_line()
+	if room_dispatch:
+		return "Parte 13 · 03:17"
+	return "Calco legible" if room_receipt==Receipt.READABLE else "Calco borroso"
+
+func wagon_evidence_line() -> String:
+	return ["Etiqueta del vagón 06","Vagón 06 · Muelle Norte","Vagón 06 · Muelle Norte · A. Lago"][platform_evidence]
 
 func report_entry_fields(area: Rect2) -> Array:
 	if not area.has_area():
@@ -1264,8 +1297,7 @@ func _draw_room_audit() -> void:
 		_center("PARTE 13  ·  03:17",Vector2(195,380),17,BLACK)
 		draw_line(Vector2(96,391),Vector2(294,391),Color("#8d7455"),1)
 		_center("Traslado por el andén de servicio",Vector2(195,414),13,BLACK)
-		var wagon_note := ["Etiqueta del vagón 06 junto al parte.","Vagón 06 · Muelle Norte","Vagón 06 · Muelle Norte · A. Lago"][platform_evidence] as String
-		_center(wagon_note if platform_tag else "Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
+		_center(wagon_evidence_line() if platform_tag else "Guardas el parte y tu calco.",Vector2(195,451),13,FACE)
 		draw_rect(AUDIT_PLATFORM,Color("#47594f"))
 		draw_rect(AUDIT_PLATFORM,HONEY,false,1)
 		_center("Ir al andén · E",AUDIT_PLATFORM.get_center()+Vector2(0,6),16,HONEY)
