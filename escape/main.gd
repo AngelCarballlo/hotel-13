@@ -139,6 +139,8 @@ func _ready() -> void:
 
 func _follow_floor() -> void:
 	listen_response = 0.0
+	notice = ""
+	notice_for = 0.0
 	report_focus = -1
 	view_player = Vector2(run.player)
 	view_enemy = Vector2(run.enemy)
