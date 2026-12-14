@@ -65,8 +65,14 @@ func exercise() -> void:
 	game._follow_floor()
 	var door:=Vector2i(3,10)
 	quiet_key(true)
-	await frames(39)
+	await frames(12)
+	var old_size: Vector2 = game.get_viewport_rect().size
+	root.size=Vector2i(568,320)
+	await frames(32)
+	expect(game.get_viewport_rect().size!=old_size,"The viewport rotates during the deliberate key hold")
 	quiet_key(false)
+	root.size=Vector2i(320,568)
+	await frames(4)
 	expect(r.action_at(door)=="shut" and r.event=="eased_door" and r.player==Vector2i(2,10),"The same deliberate key opens a real door quietly without moving")
 
 	r._load_floor(1)

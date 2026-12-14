@@ -132,7 +132,7 @@ func _ready() -> void:
 	surface.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	underlay.add_child(surface)
 	surface.draw.connect(_draw_underlay)
-	get_viewport().size_changed.connect(_refresh_underlay)
+	get_viewport().size_changed.connect(_on_viewport_size_changed)
 	_follow_floor()
 	_refresh_underlay()
 	queue_redraw()
@@ -224,6 +224,12 @@ func _process(dt: float) -> void:
 	_refresh_underlay()
 	if before_echo!=echo_for or before_listen!=listen_response or before_reveal!=reveal_age or before_room_light!=room_lighting or before_glare!=room_glare_left or changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state or before_ledger!=run.ledger_time or before_easing!=run.easing_left or before_bell!=run.bell_left:
 		queue_redraw()
+
+func _on_viewport_size_changed() -> void:
+	# Relayout moves the hit areas even if the platform never cancels the pointer.
+	if door_finger not in [NO_DOOR_POINTER,KEYBOARD_DOOR_POINTER]:
+		_cancel_door_touch()
+	_refresh_underlay()
 
 func _refresh_underlay() -> void:
 	var logical := get_viewport_rect().size
