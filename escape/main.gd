@@ -57,6 +57,8 @@ const NO_DOOR_POINTER := -2
 const KEYBOARD_DOOR_POINTER := -3
 var door_finger := NO_DOOR_POINTER
 var door_map_target := Run.NONE
+var replay_finger := NO_DOOR_POINTER
+var replay_serial := -1
 var last_touch_msec := -999
 var pressed_direction := Vector2i.ZERO
 var step_flash := 0.0
@@ -279,6 +281,7 @@ func _step(direction: Vector2i) -> void:
 	queue_redraw()
 
 func _unwind_input() -> void:
+	replay_finger = NO_DOOR_POINTER
 	door_finger = NO_DOOR_POINTER
 	door_map_target = Run.NONE
 	run.cancel_easing_door()
@@ -345,9 +348,10 @@ func _input(e: InputEvent) -> void:
 		if e.pressed and not e.is_canceled():
 			if not fingers.has(e.index):
 				fingers[e.index] = true
-				if (not room_audit_open or fingers.size()==1) and not _door_touch_down(e.position,e.index):
-					_press(e.position)
+				if not room_audit_open or fingers.size()==1:
+					_pointer_down(e.position,e.index)
 		else:
+			_finish_replay_touch(e.position,e.index,e.is_canceled())
 			_finish_door_touch(e.position,e.index,e.is_canceled())
 			fingers.erase(e.index)
 		get_viewport().set_input_as_handled()
@@ -355,15 +359,40 @@ func _input(e: InputEvent) -> void:
 		last_touch_msec = Time.get_ticks_msec()
 		if e.index==door_finger and not _over_door_gesture(e.position):
 			_cancel_door_touch()
+		if e.index==replay_finger and not _over_earned_replay(e.position):
+			replay_finger = NO_DOOR_POINTER
 		get_viewport().set_input_as_handled()
 	elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and Time.get_ticks_msec()-last_touch_msec>200:
-		if e.pressed and not _door_touch_down(e.position,MOUSE_DOOR_POINTER):
-			_press(e.position)
-		elif not e.pressed:
+		if e.pressed:
+			_pointer_down(e.position,MOUSE_DOOR_POINTER)
+		else:
+			_finish_replay_touch(e.position,MOUSE_DOOR_POINTER)
 			_finish_door_touch(e.position,MOUSE_DOOR_POINTER)
 		get_viewport().set_input_as_handled()
-	elif e is InputEventMouseMotion and door_finger==MOUSE_DOOR_POINTER and not _over_door_gesture(e.position):
-		_cancel_door_touch()
+	elif e is InputEventMouseMotion:
+		if door_finger==MOUSE_DOOR_POINTER and not _over_door_gesture(e.position):
+			_cancel_door_touch()
+		if replay_finger==MOUSE_DOOR_POINTER and not _over_earned_replay(e.position):
+			replay_finger = NO_DOOR_POINTER
+
+func _over_earned_replay(at: Vector2) -> bool:
+	return not room_audit_open and run.has_ledger and run.end_state in ["escaped","left","room13"] and replay_target().has_point(at-_scene_offset())
+
+func _pointer_down(at: Vector2,who: int) -> void:
+	if _over_earned_replay(at):
+		if replay_finger==NO_DOOR_POINTER:
+			replay_finger = who
+			replay_serial = run.serial
+	elif not _door_touch_down(at,who):
+		_press(at)
+
+func _finish_replay_touch(at: Vector2,who: int,canceled := false) -> void:
+	if replay_finger!=who:
+		return
+	replay_finger = NO_DOOR_POINTER
+	# A release belongs only to the same result and the same original pointer.
+	if not canceled and run.serial==replay_serial and _over_earned_replay(at):
+		_press(at)
 
 func _over_action(at: Vector2) -> bool:
 	return (at-_scene_offset()).distance_to(ENTER)<61.0
@@ -500,6 +529,7 @@ func _touch_tile(at: Vector2i) -> void:
 		_step(at-run.player)
 
 func _retry() -> void:
+	replay_finger = NO_DOOR_POINTER
 	run = Run.new()
 	room_receipt = Receipt.NONE
 	room_audit_open = false
