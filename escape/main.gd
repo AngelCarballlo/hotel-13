@@ -403,12 +403,13 @@ func _over_door_gesture(at: Vector2) -> bool:
 func _door_touch_down(at: Vector2,who: int) -> bool:
 	var button := _over_action(at)
 	var tile := _from_screen(at-_scene_offset())
-	if not button and (not run.end_state.is_empty() or run.dist(run.player,tile)>1 or run.action_at(tile) not in ["door","ledger"]):
+	var map_bell := not button and run.can_wind_bell(tile)
+	if not button and (not run.end_state.is_empty() or run.dist(run.player,tile)>1 or (not map_bell and run.action_at(tile) not in ["door","ledger"])):
 		return false
 	if door_finger!=NO_DOOR_POINTER:
 		return true
 	var target := run.nearby() if button else tile
-	if not _begin_deliberate_action(target,button):
+	if not _begin_deliberate_action(target,button or map_bell):
 		return false
 	door_finger = who
 	door_map_target = Run.NONE if button else tile
