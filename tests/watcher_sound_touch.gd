@@ -25,6 +25,8 @@ func exercise() -> void:
 		r.enemy_clock=.015
 		await frames(6)
 		expect(r.enemy==step and game.echo_for>0.0 and game.echo_cell==Vector2i(5,2),"A real patrol footstep gives a cue even in mute mode")
+		await tap(game._pad_point(Vector2i.RIGHT))
+		expect(r.player==Vector2i(5,3) and game.echo_for>0.0 and game.echo_cell==Vector2i(5,2),"A blocked turn cannot erase the live footstep cue")
 		game.notification(NOTIFICATION_APPLICATION_PAUSED)
 		var left: float=game.echo_for
 		await frames(20)
@@ -33,6 +35,17 @@ func exercise() -> void:
 		r.enemy_clock=2.
 		await frames(40)
 		expect(game.echo_for==0.0,"The direction cue fades rather than becoming an enemy tracker")
+		r.enemy=Vector2i(9,2)
+		await frames(2)
+		r.heard_target=step
+		r.noise_time=1.5
+		r.enemy_clock=.015
+		await frames(6)
+		expect(game.echo_for>0.0,"A second patrol footstep gives a fresh cue")
+		r.enemy_clock=2.
+		await tap(game._pad_point(Vector2i.DOWN))
+		expect(r.player==Vector2i(5,4) and game.echo_for==0.0,"Moving away clears the old directional cue")
+		await tap(game._pad_point(Vector2i.UP))
 		r.enemy=Vector2i(4,3)
 		expect(r.player_sees_watcher(),"A nearby guard in open sight is still drawn")
 		if not game.has_method("_step_sound"):

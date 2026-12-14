@@ -271,9 +271,11 @@ func _step(direction: Vector2i) -> void:
 	listen_response = 0.0
 	_enable_audio()
 	pressed_direction = direction
-	echo_for = 0.0
 	step_flash = .11
-	if run.walk(direction) and run.end_state.is_empty() and not quiet:
+	var moved := run.walk(direction)
+	if moved:
+		echo_for = 0.0
+	if moved and run.end_state.is_empty() and not quiet:
 		var soft := run.soft_floor(run.player)
 		if not step_samples.has(soft):
 			step_samples[soft] = StepFoley.clip(soft)
