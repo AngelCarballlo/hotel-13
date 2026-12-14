@@ -38,4 +38,14 @@ func tap(at: Vector2) -> void:
 		game.notification(NOTIFICATION_APPLICATION_RESUMED)
 		touch(at,false)
 		expect(signed_evidence(),"A resumed orphan release cannot restart the run")
+		touch(at,true)
+		var old_size: Vector2i = root.size
+		var old_view: Vector2 = game.get_viewport_rect().size
+		root.size=Vector2i(old_size.y,old_size.x)
+		await frames(4)
+		expect(game.get_viewport_rect().size!=old_view,"Viewport really relayouts during the pressed replay")
+		touch(at,false)
+		expect(signed_evidence(),"A release in the relocated replay hit box cannot erase the report")
+		root.size=old_size
+		await frames(4)
 	await super.tap(at)

@@ -227,6 +227,7 @@ func _process(dt: float) -> void:
 
 func _on_viewport_size_changed() -> void:
 	# Relayout moves the hit areas even if the platform never cancels the pointer.
+	replay_finger = NO_DOOR_POINTER
 	if door_finger not in [NO_DOOR_POINTER,KEYBOARD_DOOR_POINTER]:
 		_cancel_door_touch()
 	_refresh_underlay()
