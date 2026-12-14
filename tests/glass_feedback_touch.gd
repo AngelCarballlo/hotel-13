@@ -24,7 +24,8 @@ func after_evidence() -> void:
 		expect(not game.room_glare_visible(),"Lamp reflection fades on its own")
 		await press_key(KEY_UP)
 		expect(game.room_glare_visible() and not game.room_imprint_visible(),"Keyboard examines the same glass without revealing the print")
-	await tap(Vector2(280,369))
+	await tap(Vector2(312,396))
+	expect(not game.room_light_on and game.run.player==at,"The bedside light is reachable at its lit edge without moving")
 	await frames(10)
 	expect(not game.room_imprint_visible(),"Darkness reveals only a clue to inspect, not the imprint itself")
 	if game.has_method("room_glare_visible"):
