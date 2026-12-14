@@ -97,6 +97,7 @@ var enemy_clock := 0.0
 var has_key := false
 var has_ledger := false
 var linen_crossover := false
+var returning_to_street := false
 var ledger_time := 0.0
 var easing_door := NONE
 var easing_left := 0.0
@@ -117,6 +118,7 @@ func _init() -> void:
 
 func _load_floor(which: int) -> void:
 	level = which
+	returning_to_street = false
 	cancel_easing_door()
 	armed_bell = NONE
 	bell_left = 0.0
@@ -159,6 +161,7 @@ func return_from_room(signed_dispatch := false) -> bool:
 	if end_state!="room13" or level!=2:
 		return false
 	linen_crossover = signed_dispatch
+	returning_to_street = true
 	end_state = ""
 	started = false
 	emit_event("return_from_room")

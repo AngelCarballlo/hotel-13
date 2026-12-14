@@ -458,7 +458,7 @@ func _follow_report() -> bool:
 	return true
 
 func _return_from_room() -> bool:
-	if not room_receipt_card().has_area() or room_audit_open or not run.return_from_room(platform_evidence==2):
+	if room_audit_open or not run.return_from_room(platform_evidence==2):
 		return false
 	queue_redraw()
 	return true
@@ -1094,7 +1094,7 @@ func _draw() -> void:
 	_map_motion()
 	var goal_text := "Encuentra la llave" if run.level==0 and not run.has_key else ("Sube al vestíbulo" if run.level==0 else ("Devuelve la corriente" if not run.power else "Sal a la calle"))
 	if run.level==2:
-		goal_text = "Vuelve a la calle" if room_receipt!=Receipt.NONE else "Habitación 13"
+		goal_text = "Vuelve a la calle" if run.returning_to_street else "Habitación 13"
 	var status := "Te ha visto" if run.visible_watch else ("Fuera de la vista" if run.hiding() else "")
 	if status.is_empty():
 		_center(notice if notice_for>0 else goal_text,Vector2(195,662),15,HONEY)
@@ -1136,7 +1136,7 @@ func _draw() -> void:
 	if not run.end_state.is_empty():
 		draw_rect(bounds,Color("#0c151acb"))
 		var report := report_evidence_card()
-		var return_available := room_receipt_card().has_area()
+		var return_available := run.end_state=="room13"
 		var panel_height := 294 if return_available else (260 if report.has_area() else 230)
 		draw_rect(Rect2(37,315,316,panel_height),Color("#27373d"))
 		var ending: String = run.end_state
