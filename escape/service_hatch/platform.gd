@@ -14,7 +14,7 @@ func clock() -> String:
 	return CLOCK[beat]
 
 func motor_running() -> bool:
-	return beat==2
+	return not finished and beat==2
 
 func _advance() -> void:
 	beat = (beat+1)%CLOCK.size()

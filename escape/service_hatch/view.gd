@@ -43,7 +43,7 @@ func _ready() -> void:
 		add_child(motor_player)
 
 func motor_audible() -> bool:
-	return platform!=null and controls_enabled and not quiet and not platform.finished and platform.motor_running()
+	return platform!=null and controls_enabled and not quiet and platform.motor_running()
 
 func _sync_motor() -> void:
 	if motor_player==null or DisplayServer.get_name()=="headless":
@@ -242,7 +242,9 @@ func _draw_platform(font: Font) -> void:
 	var faded := Color("#b4bfae")
 	var red := Color("#e6a180")
 	draw_string(font,Vector2(32,169),"Andén de servicio",HORIZONTAL_ALIGNMENT_LEFT,-1,26,Color("#d4d7bf"))
-	draw_string(font,Vector2(33,201),platform.clock()+"  /  "+("Motor en marcha" if platform.motor_running() else "Motor en silencio"),HORIZONTAL_ALIGNMENT_LEFT,-1,15,light if platform.motor_running() else faded)
+	var motor := platform.motor_running()
+	var status := "Llegada · "+platform.clock() if platform.finished else platform.clock()+"  /  "+("Motor en marcha" if motor else "Motor en silencio")
+	draw_string(font,Vector2(33,201),status,HORIZONTAL_ALIGNMENT_LEFT,-1,15,light if motor else faded)
 	for x in 6:
 		var box := Rect2(ORIGIN+Vector2(x*TILE,0),Vector2.ONE*TILE).grow(-2.0)
 		draw_rect(box,Color("#3a4d47") if x<=1 else Color("#3d4d53"))
@@ -277,7 +279,7 @@ func _draw_platform(font: Font) -> void:
 	for x in [166,192,292,319]:
 		draw_circle(Vector2(x,334),7,Color("#101b20"))
 		draw_circle(Vector2(x,334),3,Color("#657777"))
-	draw_circle(Vector2(143,309),3,light if platform.motor_running() else Color("#675d4e"))
+	draw_circle(Vector2(143,309),3,light if motor else Color("#675d4e"))
 	if platform.finished:
 		_draw_wagon_document(font,light,faded,red)
 		return

@@ -129,9 +129,14 @@ func after_evidence() -> void:
 	expect(platform.opened and platform.alert==0,"Motor at the stamped time masks the same lever")
 	if deck.has_method("motor_audible"):
 		expect(not deck.motor_audible(),"Ending the motor phase removes its audible cue")
-	for x in [2,3,4,5]:
+	for x in [2,3,4]:
 		await tap(Vector2(58+54*x,245))
+	expect(platform.clock()=="03:17" and platform.motor_running(),"The motor is still a usable timing cue on the approach")
+	for index in 3:
+		await tap(Vector2(90,409))
+	await tap(Vector2(58+54*5,245))
 	expect(platform.finished and platform.position==5,"The tag requires physically reaching the far car")
+	expect(platform.clock()=="03:17" and not platform.motor_running() and not deck.motor_audible(),"The motor cue ends at the wagon even when arrival is at 03:17")
 	await press_key(KEY_ESCAPE)
 	expect(game.platform_tag and game.room_audit_open and game.run.end_state=="room13","Return retains the recovered tag without replacing the room ending")
 	if not ("platform_evidence" in game):
