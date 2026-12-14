@@ -91,6 +91,32 @@ func _test() -> void:
 	check(game.run.player==paused,"focus loss blocks movement")
 	game.queue_free()
 	await process_frame
+
+	# A compact touch must tolerate a thumb just outside the visible key,
+	# without turning a diagonal between two arrows into a guessed move.
+	root.size = Vector2i(320,568)
+	game = (load(ProjectSettings.get_setting("application/run/main_scene")) as PackedScene).instantiate()
+	game.quiet = true
+	game.score.enabled = false
+	root.add_child(game)
+	await process_frame
+	var origin: Vector2 = game._scene_offset()
+	var ordinary: Vector2 = game._pad_point(Vector2i.RIGHT)
+	var edge := origin+ordinary+Vector2(31,0)
+	finger(edge,true)
+	check(game.run.player==start+Vector2i.RIGHT,"the compact right key catches a thumb 31 logical pixels from its center")
+	finger(edge,false)
+	var above: Vector2 = game._pad_point(Vector2i.UP)
+	var between := origin+(ordinary+above)*.5
+	finger(between,true)
+	finger(between,false)
+	check(game.run.player==start+Vector2i.RIGHT,"an exact diagonal between arrows never guesses a direction")
+	var nearer_up := between+Vector2(0,-3)
+	finger(nearer_up,true)
+	finger(nearer_up,false)
+	check(game.run.player==start+Vector2i(1,-1),"an expanded overlapping corner chooses only the nearest key")
+	game.queue_free()
+	await process_frame
 	if failures==0:
 		print("PASS: one tap one tile, no hold/drag/keyboard repeat, adjacent map touch, focus")
 	quit(0 if failures==0 else 1)

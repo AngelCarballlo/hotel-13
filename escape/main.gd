@@ -9,6 +9,7 @@ const TILE := 30.0
 const DPAD_CENTER := Vector2(103,745)
 const DPAD_STEP := 54.0
 const DPAD_SIZE := Vector2(49,49)
+const DPAD_TOUCH_SIZE := Vector2(66,66)
 const ARROW_KEYS := {KEY_UP: Vector2i.UP, KEY_RIGHT: Vector2i.RIGHT, KEY_DOWN: Vector2i.DOWN, KEY_LEFT: Vector2i.LEFT}
 const ENTER := Vector2(304,732)
 const ACTION_LABEL_FONT := 15
@@ -246,6 +247,22 @@ func _from_screen(p: Vector2) -> Vector2i:
 func _pad_point(direction: Vector2i) -> Vector2:
 	return DPAD_CENTER+Vector2(direction)*DPAD_STEP
 
+func _pad_hit(at: Vector2) -> Vector2i:
+	var closest := Vector2i.ZERO
+	var distance := INF
+	for direction: Vector2i in Run.DIRECTIONS:
+		var center := _pad_point(direction)
+		if not Rect2(center-DPAD_TOUCH_SIZE*.5,DPAD_TOUCH_SIZE).has_point(at):
+			continue
+		var candidate := center.distance_squared_to(at)
+		# A touch between two arrows must not guess when they are equally close.
+		if is_equal_approx(candidate,distance):
+			closest = Vector2i.ZERO
+		elif candidate<distance:
+			distance = candidate
+			closest = direction
+	return closest
+
 func _step(direction: Vector2i) -> void:
 	listen_response = 0.0
 	_enable_audio()
@@ -424,12 +441,10 @@ func _press(at: Vector2) -> void:
 		elif room_receipt_card().has_area() and ROOM_PAPER_TOUCH.has_point(at):
 			_toggle_room_audit()
 		return
-	for direction: Vector2i in Run.DIRECTIONS:
-		var center := _pad_point(direction)
-		# Give the visible key a few extra pixels of touch area without overlapping its neighbor.
-		if Rect2(center-Vector2(27,27),Vector2(54,54)).has_point(at):
-			_step(direction)
-			return
+	var arrow := _pad_hit(at)
+	if arrow!=Vector2i.ZERO:
+		_step(arrow)
+		return
 	if at.distance_to(ENTER)<61.0:
 		_use()
 	elif Rect2(MAP_CORNER,Vector2(13*TILE,18*TILE)).has_point(at):
