@@ -114,6 +114,96 @@ var underlay := SubViewport.new()
 var surface := Node2D.new()
 var last_surface: Array = []
 
+const CHECKPOINTS := ["new", "key", "lobby", "powered", "escaped", "ledger", "ledger-powered", "report", "wing", "room", "street"]
+var cloud_save := false
+var cloud_rank := 0
+
+func _checkpoint() -> Dictionary:
+	if run.end_state == "caught":
+		return {}
+	var phase := "new"
+	match run.level:
+		0: phase = "key" if run.has_key else "new"
+		1:
+			phase = ("ledger-powered" if run.power else "ledger") if run.has_ledger else ("powered" if run.power else "lobby")
+			if run.end_state == "escaped":
+				phase = "report" if run.has_ledger else "escaped"
+		2:
+			phase = "wing"
+			if run.end_state == "room13" or run.returning_to_street:
+				phase = "room"
+			if run.end_state == "left":
+				phase = "street"
+	return {"phase":phase,"receipt":room_receipt,"dispatch":room_dispatch,"tag":platform_tag,"wagon":platform_evidence,"quiet":quiet}
+
+func _checkpoint_rank(d: Dictionary) -> int:
+	return CHECKPOINTS.find(d.phase)*100+int(d.receipt)*12+int(d.dispatch)*6+int(d.tag)*3+int(d.wagon)
+
+func _valid_checkpoint_grade(value: Variant) -> bool:
+	return (value is int or value is float) and value >= 0 and value <= 2 and value == int(value)
+
+func _restore_checkpoint(raw: String) -> bool:
+	if raw.length()>4096:
+		return false
+	var record: Variant = JSON.parse_string(raw)
+	if not record is Dictionary or record.get("version") is bool or record.get("version") != 1 or not record.get("data") is Dictionary:
+		return false
+	var d: Dictionary = record.data
+	var phase: Variant = d.get("phase")
+	var receipt: Variant = d.get("receipt")
+	var wagon: Variant = d.get("wagon")
+	var dispatch: Variant = d.get("dispatch")
+	var tag: Variant = d.get("tag")
+	var muted: Variant = d.get("quiet")
+	if not phase is String or phase not in CHECKPOINTS or not dispatch is bool or not tag is bool or not muted is bool:
+		return false
+	if not _valid_checkpoint_grade(receipt) or not _valid_checkpoint_grade(wagon):
+		return false
+	if (dispatch and receipt!=2) or (tag and not dispatch) or (wagon>0 and not tag) or (receipt>0 and phase not in ["room","street"]):
+		return false
+	var next := Run.new()
+	if phase not in ["new","key"]:
+		next._load_floor(2 if phase in ["wing","room","street"] else 1)
+	next.has_key = phase != "new"
+	next.has_ledger = phase in ["ledger","ledger-powered","report","wing","room","street"]
+	next.power = phase in ["powered","ledger-powered","escaped","report"]
+	if phase in ["escaped","report"]:
+		next.end_state = "escaped"
+	elif phase == "room":
+		next.player = next.marker("T") + Vector2i.DOWN
+		next.end_state = "room13"
+	elif phase == "street":
+		next.end_state = "left"
+	run = next
+	room_receipt = int(receipt)
+	room_dispatch = dispatch
+	platform_tag = tag
+	platform_evidence = int(wagon)
+	quiet = muted
+	score.set_enabled(not quiet)
+	cloud_rank = _checkpoint_rank(d)
+	return true
+
+func _init_cloud_checkpoint() -> void:
+	if not OS.has_feature("web") or JavaScriptBridge.eval("typeof window.gherkinSave === 'function'",true)!=true:
+		return
+	var window := JavaScriptBridge.get_interface("window")
+	var raw: Variant = window.GherkinSaveState
+	if not raw is String or (raw != "" and not _restore_checkpoint(raw)):
+		window.gherkinIncompatible()
+		return
+	cloud_save = true
+
+func _save_checkpoint() -> void:
+	var d := _checkpoint()
+	if d.is_empty():
+		return
+	var rank := _checkpoint_rank(d)
+	if rank <= cloud_rank:
+		return
+	cloud_rank = rank
+	JavaScriptBridge.get_interface("window").gherkinSave(JSON.stringify({"version":1,"data":d}))
+
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(score)
@@ -133,6 +223,7 @@ func _ready() -> void:
 	underlay.add_child(surface)
 	surface.draw.connect(_draw_underlay)
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
+	_init_cloud_checkpoint()
 	_follow_floor()
 	_refresh_underlay()
 	queue_redraw()
@@ -221,6 +312,8 @@ func _process(dt: float) -> void:
 	if run.end_state=="room13":
 		reveal_age = minf(1.05,reveal_age+dt)
 		room_lighting = move_toward(room_lighting,1.0 if room_light_on else 0.0,dt*7.0)
+	if changed and cloud_save:
+		_save_checkpoint()
 	_refresh_underlay()
 	if before_echo!=echo_for or before_listen!=listen_response or before_reveal!=reveal_age or before_room_light!=room_lighting or before_glare!=room_glare_left or changed or before_player!=view_player or before_enemy!=view_enemy or before_step!=(step_flash>0.0) or before_notice!=(notice_for>0.0) or before_noise or run.noise_time>0.0 or before_watch!=run.visible_watch or before_end!=run.end_state or before_ledger!=run.ledger_time or before_easing!=run.easing_left or before_bell!=run.bell_left:
 		queue_redraw()
@@ -1316,6 +1409,8 @@ func _carry_receipt(readable: bool) -> void:
 		room_receipt = Receipt.READABLE
 	elif room_receipt == Receipt.NONE:
 		room_receipt = Receipt.SMUDGED
+	if cloud_save:
+		_save_checkpoint()
 
 func room_receipt_card() -> Rect2:
 	return Rect2(103,386,28,30) if run.end_state=="room13" and room_receipt!=Receipt.NONE else Rect2()
@@ -1334,6 +1429,8 @@ func _match_room_slot(yesterday: bool) -> void:
 		room_audit_note = "El sello no encaja. Recuperas el calco."
 	else:
 		room_dispatch = true
+		if cloud_save:
+			_save_checkpoint()
 		if audio_ready and not quiet and DisplayServer.get_name()!="headless":
 			if not latch_sample:
 				latch_sample = _latch_sound()
@@ -1376,6 +1473,8 @@ func _leave_hatch() -> void:
 	if hatch_overlay.platform!=null and hatch_overlay.platform.finished:
 		platform_tag = true
 		platform_evidence = maxi(platform_evidence,hatch_overlay.platform.evidence)
+		if cloud_save:
+			_save_checkpoint()
 	hatch_overlay.queue_free()
 	hatch_overlay = null
 	queue_redraw()
