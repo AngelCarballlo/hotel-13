@@ -185,9 +185,11 @@ func _restore_checkpoint(raw: String) -> bool:
 	return true
 
 func _init_cloud_checkpoint() -> void:
-	if not OS.has_feature("web") or JavaScriptBridge.eval("typeof window.gherkinSave === 'function'",true)!=true:
+	if not OS.has_feature("web") or JavaScriptBridge.eval("typeof window.gherkinSave",true)!="function":
 		return
 	var window := JavaScriptBridge.get_interface("window")
+	if window == null:
+		return
 	var raw: Variant = window.GherkinSaveState
 	if not raw is String or (raw != "" and not _restore_checkpoint(raw)):
 		window.gherkinIncompatible()
