@@ -20,7 +20,7 @@ func _crest(x:float,t:float,pocket:float) -> float:
 # Stagger the release along the bank. Adjacent slices are in different
 # stages of the same event, even when the deep-water crest is almost straight.
 func age(x:float,z0:float) -> float:
-	var reef := -23.3+6.6*tanh(x*.098)+.20*sin(.34*x)
+	var reef := -23.3+8.2*tanh(x*.078)+.32*sin(.19*x)
 	return (z0-reef)/SPEED
 
 func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
@@ -38,7 +38,7 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	# same set keeps travelling as a broader, lower unbroken shoulder.
 	growth *= pocket
 	var pitch := smoothstep(-1.9,.45,a)*pocket
-	var spent := smoothstep(2.30,3.75,a)*pocket
+	var spent := smoothstep(2.18,3.75,a)*pocket
 	var height := (1.05+2.55*growth)*(1.0-.76*spent)
 	var width := lerpf(11.0,6.1,pitch)+spent*4.0
 	# A broad back, rounded shoulder, accelerating drop and tangent toe.
@@ -77,7 +77,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	# the deeper shoulder the same crest spills down the receiving face;
 	# it cannot support a thin hanging canopy in mid-air at half strength.
 	var detached_fraction := smoothstep(.43,.88,bank)
-	var decay := smoothstep(2.28,3.22,a)
+	var decay := smoothstep(2.18,3.55,a)
 	var open:float = rise*s.edge_weight
 	s.strength = open*(1.0-decay)
 	s.height = 3.6*open
@@ -93,7 +93,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	var angle := lerpf(.20,3.81,curl)
 	var barrel_width := lerpf(1.65,2.65,curl)
 	var barrel_height := lerpf(1.45,2.10,curl)
-	var fall := maxf(0.0,a-1.58)*bank
+	var fall := maxf(0.0,a-lerpf(1.95,1.58,bank))*bank
 	var drop := 4.905*fall*fall
 	s.low_z = INF
 	s.high_z = -INF
