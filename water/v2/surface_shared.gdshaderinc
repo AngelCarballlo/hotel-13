@@ -159,7 +159,6 @@ void fragment() {
 		// different receiver normal; retain the continuous mesh normal here.
 	}
 	float enclosed=(1.0-smoothstep(.25,1.0,breaker_data.a))*free_film;
-	float seam=mix(-.42*world_p.y*basis_n.z,5.1*q+.22*world_p.y,free_film);
 	// At contact, use the same flow texture/foam baseline as the bulk. The
 	// real dissipation event alone deposits whitening into that bulk.
 	grain_foam*=free_film;
@@ -173,7 +172,14 @@ void fragment() {
 
 	// Capillary normals live entirely in the fragment. The roll parameter
 	// unfolds the falling wall for foam; coordinates never reset at an LOD.
+	#ifdef V2_LIP
+	// A fixed oblique projection flows through the curled sheet between
+	// triangles. The local normal rotates rapidly at the folded wet edge:
+	// deriving UVs from it made texture lines turn at right angles.
+	vec2 uv=vec2(world_p.x+.35*world_p.y,world_p.z*.54-.85*world_p.y);
+#else
 	vec2 uv=world_p.xz+vec2(.18*world_p.y*basis_n.x,seam);
+#endif
 	float flow=clamp(optical_flow,-4.,11.);
 	float energy=clamp(grain_foam*.62+abs(flow)*.088,0.,1.);
 	vec2 warp=vec2(sin(dot(uv,vec2(.83,.22))+ocean_time*.24),
@@ -264,7 +270,9 @@ void fragment() {
 	float reflected=sky_open*sheen*.73;
 
 	float coastal=smoothstep(.012,.13,column)*(1.0-smoothstep(.065+.09*tide.a,.61+.33*flutter.a,column));
-	vec2 footprint=(world_p.xz+vec2(32.,38.)+.48*warp)/vec2(64.,40.);
+	// Both receivers sample the same x/z footprint. Capillary detail can
+	// vary with local advection without pulling this real impact onto a wall.
+	vec2 footprint=(world_p.xz+vec2(32.,38.))/vec2(64.,40.);
 	// A clamped R8 bank atlas has no water history outside its domain.
 	// Keep bilinear samples continuous at its border without extending its
 	// outermost foam parcel across the entire sea.
@@ -297,8 +305,8 @@ void fragment() {
 	// Keep it attached to measured entrainment, not the height of every crest.
 	float jet_fringe=smoothstep(.69,.97,q)*smoothstep(.06,.68,jet_air);
 	float air_streak=smoothstep(.16,.76,.53*tide.a+.31*flutter.a+.38*tide.b);
-	float sheet_air=max(aeration*(.08+.52*sparse_air)*thin_volume,jet_fringe*(.29+.68*air_streak));
-	white=mix(max(white,rolling_foam),sheet_air,free_film);
+	float sheet_air=max(aeration*(.08+.52*sparse_air)*thin_volume,jet_fringe*(.25+.60*air_streak));
+	white=mix(max(white*.75,rolling_foam*.89),sheet_air,free_film);
 #endif
 	#ifndef V2_LIP
 	white=max(white,rolling_foam);
