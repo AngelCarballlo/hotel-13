@@ -104,16 +104,6 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
-func add_surf_entry(action: Callable) -> Button:
-	var entry := add_action(host,"SurfEntry","Coger una ola",action,true)
-	entry.focus_mode = Control.FOCUS_NONE
-	entry.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	entry.offset_left = -104
-	entry.offset_right = 104
-	entry.offset_top = -76
-	entry.offset_bottom = -27
-	return entry
-
 func box(tint: Color, radius: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = tint

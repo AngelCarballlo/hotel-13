@@ -339,7 +339,20 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	# a small deliberate shoulder turn should not brake the swimmer to zero.
 	var stroke := intent * (2.12 - 1.12 * effort) if _physical_sampler.is_valid() else intent
 	var target := stroke * 3.30 + _flat(flow).limit_length(2.5) * 0.24
-	var horizontal := _flat(velocity).move_toward(target, (3.4 if paddling else 1.0) * dt)
+	var horizontal := _flat(velocity).move_toward(target, (4.6 if paddling else 1.0) * dt)
+	var downhill_speed := 0.0
+	var catch_support := 0.0
+	if _physical_sampler.is_valid() and paddling and position.z < -5.0:
+		var normal: Vector3 = _field.sample_normal(position.x,position.z,t)
+		var downhill := _flat(normal)
+		var alignment := maxf(0.0,intent.normalized().dot(downhill.normalized()))
+		var face := smoothstep(.08,.34,downhill.length())
+		catch_support = face * smoothstep(.18,.62,heading.z+.70)
+		# A moving face carries the board as the rider paddles into its slope.
+		# The stroke still controls the heading and can abandon the approach.
+		var carry := clampf(flow.z,0.0,2.4) * catch_support
+		horizontal += downhill * (carry * alignment * dt * 3.2)
+		downhill_speed = catch_support * alignment
 	if _physical_sampler.is_valid():
 		# The board still floats while prone. A collapsing sheet can shove
 		# the paddler back without forcing them to stand on the foam.
@@ -351,12 +364,12 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	# maximum steepness leaves the rider directly under the falling jet.
 	var threshold := _profile.w
 	if _physical_sampler.is_valid() and position.z < -8.0:
-		threshold *= 0.48
+		threshold *= lerpf(0.48,0.31,catch_support)
 	# Sets on this beach travel towards +Z. Paddling nose-first through a
 	# set is not a request to stand up. Wait for a turn towards the shoulder;
 	# use the actual board heading, not a single new drag sample.
 	var lining_up := not _physical_sampler.is_valid() or heading.z > -0.70
-	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
+	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > lerpf(1.60,1.25,downhill_speed) and wave_energy >= threshold:
 		if _physical_sampler.is_valid() and not _standing_clear(t): return
 		_state(&"surf")
 		landing_compression = 0.20

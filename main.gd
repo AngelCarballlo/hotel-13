@@ -24,7 +24,6 @@ var rider
 var surfer
 var chase
 var sound
-var quick_surf: Button
 var pause_menu
 var spray
 var impact_foam := preload("res://water/v2/impact_foam.gd").new()
@@ -117,29 +116,8 @@ func _ready() -> void:
 	)
 	pause_menu.restart_requested.connect(_restart)
 	pause_menu.muted_toggled.connect(sound.set_muted)
-	pause_menu.paused_toggled.connect(func(value:bool) -> void:
-		rider.set_controls_enabled(not value)
-		if quick_surf: quick_surf.visible = not value and rider.state == &"walk")
-	quick_surf = pause_menu.add_surf_entry(_enter_wave)
+	pause_menu.paused_toggled.connect(func(value:bool) -> void: rider.set_controls_enabled(not value))
 	_apply_world(0.0)
-
-
-func _enter_wave() -> void:
-	if rider.state != &"walk" or get_tree().paused:
-		return
-	var wave = breaker.plunge
-	# Put the rider on the down-the-line shoulder before the lip pitches.
-	wave.origin = sim_time - 9.35
-	breaker.advance(1.0/60.0,sim_time)
-	var x := 0.0
-	var z: float = wave.crest(x,sim_time)+2.35
-	var course := Vector3(1,0,.49).normalized()
-	rider.place_on_board(Vector3(x,0,z),course,5.4,sim_time)
-	chase.reset_chase(rider.global_position,course,&"surf")
-	rider.set_camera_heading(course)
-	sound.start()
-	_continuity += 1
-	quick_surf.hide()
 
 
 func _physics_process(delta:float) -> void:
@@ -180,7 +158,6 @@ func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	heading = Vector3.FORWARD if heading.length_squared() < 0.01 else heading.normalized()
 	var v: Vector3 = rider.velocity
 	var state: StringName = rider.state
-	if quick_surf: quick_surf.visible = state == &"walk" and not get_tree().paused
 	if hold_water_uploads:
 		_water_draw_pending = true
 	else:

@@ -196,7 +196,8 @@ void fragment() {
 	float nearby=1.-smoothstep(20.,120.,range_to_eye);
 	vec2 gradient=transpose(near_wind)*(tide.rg-.5)*vec2(.22,.31)+
 		transpose(cross_wind)*(flutter.rg-.5)*vec2(.14,.18)*nearby;
-	gradient*=mix(.82,1.31,energy)*(1.-.33*grain_foam);
+	gradient*=mix(.68,1.10,energy)*(1.-.33*grain_foam);
+	gradient*=mix(1.,.53,1.-smoothstep(.27,.88,basis_n.y));
 	vec3 normal=normalize(basis_n+tangent*gradient.x+across*gradient.y);
 	NORMAL=(VIEW_MATRIX*vec4(normal,0.)).xyz;
 
@@ -262,7 +263,7 @@ void fragment() {
 	sky=coast_radiance(r,mix(4.0,5.5,energy));
 #endif
 	float sun_r=max(0.,dot(r,sun));
-	float glint=.20*pow(sun_r,26.)+.64*pow(sun_r,100.);
+	float glint=.24*pow(sun_r,21.)+.40*pow(sun_r,74.);
 	float sheen=f*(.58+.42*sky_open);
 	// Incoming sky radiance is already lit; a diffuse sun on ALBEDO would
 	// incorrectly darken the reflection on the back of a curling wave.
