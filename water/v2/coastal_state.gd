@@ -81,6 +81,7 @@ func start_swell() -> bool:
 
 func step() -> bool:
 	if _strips.size() != strip_count:
+		print("STRIP_COUNT_INVALID actual=", _strips.size(), " expected=", strip_count)
 		return false
 	var t := (tick+1)*step_seconds
 	var ramp := smoothstep(0.0, PERIOD*0.72, t)
