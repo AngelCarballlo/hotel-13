@@ -784,10 +784,12 @@ func _take_off(t: float) -> void:
 	var speed := _flat(velocity).length()
 	var up_face := maxf(0.0, -heading.dot(_flat(surface_normal)))
 	var lip := wave_energy * clampf(0.24 + 2.65 * _convexity + 0.85 * up_face, 0.0, 1.18)
-	var upward := 0.95 + _requested_jump * (1.68 + minf(speed * 0.095, 0.90) + lip * 3.35)
-	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * 0.62
+	var approach := smoothstep(0.08,0.65,-_flat(velocity).normalized().dot(_flat(surface_normal).normalized()))
+	var aerial := smoothstep(2.5,7.0,speed) * smoothstep(0.15,0.65,lip) * approach
+	var upward := 0.95 + _requested_jump * (1.68 + minf(speed * 0.095, 0.90) + lip * 3.35 + aerial * 1.65)
+	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * (0.62 + aerial * 0.45)
 	velocity.y = upward + clampf(_support_rate, -1.0, 2.4) * 0.50
-	last_takeoff = {"time": t, "position": position, "speed": speed, "lip": lip, "vertical": velocity.y}
+	last_takeoff = {"time": t, "position": position, "speed": speed, "lip": lip, "aerial": aerial, "vertical": velocity.y}
 	_air_for = 0.0
 	_state(&"air")
 
