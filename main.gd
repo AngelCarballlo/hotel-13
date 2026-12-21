@@ -32,7 +32,6 @@ var _water_materials: Array[ShaderMaterial] = []
 var _continuity := 0
 var _compact_clock := false
 var _water_draw_pending := false
-var _render_budget_elapsed := 0.0
 
 
 func get_water_v2() -> RefCounted:
@@ -43,10 +42,6 @@ func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
 	if compact:
-		# Render to a smaller framebuffer on web/mobile, keeping logical input coordinates.
-		var window := get_tree().root
-		window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
-		window.content_scale_factor = 1.0 / 0.75
 		Engine.physics_ticks_per_second = 30
 		# One step per draw makes a 20 FPS device run the whole game at 2/3 speed.
 		# Two restores real-time play down to 15 FPS without unbounded catch-up.
@@ -149,11 +144,8 @@ func step_simulation(delta:float, hold_water_uploads := false) -> bool:
 
 # Each compact display frame can consume two physics ticks. Collision, board,
 # input and camera still see both. Upload only the last committed ocean/sheet.
-func _process(delta: float) -> void:
-	_render_budget_elapsed += delta
-	# Mesh uploads are visual only; keep collision and water clock unchanged.
-	if _water_draw_pending and _render_budget_elapsed >= 1.0 / 30.0 - 0.0001:
-		_render_budget_elapsed = fmod(_render_budget_elapsed,1.0 / 30.0)
+func _process(_delta: float) -> void:
+	if _water_draw_pending:
 		_water_draw_pending = false
 		breaker.present_mesh()
 		var p:Vector3 = rider.global_position
