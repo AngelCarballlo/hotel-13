@@ -91,7 +91,7 @@ func prepare_step(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 	var original_h := _h.duplicate()
 	var original_q := _q.duplicate()
 	var original_dt := _dt
-	for subdivisions in [2,4,8,16]:
+	for subdivisions in [2,4,8,16,32,64]:
 		_h = original_h.duplicate()
 		_q = original_q.duplicate()
 		_dt = original_dt / float(subdivisions)
@@ -170,6 +170,10 @@ func _prepare_single(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 			_next_h[edge - 1] = maxf(0.0, new_h)
 			# Semi-implicit positive quadratic drag cannot invert the current.
 			_next_q[edge - 1] = new_q / (1.0 + _dt * _drag * absf(new_q / (new_h * new_h))) if new_h > WET_EPS else 0.0
+			# Thin wetting fronts cannot carry arbitrarily fast depth-averaged jets.
+			if new_h > WET_EPS and new_h < 0.045:
+				var front_speed := 3.0 * sqrt(GRAVITY * maxf(new_h,0.001))
+				_next_q[edge - 1] = clampf(_next_q[edge - 1],-new_h*front_speed,new_h*front_speed)
 		left_mass = mass
 		left_momentum = advective - pressure_jump
 		bl = br
