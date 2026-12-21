@@ -21,8 +21,11 @@ float grain(vec2 p) {
 	);
 }
 
+uniform bool pixel_art = false;
+
 void fragment() {
-	vec2 p = UV*2.0-1.0;
+	vec2 uv = pixel_art ? (floor(UV*8.0)+0.5)/8.0 : UV;
+	vec2 p = uv*2.0-1.0;
 	vec2 salt = vec2(foam_data.g*27.3,foam_data.g*17.9);
 	float n0 = grain(p*vec2(2.8,4.6)+salt);
 	float n1 = grain(vec2(p.x*8.6+p.y*2.0,p.y*10.4)+salt*1.71);
@@ -38,4 +41,5 @@ void fragment() {
 	float deposit = mix(swell*swell,0.72*ribbon+0.27*swell,foam_data.b);
 	ALBEDO = mix(vec3(0.51,0.75,0.74),vec3(0.89,0.95,0.88),0.21+0.66*lace);
 	ALPHA = foam_data.r*deposit*(0.25+0.66*lace)*mix(1.0,0.78,foam_data.b);
+	if (pixel_art) { ALPHA = floor(ALPHA*5.0+0.5)/5.0; }
 }
