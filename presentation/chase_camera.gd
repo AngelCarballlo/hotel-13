@@ -115,7 +115,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 			tangent=-tangent
 		if _avoid_mix<.10 or tangent.dot(_contour)>0.0:
 			_contour=tangent
-		side_eye = pivot - _contour*3.65 + Vector3.UP*.55 + Vector3.BACK*1.05
+		side_eye = pivot - _contour*3.05 + Vector3.UP*.65 + Vector3.BACK*1.05
 		var horizon := .86
 		var look_shift := velocity*horizon
 		look_shift.y=clampf(look_shift.y,-.18,.85)
@@ -182,7 +182,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	if track_shell or state == &"wipeout":
 		# A fall releases shell avoidance; keep the eye moving rather than cutting to its free boom.
 		var boom := carried_eye.distance_to(pivot)
-		var rate := 6.0 if state == &"wipeout" else minf(15.0, maxf(3.0, boom*4.5))
+		var rate := 6.0 if state == &"wipeout" else minf(8.0, maxf(3.0, boom*2.8))
 		global_position = carried_eye.move_toward(global_position,rate*dt)
 	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
 	_focus = af[0]
