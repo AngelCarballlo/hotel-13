@@ -587,6 +587,8 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 		if state == &"surf" and body_speed > 0.5:
 			var trim_contact := smoothstep(0.04,0.30,wet_bulk)
 			var brake := smoothstep(0.15,0.85,-_speed_trim) * (1.0 - 0.65 * landing_compression)
+			# Fine speed adjustment in the barrel avoids stalling under the lip.
+			brake *= lerpf(1.0,0.55,smoothstep(0.10,0.75,tube_amount))
 			force -= _physical_ground_relative * (HULL_MASS * 1.35 * brake * trim_contact)
 			var drive := smoothstep(0.15,0.85,_speed_trim) * physical_planing * smoothstep(0.12,0.60,wave_energy)
 			force += heading * (260.0 * drive / maxf(2.4,body_speed))
@@ -658,9 +660,11 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	_speed_trim = lerpf(_speed_trim,trim,1.0-exp(-8.0*dt))
 	# A straight reverse gesture brakes; a diagonal reverse gesture still carves.
 	var steer := intent
+	# Blend steering response inside the barrel, without locking the rider to a lane.
+	var barrel := smoothstep(0.10,0.75,tube_amount)
 	if trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
 		steer = Vector3.ZERO
-	_turn(steer, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)), 5.3, dt)
+	_turn(steer, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel), dt)
 	_integrate_physical_water(dt, t, false)
 	if _resolve_shore(t): return
 	# Only the underlying bulk counts as contact. Hysteresis avoids repeatedly
