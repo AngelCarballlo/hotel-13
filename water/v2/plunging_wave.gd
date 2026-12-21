@@ -40,15 +40,17 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	var pitch := smoothstep(-1.9,.45,a)*pocket
 	var spent := smoothstep(2.30,3.75,a)*pocket
 	var height := (1.05+2.55*growth)*(1.0-.76*spent)
-	var width := lerpf(11.0,4.7,pitch)+spent*4.0
+	var width := lerpf(11.0,6.1,pitch)+spent*4.0
 	# A broad back, rounded shoulder, accelerating drop and tangent toe.
 	var h := 0.0
 	if d<0.0:
-		h = exp(-d*d/31.0)
+		h = exp(-d*d/lerpf(42.0,31.0,pitch))
 	else:
-		var r := .085+.6*(1.0-pitch)
-		var u := clampf((sqrt(d*d+r*r)-r)/width,0.0,1.0)
-		h = pow(1.0-u,2.0+.85*pitch)
+		var u := clampf(d/width,0.0,1.0)
+		# Cosine shoulder has zero slope at crest and toe. Warp the phase
+		# to steepen the upper face without introducing a sharp wall.
+		var phase := u + 0.42*pitch*u*(1.0-u)
+		h = 0.5+0.5*cos(PI*phase)
 	var level := height*h - .46*growth*exp(-pow((d-3.0)/6.0,2))
 	# When the lip catches the trough it pushes up a broad travelling
 	# roller. This is part of the same navigable surface, not a row of
