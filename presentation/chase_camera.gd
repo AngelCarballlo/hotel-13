@@ -18,6 +18,7 @@ var _has_body := false
 var _avoid_mix := 0.0
 var _avoid_hold := 0.0
 var _free_eye := Vector3.ZERO
+var _last_pivot := Vector3.ZERO
 var _contour := Vector3.RIGHT
 
 
@@ -52,6 +53,7 @@ func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, s
 	_avoid_mix = 0.0
 	_avoid_hold=0.0
 	_last_target = target_position
+	_last_pivot = _body if _has_body else target_position+Vector3.UP*.88
 	_spring_speed = Vector3.ZERO
 	_focus_speed = Vector3.ZERO
 	var shot := _composition(target_position,direction,Vector3.ZERO,state,0.0)
@@ -87,6 +89,8 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var p: Vector3 = shot[0]
 	var aim: Vector3 = shot[1]
 	var pivot: Vector3 = _body if _has_body else target_position+Vector3.UP*.88
+	var carried_eye := global_position + (pivot - _last_pivot)
+	_last_pivot = pivot
 	var track_shell := _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
 	var side_eye := p
 	if track_shell:
@@ -103,12 +107,14 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 			tangent=-tangent
 		if _avoid_mix<.10 or tangent.dot(_contour)>0.0:
 			_contour=tangent
-		side_eye = pivot - _contour*2.18 - Vector3.UP*.16
+		side_eye = pivot - _contour*1.85 - Vector3.UP*.26 + Vector3.BACK*.65
 		var horizon := .86
 		var look_shift := velocity*horizon
 		look_shift.y=clampf(look_shift.y,-.18,.85)
 		var raised := look_shift + Vector3.UP*.52
-		var danger := _unobstructed(pivot,p,0.0,.22)<.97 or _unobstructed(pivot+look_shift,p+look_shift,horizon,.41)<.97 or _unobstructed(pivot+raised,p+raised,horizon,.33)<.97
+		# A fast curtain can pass completely between the present and horizon.
+		var approaching := bool(_shell_sampler.call(pivot+Vector3.UP*.28,.42,.3))
+		var danger := approaching or _unobstructed(pivot,p,0.0,.22)<.97 or _unobstructed(pivot+look_shift,p+look_shift,horizon,.41)<.97 or _unobstructed(pivot+raised,p+raised,horizon,.33)<.97
 		if danger: _avoid_hold=.72
 		else: _avoid_hold=maxf(0.0,_avoid_hold-dt)
 		var protect := danger or _avoid_hold>0 or _tube>.22
@@ -157,9 +163,18 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 					if room>1.0 and cost<score:
 						score=cost
 						best=choice
-				possible = best
+				# When all rays start in water there is no clear boom. Keep a
+				# third-person shot through the splash, never retract into the body.
+				possible = best if best.distance_to(pivot) >= 1.0 else side_eye
 			global_position = possible
 		# Slow release is handled by the spring; correct the eye only, never roll the horizon.
+	# A lip passing through the chest can obstruct every candidate. A short
+	# splash across the lens is preferable to a cut through the rider.
+	if track_shell or state == &"wipeout":
+		# A fall releases shell avoidance; keep the eye moving rather than cutting to its free boom.
+		var boom := carried_eye.distance_to(pivot)
+		var rate := 6.0 if state == &"wipeout" else minf(15.0, maxf(3.0, boom*4.5))
+		global_position = carried_eye.move_toward(global_position,rate*dt)
 	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
 	_focus = af[0]
 	_focus_speed = af[1]
@@ -229,6 +244,10 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 
 func _point_at_focus() -> void:
 	var view := _focus-global_position
+	if _has_body and _shell_sampler.is_valid():
+		# As the boom closes the same metre of lead can put the rider off a phone screen.
+		var to_body := _body-global_position
+		view = to_body + (_focus-_body).limit_length(to_body.length()*.16)
 	if view.length_squared()>0.01 and absf(view.normalized().y)<0.995:
 		global_basis = Basis.looking_at(view,Vector3.UP)
 

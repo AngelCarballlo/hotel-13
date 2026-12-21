@@ -15,6 +15,8 @@ uniform sampler2D hydro_map : repeat_disable, filter_nearest;
 uniform vec2 hydro_texel;
 #endif
 #endif
+uniform sampler2D coast_sky : source_color, repeat_enable, filter_linear_mipmap;
+uniform sampler2D impact_foam : hint_default_black, repeat_disable, filter_linear;
 uniform sampler2D grain_atlas : repeat_enable, filter_linear_mipmap;
 uniform float ocean_time;
 uniform float fresnel_ior = 1.333;
@@ -127,6 +129,11 @@ void vertex() {
 	face_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
 }
 
+vec3 coast_radiance(vec3 direction,float rough_mip) {
+	vec2 latlon=vec2(.5+atan(direction.x,-direction.z+.00001)/(2.*PI),acos(clamp(direction.y,0.,1.))/PI);
+	return textureLod(coast_sky,latlon,rough_mip).rgb;
+}
+
 void fragment() {
 	vec3 vdelta=INV_VIEW_MATRIX[3].xyz-world_p;
 	float range_to_eye=max(.001,length(vdelta));
@@ -229,7 +236,15 @@ void fragment() {
 	vec3 inbound=sea_transmittance(absorption_rgb,min(4.0,waterpath*.43));
 	vec3 scatter=seawater.rgb*(.43+.55*ambient) +
 		sun_tint.rgb*vec3(.075,.390,.267)*wall_volume*(.22+lobe*.78)*(.31+.69*sidelight)*inbound;
-	vec3 body=mix(deep_water.rgb*.81,scatter,1.-t);
+	// Sunlight reaching this sandy bottom is filtered twice: on its way
+	// down the column, then on the way back to the eye. A thin wave face
+	// should not turn into deep ocean colour as its optical path shrinks.
+	vec3 seabed=bottom_reference.rgb*sea_transmittance(absorption_rgb,column/max(.30,sun.y));
+#ifdef V2_LIP
+	// A detached film is backed by open water or sky, not a shallow beach.
+	seabed=mix(seabed,deep_water.rgb*.81,free_film);
+#endif
+	vec3 body=seabed*t+scatter*(1.-t);
 
 	// Reflections are a continuous upper-hemisphere function; in the hollow
 	// the view largely hits water, not sky. No render-target copies.
@@ -237,13 +252,27 @@ void fragment() {
 	float sky_height=sqrt(clamp(r.y,0.,1.));
 	float sky_open=smoothstep(-.18,.12,r.y)*(1.-dark*.62);
 	vec3 sky=mix(cloud_horizon.rgb,upper_sky.rgb,sky_height);
+#ifndef V2_LEGACY_GRID
+	// Same orientation and texture as coast/sky.gdshader. A roughened reflection
+	// reads large cloud masses, not a second sun or noisy pin-sharp cloudlets.
+	sky=coast_radiance(r,mix(4.0,5.5,energy));
+#endif
 	float sun_r=max(0.,dot(r,sun));
 	float glint=.20*pow(sun_r,26.)+.64*pow(sun_r,100.);
 	float sheen=f*(.58+.42*sky_open);
-	body=mix(body,mix(seawater.rgb*.48,sky,sky_open),sheen*.73);
+	// Incoming sky radiance is already lit; a diffuse sun on ALBEDO would
+	// incorrectly darken the reflection on the back of a curling wave.
+	body=mix(body,seawater.rgb*.48*(1.-sky_open),sheen*.73);
+	float reflected=sky_open*sheen*.73;
 
 	float coastal=smoothstep(.012,.13,column)*(1.0-smoothstep(.065+.09*tide.a,.61+.33*flutter.a,column));
-	float first=max(grain_foam*(1.-.49*roof_contact),coastal*.83);
+	vec2 footprint=(world_p.xz+vec2(32.,38.)+.48*warp)/vec2(64.,40.);
+	// A clamped R8 bank atlas has no water history outside its domain.
+	// Keep bilinear samples continuous at its border without extending its
+	// outermost foam parcel across the entire sea.
+	vec2 edge=min(footprint,1.-footprint)*vec2(textureSize(impact_foam,0));
+	float deposited=textureLod(impact_foam,footprint,0.).r*smoothstep(0.,1.,min(edge.x,edge.y));
+	float first=max(deposited,max(grain_foam*(1.-.49*roof_contact),coastal*.83));
 #ifndef V2_LIP
 	// Whitewater is gated by actual bathymetry, beachward current and slope.
 	// There is no world-space flashing band on a still water column.
@@ -258,11 +287,11 @@ void fragment() {
 	// A wet sheet can carry a little dissolved air, not the broad cell
 	// boundaries of floating foam. Projecting those veins onto the steep
 	// wall creates long chalk streaks; free foam now comes from its impacts.
-	float aeration=smoothstep(.32,.93,grain_foam);
+	float aeration=smoothstep(.052,.51,grain_foam);
 	float bubble_density=tide.a*.46+flutter.a*.39+length(gradient)*.15;
-	float sparse_air=smoothstep(.53,.78,bubble_density);
-	float thin_volume=smoothstep(0.0,.026,wall_width);
-	white=mix(white,aeration*(.035+.16*sparse_air)*thin_volume,free_film);
+	float sparse_air=smoothstep(.35,.68,bubble_density);
+	float thin_volume=smoothstep(0.0,.010,wall_width);
+	white=mix(white,aeration*(.08+.52*sparse_air)*thin_volume,free_film);
 #endif
 	white*=1.-.18*max(enclosed,roof_contact);
 	glint*=sky_open*(1.-white)*(.70+.30*smoothstep(.22,.64,tide.a*.63+flutter.a*.37));
@@ -277,7 +306,7 @@ void fragment() {
 	float average_t=dot(t,vec3(.22,.55,.23));
 	float opacity=max(.065,1.-average_t*(1.-sheen));
 	vec3 colored=(scatter*(1.-t)+bottom_reference.rgb*(t-vec3(average_t))*.73)/max(.10,1.-average_t);
-	vec3 shoal_color=mix(clamp(colored,vec3(.04),vec3(.89)),sky,sheen*.78);
+	vec3 shoal_color=clamp(colored,vec3(.04),vec3(.89))*(1.-sheen*.78);
 	float shoal_opacity=mix(opacity,1.,clamp(white+coastal*.085,0.,1.));
 #ifdef V2_LEGACY_GRID
 	float shore_weight=1.;
@@ -287,6 +316,7 @@ void fragment() {
 	float shore_weight=mapped_hydro ? smoothstep(-6.,-2.5,world_p.z) : 1.;
 #endif
 	body=mix(body,shoal_color,shore_weight);
+	reflected=mix(reflected,sheen*.78,shore_weight);
 	ALPHA=mix(1.,shoal_opacity,shore_weight);
 #endif
 
@@ -323,9 +353,16 @@ void fragment() {
 	float backscatter=mix(.63,1.,lobe);
 	vec3 lit_film=path_tr*(incident_sky*.48+incident_sun*backscatter*.94);
 	membrane=lit_film*sheet*free_film*thin_volume*(.63+.55*volume_detail)*(1.-sheen*.66)*(1.-white*.92);
+	// From within the hollow the viewer looks up through the thin roof.
+	// Use a low-frequency incident sky colour, filtered through the sheet;
+	// this is not screen-space refraction and cannot reveal hidden actors.
+	vec3 beyond=normalize(mix(-view,refracted,.25));
+	float open_above=smoothstep(-.06,.40,beyond.y)*sky_window;
+	membrane+=coast_radiance(beyond,6.)*path_tr*open_above*
+		(sheet*free_film)*(1.-sheen)*(1.-white)*.68;
 	scattering+=vec3(.031,.153,.128)*(1.-path_tr)*backscatter*
 		(.18+.82*sunlight)*sheet*free_film;
 #endif
-	EMISSION=membrane+(scattering*(1.-white)+sun_tint.rgb*glint*.91+sky*sheen*sky_open*.064)*
+	EMISSION=membrane+sky*reflected*(1.-white)+(scattering*(1.-white)+sun_tint.rgb*glint*.91)*
 		(1.-.44*max(roof_contact,enclosed));
 }

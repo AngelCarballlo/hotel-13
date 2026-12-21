@@ -2,6 +2,7 @@ extends Node3D
 ## Deck/soles origin; local −Z is the nose. Main owns the fixed clock: this node
 ## never advances from _process. Distances are metres, accelerations m/s².
 
+signal water_entry(point: Vector3, incident: Vector3, impulse: float, flight: float)
 signal landed(impact: float, clean: bool)
 signal state_changed(previous: StringName, current: StringName)
 
@@ -67,6 +68,7 @@ var _bulk_depth_weight := 0.0
 var _bulk_normal_sum := Vector3.ZERO
 var _bulk_flow_sum := Vector3.ZERO
 var _bulk_pressure_volume := Vector3.ZERO
+var _lip_speed := 0.0
 var _physical_impact_speed := 0.0
 var _physical_ground_relative := Vector3.ZERO
 var _ground: Callable
@@ -106,7 +108,7 @@ func enable_physical_water(sampler: Callable) -> void:
 	_hydro = Buoyancy.new()
 	_hydro.tangent_drag_coefficient = 0.048
 	_hydro.normal_drag_coefficient = 1.45
-	_hydro.effective_linear_drag_m_s = 0.76
+	_hydro.effective_linear_drag_m_s = 0.48
 	for x in [-0.25,0.25]:
 		for z in [-0.70,0.70]:
 			_hydro.add_probe(Vector3(x,-0.296,z),HULL_PROBE_RADIUS,HULL_PROBE_VOLUME,0.037)
@@ -227,9 +229,9 @@ func return_to_beach(point: Vector3) -> void:
 	_state(&"walk")
 
 ## Also used to place the rider on a chosen break when starting a session.
-func place_on_board(point: Vector3, direction: Vector3, speed: float, t: float) -> void:
+func place_on_board(point: Vector3, direction: Vector3, speed: float, t: float, recovering := false) -> void:
 	if _field == null: return
-	cancel_input()
+	if not recovering: cancel_input()
 	_reset_physical_pose()
 	position = point
 	heading = _flat(direction).normalized()
@@ -288,7 +290,17 @@ func _turn(intent: Vector3, rate: float, response: float, dt: float) -> void:
 
 func _walk(intent: Vector3, dt: float, t: float) -> void:
 	_turn(intent, 4.5, 11.0, dt)
-	velocity = _flat(velocity).move_toward(intent * 4.45, dt * (10.0 if intent.length_squared() > 0.0001 else 14.0))
+	# Loose dry sand gives underfoot. Swash adds resistance relative to the flow.
+	var depth_m := 0.0
+	if position.z < 1.0:
+		depth_m = clampf(_field.sample_height(position.x,position.z,t)-position.y,0.0,0.5)
+	var traction := lerpf(0.82,1.0,smoothstep(0.0,0.045,depth_m))
+	var accel := 10.0 if intent.length_squared() > 0.0001 else 14.0
+	velocity = _flat(velocity).move_toward(intent * 4.45, dt * accel * traction)
+	if depth_m > 0.0:
+		var current: Vector3 = _flat(_field.sample_velocity(position.x,position.z,t))
+		var slip := velocity-current
+		velocity -= slip * (1.0-exp(-0.95*depth_m*slip.length()*dt))
 	position += velocity * dt
 	position.y = _ground_y(position.x, position.z)
 	if position.z < 0.18:
@@ -309,10 +321,23 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	_turn(intent, 3.0, 7.0, dt)
 	var target := intent * 3.30 + _flat(flow).limit_length(2.5) * 0.24
 	var horizontal := _flat(velocity).move_toward(target, (3.4 if paddling else 1.0) * dt)
+	if _physical_sampler.is_valid():
+		# The board still floats while prone. A collapsing sheet can shove
+		# the paddler back without forcing them to stand on the foam.
+		horizontal += _flat(_body_drag(Basis.IDENTITY,dt,t)) * (dt/HULL_MASS)
 	_advance_planar(horizontal, dt)
 	if _resolve_shore(t): return
 	_attach_water(dt, t)
-	if position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= _profile.w:
+	# Start the pop-up while the shoulder is still building. Waiting for
+	# maximum steepness leaves the rider directly under the falling jet.
+	var threshold := _profile.w
+	if _physical_sampler.is_valid() and position.z < -8.0:
+		threshold *= 0.48
+	# Sets on this beach travel towards +Z. Paddling nose-first through a
+	# set is not a request to stand up. Wait for a turn towards the shoulder;
+	# use the actual board heading, not a single new drag sample.
+	var lining_up := not _physical_sampler.is_valid() or heading.z > -0.70
+	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
 		_state(&"surf")
 		landing_compression = 0.20
 
@@ -418,6 +443,36 @@ func _physical_probe_layers(world_point: Vector3, time: float) -> Variant:
 		break
 	return layers
 
+# Integrate drag on the upper body separately from the four hull probes.
+# The opening below a pitching lip is air, even below the highest water level.
+func _body_drag(axis: Basis, dt: float, t: float) -> Vector3:
+	_lip_speed = 0.0
+	var arm := axis.y * (0.78 - charge * 0.34)
+	if state == &"wipeout":
+		arm = arm.lerp(Vector3.ZERO,smoothstep(0.0,0.38,wipeout_progress))
+	var chest := position + axis.y * HULL_COM_OFFSET + arm
+	var prone := state == &"swim"
+	var half_height := 0.15 if prone else 0.22
+	if prone: chest = position + heading*0.34 + Vector3.UP*0.26
+	var force := Vector3.ZERO
+	for layer in _physical_sampler.call(chest,t):
+		if prone and layer.is_bulk: continue # bulk drift already drives the paddle
+		var overlap := minf(chest.y+half_height,layer.top_y)-maxf(chest.y-half_height,layer.bottom_y)
+		if overlap <= 0.0: continue
+		var slip: Vector3 = layer.velocity - velocity
+		var wet := overlap / (2.0*half_height)
+		var area := (0.16 if prone else 0.24) * wet
+		var rate: float = 0.5 * _hydro.density_kg_m3 * area * slip.length() / HULL_MASS
+		var impulse := slip * (HULL_MASS * (1.0-exp(-rate*dt)))
+		force += impulse / dt
+		if not layer.is_bulk:
+			_lip_speed = maxf(_lip_speed,slip.length()*sqrt(wet))
+	if prone: return force
+	var torque := arm.cross(force)
+	_pitch_rate += torque.dot(_right(heading))*dt/13.5
+	_bank_rate += torque.dot(-axis.z)*dt/6.8
+	return force
+
 func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 	_bulk_probe_hit = 0
 	_bulk_depth_weight = 0.0
@@ -433,6 +488,7 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 	physical_wetted_fraction = wrench.wetted_fraction
 	var force: Vector3 = wrench.force + _bulk_pressure_volume * (_hydro.density_kg_m3 * _hydro.gravity_m_s2)
 	var moment: Vector3 = wrench.torque
+	force += _body_drag(hull_axis,dt,t)
 	var bulk_normal := Vector3.UP
 	var flow := Vector3.ZERO
 	if _bulk_depth_weight > 0.0001:
@@ -451,6 +507,18 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 	if not flying:
 		physical_planing = smoothstep(2.4, 6.3, body_speed) * smoothstep(0.04, 0.37, wet_bulk)
 		force += bulk_normal * (HULL_MASS * minf(3.95, 0.071 * body_speed * body_speed) * physical_planing)
+		# A loaded rail redirects the flow. Pumping draws on the rider's
+		# effort only during a turn on a moving face (bounded mechanical power).
+		var loading := minf(1.0,absf(_yaw_speed)) * physical_planing
+		# Rail lift rotates relative flow across a steep face. Perpendicular
+		# to travel, it trades downhill speed for a turn back up the ramp.
+		if body_speed>1.0 and wave_energy>.08:
+			var across := _right(_physical_ground_relative/body_speed)
+			var bite := smoothstep(1.4,3.8,body_speed)*smoothstep(.05,.4,wet_bulk)
+			var turn := clampf(heading.dot(across)*3.2,-1.65,1.65)
+			force += across*(HULL_MASS*body_speed*turn*bite*wave_energy)
+		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy)
+		force += heading * (pump_power / maxf(2.4,body_speed))
 		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53) * physical_planing)
 		moment += nose * (lean * 13.0 * smoothstep(0.04, 0.30, wet_bulk))
 	elif physical_wetted_fraction < 0.01:
@@ -527,12 +595,12 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var lateral := absf(_physical_ground_relative.dot(_right(heading)))
 	var rail_stall := speed > 5.4 and lateral > 4.65 and _flat(surface_normal).length() > 0.51
 	_unbalanced_for = _unbalanced_for + dt if (roof_hit or rail_stall) else maxf(0.0, _unbalanced_for - dt * 2.0)
-	if _unbalanced_for > (0.11 if roof_hit else 0.34):
-		_begin_fall(t, maxf(3.0,lateral),0.0,"lip" if roof_hit else "rail")
+	if _lip_speed > 3.8 or _unbalanced_for > (0.11 if roof_hit else 0.34):
+		_begin_fall(t, maxf(_lip_speed,maxf(3.0,lateral)),0.0,"lip" if roof_hit or _lip_speed > 3.8 else "rail")
 		return
 	if _bulk_probe_hit >= 2 and deck_depth < PEARL_DECK_DEPTH and tube_amount < 0.18 and _ground_y(position.x,position.z) < position.y - 0.8: _remember_clear()
 	_slow_for = _slow_for + dt if speed < 1.62 and wave_energy < _profile.w * 0.68 else 0.0
-	if _slow_for > 0.75:
+	if _slow_for > 1.25:
 		_support_y = _sample_support(t)
 		_support_rate = velocity.y
 		_state(&"swim")
@@ -540,18 +608,23 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	_air_for += dt
 	_turn(intent, 3.65, 8.0, dt)
+	var incident := velocity
 	_integrate_physical_water(dt, t, true)
 	if _resolve_shore(t): return
 	if _physical_bed_contact and _physical_deck_depth(t) > PEARL_DECK_DEPTH:
 		_begin_pearling(t)
 		return
-	if _has_shell and _air_for > 0.09 and _field.shell_contact(position + Vector3.UP * 0.70, t, 0.14):
-		_begin_fall(t, maxf(2.8,velocity.length() * 0.38),0.0,"lip")
+	if _lip_speed > 3.8 or (_has_shell and _air_for > 0.09 and _field.shell_contact(position + Vector3.UP * 0.70, t, 0.14)):
+		_begin_fall(t, maxf(_lip_speed,maxf(2.8,velocity.length() * 0.38)),0.0,"lip")
 		return
 	# A single contact at the nose or a wetted sheet is not a clean landing.
 	if _air_for < 0.085 or _bulk_probe_hit < 2 or _bulk_depth_weight < 0.32: return
 	if _physical_impact_speed < 0.11 and _bulk_depth_weight < 0.92: return
 	var impact := _physical_impact_speed
+	if impact > 0.65:
+		var point := position
+		point.y = _field.sample_height(point.x,point.z,t)
+		water_entry.emit(point,incident,HULL_MASS*impact,_air_for)
 	var travel := _physical_ground_relative.length()
 	var alignment := 1.0 if travel < 1.5 else _physical_ground_relative.normalized().dot(heading)
 	if impact >= 10.3 or (travel > 2.0 and absf(alignment) < 0.55):
@@ -688,7 +761,8 @@ func _remember_clear() -> void:
 	_has_safe = true
 
 func _begin_fall(t: float, impact: float, alignment: float, reason: String) -> void:
-	cancel_input()
+	# A held carve survives a fall. Never carry a charged launch across it.
+	if _gesture.mode != Gesture.Mode.STEER: cancel_input()
 	_fall_elapsed = 0.0
 	wipeout_progress = 0.0
 	last_landing = {"time": t, "position": position, "clean": false, "impact": impact, "alignment": alignment, "reason": reason}
@@ -698,7 +772,7 @@ func _begin_fall(t: float, impact: float, alignment: float, reason: String) -> v
 func _fall(dt: float, t: float) -> void:
 	_fall_elapsed += dt
 	wipeout_progress = minf(_fall_elapsed / FALL_TIME, 1.0)
-	if _physical_sampler.is_valid() and last_landing.get("reason", "") == "pearling":
+	if _physical_sampler.is_valid() and last_landing.get("reason", "") != "sand":
 		# The submerged hull keeps its momentum. No planing while the rider
 		# is off the deck and no old height-following wipeout animation.
 		_integrate_physical_water(dt,t,true)
@@ -719,11 +793,13 @@ func _fall(dt: float, t: float) -> void:
 			safe = candidate
 			break
 		if _has_safe and position.distance_to(_last_safe) < 8.0: safe = _last_safe
-	place_on_board(safe, heading, 2.9, t)
+	var drift := _flat(velocity)
+	var recovery_heading := drift.normalized() if drift.length() > 1.0 else heading
+	place_on_board(safe, recovery_heading, clampf(drift.length(),2.9,6.0), t, true)
 	landing_compression = 0.26
 
 func _orient(dt: float) -> void:
-	if _physical_sampler.is_valid() and (state == &"surf" or state == &"air"):
+	if _physical_sampler.is_valid() and state in [&"surf",&"air",&"wipeout"]:
 		basis = _physical_basis()
 		return
 	var up := surface_normal

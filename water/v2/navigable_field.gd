@@ -11,9 +11,9 @@ var breaker: Object
 var _carry := 0.0
 
 
-func reset() -> bool:
+func reset(compact := false) -> bool:
 	_carry = 0.0
-	return coastal.reset()
+	return coastal.reset(compact)
 
 
 func advance(delta: float) -> bool:
@@ -22,13 +22,13 @@ func advance(delta: float) -> bool:
 	_carry += minf(delta,0.12)
 	var before := epoch()
 	var accepted := true
-	while _carry + 1e-10 >= Coast.DT:
+	while _carry + 1e-10 >= coastal.step_seconds:
 		if not coastal.step():
 			accepted = false
 			break
-		_carry = maxf(0.0,_carry-Coast.DT)
+		_carry = maxf(0.0,_carry-coastal.step_seconds)
 	if epoch() != before and is_instance_valid(breaker):
-		breaker.advance(float(epoch()-before)*Coast.DT,time())
+		breaker.advance(float(epoch()-before)*coastal.step_seconds,time())
 	return accepted
 
 
@@ -37,7 +37,7 @@ func epoch() -> int:
 
 
 func time() -> float:
-	return float(epoch())*Coast.DT
+	return float(epoch())*coastal.step_seconds
 
 
 func sample_height(x: float, z: float, _t: float) -> float:
@@ -56,7 +56,7 @@ func sample_velocity(x: float, z: float, _t: float) -> Vector3:
 		return Vector3.ZERO
 	var previous := coastal.previous_face(x,z)
 	var spatial := (coastal.face_at(x,z+N_EPS).x-coastal.face_at(x,z-N_EPS).x)/(2.0*N_EPS)
-	var vertical := (face.x-previous.x)/Coast.DT + face.y*spatial
+	var vertical := (face.x-previous.x)/coastal.step_seconds + face.y*spatial
 	return Vector3(0.0,clampf(vertical,-12.0,12.0),face.y)
 
 

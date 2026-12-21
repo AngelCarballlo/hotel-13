@@ -32,7 +32,7 @@ var fps_button: Button
 var touch_owner: Button
 var touch_id := -1
 var muted := false
-var modest := false
+var modest := OS.has_feature("web") or OS.has_feature("mobile")
 var cap := 60
 var buttons: Array[Button] = []
 var preference_file := PREFS
@@ -97,7 +97,7 @@ func _ready() -> void:
 	if prefs.load(preference_file) == OK:
 		muted = prefs.get_value("surf", "muted", false) == true
 		cap = 30 if prefs.get_value("surf", "fps_cap", 60) == 30 else 60
-		modest = prefs.get_value("surf", "low_resolution", false) == true
+		modest = prefs.get_value("surf", "low_resolution", modest) == true
 	apply_settings()
 	shade.hide()
 	show_settings(false)

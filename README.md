@@ -5,3 +5,11 @@ Simulador de surf 3D de Gherkin Games. Primer corte jugable en Godot 4.8.
 Arrastra con un dedo o con el ratón para dirigir al surfista. Sobre la tabla, mantén pulsado un instante, arrastra y suelta para saltar. No hay un medidor de carga: mira la postura del surfista. Pulsa pausa arriba a la derecha para ajustar el sonido o volver a la playa.
 
 Abre `project.godot` con Godot 4.8 y ejecuta la escena principal. El perfil Web usa Compatibility sin hilos. Consulta [las pruebas](docs/qa.md) y [el contrato de integración](docs/integration-contract.md).
+
+## Agua y control
+
+La versión web y los móviles empiezan con una serie de olas ya formada. Arrastra hacia el mar y empieza a girar en diagonal antes de que te alcance la cresta. Si mantienes el giro al caer, recuperas el control al volver a subir a la tabla.
+
+El modelo resuelve el flujo hacia la costa por secciones y calcula por separado la lámina que cae sobre el tubo. El casco desplaza agua en cuatro puntos. El torso recibe el empuje del labio y la tabla devuelve un impulso al agua al aterrizar. La arena modifica la tracción en función de la profundidad del agua. Es una aproximación en tiempo real, sin simulación granular ni dinámica tridimensional completa del fluido.
+
+Para ensayar el perfil web en el editor, ejecuta `godot --path . -- --compact`. Usa 7 secciones a 90 Hz, con actualizaciones del mundo a 30 Hz y subpasos del surfista a 60 Hz. El perfil de escritorio nativo usa 17 secciones a 120 Hz. Si cambia el fondo o la entrada de oleaje, regenera el estado inicial con `godot --headless -s water/v2/authoring/bake_swell.gd` y verifica `godot --headless -s tests/surf_compact.gd`.

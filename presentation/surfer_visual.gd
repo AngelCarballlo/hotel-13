@@ -11,6 +11,7 @@ var _bones := {}
 var _bind := PackedVector3Array()
 var _walk := 1.0
 var _prone := 0.0
+var _tuck := 0.0
 var _air := 0.0
 var _wipe := 0.0
 var _charge := 0.0
@@ -65,7 +66,9 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	_phase = fmod(_phase+dt*frequency,TAU)
 	_breath = fmod(_breath+dt*1.72,TAU)
 	var surf := clampf(1.0-_walk-_prone,0,1)
-	var compression := clampf(.13*smoothstep(3,12,speed) + .05*absf(_turn) + .48*_landing + .80*_charge, 0, 1.18)
+	# Fold through the apex, extend on descent, then absorb the measured landing.
+	_tuck = lerpf(_tuck,1.0-smoothstep(0.5,4.0,absf(velocity.y)),blend)
+	var compression := clampf(.24*smoothstep(2,9,speed) + .42*_air*_tuck + .05*absf(_turn) + .48*_landing + .80*_charge, 0, 1.18)
 	# A grounded weight shift and slightly asymmetrical stance, not a held A-pose.
 	var body_roll := -.21*_turn + .12*clampf(surface_normal.x,-.75,.75)
 	var world_up_local := (global_basis.orthonormalized().transposed()*Vector3.UP).normalized()
@@ -80,7 +83,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var hips_walk := Vector3(.024*cos(_phase)*step, .865+.023*absf(cos(_phase))*step, .012)
 	hips = hips.lerp(hips_walk,_walk)
 	hips = hips.lerp(Vector3(.010*cos(_phase),.192+.008*cos(_phase*2),.12),_prone)
-	hips += Vector3(.020,-.102,-.024)*_air
+	hips += Vector3(.020,-.060,-.024)*_air
 	var spill := smoothstep(.02,.78,_wipe_progress)
 	hips = hips.lerp(Vector3(.11+.58*spill,.77-.89*spill,.23*spill),_wipe)
 	_skeleton.set_bone_pose_position(_bones.Hips,hips)
@@ -164,7 +167,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var paddlew := Vector3(sg*(.265+.139*recover),.102+.342*recover,-.33-.405*cos(p)*stroke_amp)
 		wrist = wrist.lerp(paddlew,_prone)
 		elbow = elbow.lerp(Vector3(.56*sg,.22+.95*recover,.03),_prone)
-		wrist += Vector3(-.15*sg, -.105, -.08*sg)*_air
+		wrist += Vector3(-.15*sg, -.18*_tuck + .10*(1.0-_tuck), -.08*sg)*_air
 		wrist = wrist.lerp(hips+Vector3(.32*sg,.25+.2*sg,-.43*sg),_wipe)
 		elbow = elbow.lerp(Vector3(.75*sg,.4,-.14),_wipe)
 		_two_link("UpperArm"+suffix,"ForeArm"+suffix,"Hand"+suffix,wrist,elbow)

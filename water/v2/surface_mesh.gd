@@ -10,7 +10,7 @@ const Bed := preload("res://water/v2/coast_bed.gd")
 const SHORE_Z := -6.0
 const SNAP := 6.0
 const X_FINE := 1.5
-const Z_FINE := 0.5
+const Z_FINE := 0.32
 const X_HALF_COUNT := 11
 const Z_HALF_COUNT := 19
 const HEIGHT_MIN := -16.0
@@ -33,6 +33,7 @@ class Section:
 	var attributes: PackedByteArray
 
 
+const CoastalState = preload("res://water/v2/coastal_state.gd")
 var _source: RefCounted
 var _parts: Array[Section] = []
 var _array_mesh: ArrayMesh
@@ -92,6 +93,10 @@ func sync(epoch: int, focus: Vector2) -> bool:
 	if _source == null or epoch < 0 or not focus.is_finite() or _source.get("tick") != epoch:
 		return false
 	var anchor := Vector2(snappedf(focus.x, SNAP), minf(snappedf(focus.y, SNAP), -24.0))
+	# Concentrate the same mobile grid budget on the travelling face.
+	if _source is CoastalState and _source.plunge:
+		var crest:float = _source.plunge.crest(anchor.x,epoch*_source.step_seconds)
+		anchor.y = clampf(snappedf(crest+1.6,1.92),-55.68,-12.48)
 	if _epoch == epoch and _anchor == anchor:
 		return true
 	if _cache_anchor != anchor:
@@ -130,10 +135,11 @@ func sync(epoch: int, focus: Vector2) -> bool:
 
 func _layout(centre: float) -> void:
 	_zs = PackedFloat64Array([centre - 1710.0, centre - 480.0, centre - 160.0, centre - 52.0, centre - 22.0])
+	var dz := Z_FINE if _source is CoastalState and _source.plunge else .5
 	for i in range(-Z_HALF_COUNT, Z_HALF_COUNT + 1):
-		_zs.append(centre + i * Z_FINE)
+		_zs.append(centre + i * dz)
 	for i in range(1, 7):
-		_zs.append(lerpf(centre + Z_HALF_COUNT * Z_FINE, SHORE_Z, i / 6.0))
+		_zs.append(lerpf(centre + Z_HALF_COUNT * dz, SHORE_Z, i / 6.0))
 	_zs.append_array(PackedFloat64Array(SHORE_ROWS))
 
 

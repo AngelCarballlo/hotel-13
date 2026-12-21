@@ -1,6 +1,5 @@
 extends SceneTree
-# Same uninterrupted touch stream as qa_session_film.tscn, with an independent, finer LOS probe.
-const FIELD=preload("res://ocean/wave_field.gd")
+# Paddle out, then turn across the moving V2 face. Probe the actual rendered water.
 const STEP:=1.0/60.0
 const STAGE=preload("res://main.tscn")
 var held:=false
@@ -23,21 +22,23 @@ func _run():
 	var old_rel:=Vector3.ZERO
 	var was_blocked:=false
 	var first_t:=0.0
-	for tick in range(1,1511):
+	for tick in range(1,1681):
 		var t:=tick*STEP
 		if t>=10.0 and not held:
 			held=true; forward=-world.chase.global_basis.z;forward.y=0;forward=forward.normalized()
 			var touch:=InputEventScreenTouch.new();touch.index=1;touch.pressed=true;touch.position=first;root.push_input(touch,true)
 		if held:
 			var dir:=Vector3(-.18,0,-1)
-			if t>19:dir=Vector3(1,0,-.90)
-			if t>19.82:dir=Vector3(1,0,-.20)
-			if t>23.85:dir=Vector3(1,0,1.90)
+			# Turn onto the left shoulder while it is still approaching; a
+			# held drag out to sea deliberately leaves the rider prone.
+			if t>=13.8:dir=Vector3(-1,0,.55)
 			var right:=Vector3(-forward.z,0,forward.x)
 			var drag:=InputEventScreenDrag.new();drag.index=1;drag.position=first+Vector2(dir.dot(right),-dir.dot(forward)).normalized()*span;root.push_input(drag,true)
 		world._physics_process(STEP)
 		var rider=world.rider
-		if t<18.6 or rider.state!=&"surf":continue
+		if t<14.0 or rider.state!=&"surf":
+			old_rel=Vector3.ZERO
+			continue
 		var eye:Vector3=world.chase.global_position
 		var body:Vector3=skel.to_global(skel.get_bone_global_pose(chest).origin)
 		var rel:=eye-body
@@ -46,7 +47,7 @@ func _run():
 		var occulted:=false
 		for i in range(1,42):
 			var p:=body.lerp(eye,i/41.0)
-			if p.y<FIELD.sample_height(p.x,p.z,t)-.025 or FIELD.shell_contact(p,t,.055):
+			if p.y<world.water_v2.sample_height(p.x,p.z,t)-.025 or world.water_v2.shell_contact(p,t,.055):
 				occulted=true;break
 		if occulted:
 			failed_los+=1

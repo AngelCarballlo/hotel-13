@@ -305,11 +305,11 @@ func _reentry_mark(packet: WetContact) -> void:
 	var power := smoothstep(1.0,22.0,packet.impulse)
 	var aerated := smoothstep(.10,.82,packet.flight)
 	var group := FoamPool.LOCAL_CONTACT if packet.local_contact else FoamPool.DISTANT_CONTACT
-	var p := _mark(Kind.WHITEWATER,at,direction+cross*j*.72,.31+.45*power,group)
+	var p := _mark(Kind.WHITEWATER,at,direction+cross*j*.72,.45+.55*power,group)
 	if p==null:
 		return
 	p.variant=lerpf(.10,.36,p.seed)
-	p.radius*=lerpf(.76,1.12,power)*lerpf(.94,1.51,smoothstep(.24,2.24,packet.spread))
+	p.radius*=lerpf(.90,2.50,power)*lerpf(.94,1.51,smoothstep(.24,2.24,packet.spread))
 	p.extent=p.radius*lerpf(1.05,1.86,aerated)
 	p.life*=lerpf(.88,1.08,aerated)
 	# Opposite side impulses decay into the sampled bulk current, leaving a broken plume.

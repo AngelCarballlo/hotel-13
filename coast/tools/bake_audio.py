@@ -88,8 +88,17 @@ def dry_step(t,n,c,d,shared):
     env=(1-np.exp(-t/.02))*np.exp(-t/.11)
     tx=np.maximum(0,t-.11)
     return .5*a*env+.28*band(n,350,1370)*env+.37*band(n,1100,4300)*(1-np.exp(-tx/.025))*np.exp(-tx/.059)
+def board_water(t,n,c,d,shared):
+    # A damped hollow hull, then a short spray of droplets sliding off the rail.
+    body=fil(shared,80,440);body/=body.std()
+    spray=band(n,620,3700)
+    return (.62*body*(1-np.exp(-t/.003))*np.exp(-t/.046)
+            + .35*spray*(1-np.exp(-t/.013))*np.exp(-t/.060)
+            + .19*scatter(n,92,450,1900)*np.exp(-((t-.10)/.085)**2))
 if __name__=="__main__":
     make('sea',15.17,sea,.154);make('shore',11.61,shore,.126)
     make('rail',6.73,rail,.139);make('tube',8.37,tunnel,.145)
     make('entry',1.22,entry,.133,False)
     make('step_wet',.34,step,.126,False);make('step_dry',.40,dry_step,.118,False)
+    rng=np.random.default_rng(74631)
+    make('board_water',.39,board_water,.13,False)
