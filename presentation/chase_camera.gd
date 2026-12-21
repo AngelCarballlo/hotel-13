@@ -139,7 +139,8 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	# spring alone accumulates metres of lag in a fast, narrow barrel.
 	var shift := target_position-_last_target
 	_last_target = target_position
-	var carried := Vector3(shift.x*.84,shift.y*.23,shift.z*.84)
+	var carry_horizontal := lerpf(.84,.98,_tube)
+	var carried := Vector3(shift.x*carry_horizontal,shift.y*.23,shift.z*carry_horizontal)
 	var baseline := _free_eye+carried
 	_focus += Vector3(shift.x*.90,shift.y*.38,shift.z*.90)
 	var hp := _step_spring(baseline,_spring_speed,p,6.8,dt)
@@ -238,8 +239,8 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		focus_height = 0.33
 		angle = 50.0
 	if state == &"surf" or state == &"air":
-		rear = lerpf(rear,4.65,_tube)
-		height = lerpf(height,2.05,_tube)
+		rear = lerpf(rear,3.05,_tube)
+		height = lerpf(height,1.48,_tube)
 		focus_height = lerpf(focus_height,0.78,_tube)
 		lead = lerpf(lead,0.83,_tube)
 		angle = lerpf(angle,62.0,_tube)
