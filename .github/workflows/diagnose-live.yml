@@ -1,0 +1,21 @@
+name: Diagnose public site
+on:
+  push:
+    branches: [diagnose/live-web-0bf1af5]
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install --break-system-packages playwright==1.62.0 Pillow==13.0.0
+          mkdir -p evidence
+          python3 tests/diagnose_live.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-site-evidence
+          path: evidence/
