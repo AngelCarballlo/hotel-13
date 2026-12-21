@@ -24,7 +24,6 @@ var _viscosity := 0.012
 var _drag := 0.018
 var _level := 0.0
 var _tick := 0
-var failure_detail := ""
 
 
 ## Equally spaced cell centres, y=0 is the datum for heights. State is preallocated.
@@ -111,7 +110,6 @@ func prepare_step(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 			_prepared = true
 			return true
 	_prepared = false
-	print("HYDRO_REJECT: ", failure_detail, " dt=", original_dt, " sea=", sea_eta, ",", sea_u)
 	return false
 
 
@@ -149,7 +147,6 @@ func _prepare_single(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 		var sr := absf(ur) + sqrt(GRAVITY * hr) if edge < n else sl
 		var a := maxf(sl, sr)
 		if not is_finite(a) or a * rate + diff_cfl > CFL_LIMIT:
-			failure_detail = "CFL edge=%d speed=%s cfl=%s h=%s,%s u=%s,%s" % [edge,a,a*rate+diff_cfl,hl,hr,ul,ur]
 			return false
 
 		# Reconstruct the two wet columns over the same interface sill. The two
@@ -169,7 +166,6 @@ func _prepare_single(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 			var new_h := hl - rate * (mass - left_mass)
 			var new_q := _q[edge - 1] - rate * (advective + pressure_jump - left_momentum)
 			if not is_finite(new_h) or new_h < -0.00000001 or not is_finite(new_q):
-				failure_detail = "state edge=%d h=%s q=%s old_h=%s rate=%s mass=%s previous=%s" % [edge,new_h,new_q,hl,rate,mass,left_mass]
 				return false
 			_next_h[edge - 1] = maxf(0.0, new_h)
 			# Semi-implicit positive quadratic drag cannot invert the current.
