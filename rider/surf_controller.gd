@@ -547,6 +547,12 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			var across := _right(_physical_ground_relative/body_speed)
 			var bite := smoothstep(1.4,3.8,body_speed)*smoothstep(.05,.4,wet_bulk)
 			var turn := clampf(heading.dot(across)*3.2,-1.65,1.65)
+			# Loaded bottom turn: redirect existing momentum uphill, without throttle.
+			var downhill := _flat(bulk_normal).normalized()
+			var uphill_request := smoothstep(0.05,0.65,-heading.dot(downhill))
+			var descending := smoothstep(0.05,0.75,_physical_ground_relative.normalized().dot(downhill))
+			var carve := uphill_request * descending * smoothstep(0.12,0.42,_flat(bulk_normal).length())
+			turn *= 1.0 + 0.65 * carve
 			force += across*(HULL_MASS*body_speed*turn*bite*wave_energy)
 		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy)
 		force += heading * (pump_power / maxf(2.4,body_speed))
@@ -632,7 +638,9 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var body_up := Vector3.UP.lerp(surface_normal, 0.22).normalized()
 	var roof_hit: bool = _has_shell and (tube_amount > 0.06 or wave_energy > 0.42) and _field.shell_contact(position + body_up * (1.04 - charge * 0.34), t, 0.14)
 	var lateral := absf(_physical_ground_relative.dot(_right(heading)))
-	var rail_stall := speed > 5.4 and lateral > 4.65 and _flat(surface_normal).length() > 0.51
+	var uphill := -_flat(surface_normal).normalized()
+	var carving := smoothstep(0.1,0.7,heading.dot(uphill)) * smoothstep(0.1,0.6,intent.dot(uphill))
+	var rail_stall := speed > 5.4 and lateral > lerpf(4.65,5.8,carving) and _flat(surface_normal).length() > 0.51
 	_unbalanced_for = _unbalanced_for + dt if (roof_hit or rail_stall) else maxf(0.0, _unbalanced_for - dt * 2.0)
 	if _lip_speed > 3.8 or _unbalanced_for > (0.11 if roof_hit else 0.34):
 		_begin_fall(t, maxf(_lip_speed,maxf(3.0,lateral)),0.0,"lip" if roof_hit or _lip_speed > 3.8 else "rail")
