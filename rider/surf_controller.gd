@@ -553,6 +553,16 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			var descending := smoothstep(0.05,0.75,_physical_ground_relative.normalized().dot(downhill))
 			var carve := uphill_request * descending * smoothstep(0.12,0.42,_flat(bulk_normal).length())
 			turn *= 1.0 + 0.65 * carve
+			# Cutback: a deliberate reversal across the shoulder loads the rail.
+			# Use the lateral component of the face tangent, not a scripted path.
+			var along_face := _right(downhill)
+			var travel_along := _physical_ground_relative.normalized().dot(along_face)
+			var requested_along := heading.dot(along_face)
+			var reversal := smoothstep(0.10,0.65,-travel_along*requested_along)
+			var shoulder := smoothstep(0.08,0.28,_flat(bulk_normal).length())
+			var cutback := reversal * shoulder * smoothstep(2.5,5.0,body_speed)
+			turn *= 1.0 + 0.45 * cutback
+			turn = clampf(turn,-2.75,2.75)
 			force += across*(HULL_MASS*body_speed*turn*bite*wave_energy)
 		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy)
 		force += heading * (pump_power / maxf(2.4,body_speed))
