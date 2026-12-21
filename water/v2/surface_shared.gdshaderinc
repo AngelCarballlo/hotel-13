@@ -134,6 +134,8 @@ vec3 coast_radiance(vec3 direction,float rough_mip) {
 	return textureLod(coast_sky,latlon,rough_mip).rgb;
 }
 
+uniform bool pixel_art = false;
+
 void fragment() {
 	vec3 vdelta=INV_VIEW_MATRIX[3].xyz-world_p;
 	float range_to_eye=max(.001,length(vdelta));
@@ -338,6 +340,13 @@ void fragment() {
 	ALPHA=mix(1.,shoal_opacity,shore_weight);
 #endif
 
+	if (pixel_art) {
+		float tone=clamp(dot(body,vec3(.2126,.7152,.0722)),0.,1.);
+		float band=floor(sqrt(tone)*8.+.5)/8.;
+		vec3 teal=mix(vec3(.025,.12,.19),vec3(.24,.78,.70),band);
+		body=mix(body,teal,.68);
+		white=floor(white*5.+.5)/5.;
+	}
 	ALBEDO=mix(body*(1.-.32*glint),spray_white.rgb,white);
 	AO=ambient;
 	AO_LIGHT_AFFECT=.13;
