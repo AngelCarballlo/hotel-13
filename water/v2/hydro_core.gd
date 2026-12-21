@@ -86,6 +86,34 @@ func step(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 
 ## Scratch state is invisible until the owning coastal clock commits all strips.
 func prepare_step(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
+	if _prepare_single(sea_eta,sea_u):
+		return true
+	var original_h := _h.duplicate()
+	var original_q := _q.duplicate()
+	var original_dt := _dt
+	for subdivisions in [2,4,8,16]:
+		_h = original_h.duplicate()
+		_q = original_q.duplicate()
+		_dt = original_dt / float(subdivisions)
+		var accepted := true
+		for substep in range(subdivisions):
+			if not _prepare_single(sea_eta,sea_u):
+				accepted = false
+				break
+			if substep < subdivisions-1:
+				_h = _next_h.duplicate()
+				_q = _next_q.duplicate()
+		_h = original_h.duplicate()
+		_q = original_q.duplicate()
+		_dt = original_dt
+		if accepted:
+			_prepared = true
+			return true
+	_prepared = false
+	return false
+
+
+func _prepare_single(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 	_prepared = false
 	if _bed.is_empty() or is_inf(sea_eta) or not is_finite(sea_u):
 		return false
