@@ -18,8 +18,11 @@ void vertex() {
 	POSITION = PROJECTION_MATRIX * vec4(center.xy + shape * radius, center.z, 1.0);
 }
 
+uniform bool pixel_art = false;
+
 void fragment() {
-	vec2 p = UV*2.0-1.0;
+	vec2 uv = pixel_art ? (floor(UV*8.0)+0.5)/8.0 : UV;
+	vec2 p = uv*2.0-1.0;
 	float mist = smoothstep(0.48,1.0,particle.b);
 	float irregularity = sin(p.x*7.0+p.y*6.0+particle.g*28.0)
 		* sin(p.y*9.0-p.x*5.0+particle.g*17.0);
@@ -28,4 +31,5 @@ void fragment() {
 	float glint = exp(-12.0*dot(p-vec2(-0.15,-0.23),p-vec2(-0.15,-0.23)));
 	ALBEDO = mix(vec3(0.57,0.78,0.79), vec3(0.96,0.99,0.91), clamp((1.0-mist)*glint+mist*0.28,0.0,1.0));
 	ALPHA = body*body*particle.r*(1.0-0.64*mist)*view_fade;
+	if (pixel_art) { ALPHA = floor(ALPHA*5.0+0.5)/5.0; }
 }
