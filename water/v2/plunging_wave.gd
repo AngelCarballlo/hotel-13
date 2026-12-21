@@ -9,13 +9,24 @@ var origin := 0.0
 func _pocket(x:float) -> float:
 	return smoothstep(-38.0,-17.0,x)*(1.0-smoothstep(3.0,23.0,x))
 
+func _travel(t:float) -> float:
+	var elapsed := t-origin
+	return elapsed*SPEED + 2.4*sin(elapsed*TAU/48.0)
+
+func _speed(t:float) -> float:
+	return SPEED + 2.4*TAU/48.0*cos((t-origin)*TAU/48.0)
+
+func _height_scale(t:float,z:float) -> float:
+	# Follow the packet rather than changing height abruptly at phase wrap.
+	return 1.0 + 0.19*sin(TAU*(t-origin-z/SPEED)/48.0)
+
 func crest(x:float,t:float) -> float:
 	return _crest(x,t,_pocket(x))
 
 func _crest(x:float,t:float,pocket:float) -> float:
 	# Shoreward at the peak, trailing at the shoulders: a finite swell packet
 	# meets the reef at an angle instead of an unbounded line of equal phase.
-	return -LENGTH + fposmod((t-origin)*SPEED-.085*x+.45*sin(.21*x)-4.2*(1.0-pocket)-57.0,LENGTH)
+	return -LENGTH + fposmod(_travel(t)-.085*x+.45*sin(.21*x)-4.2*(1.0-pocket)-57.0,LENGTH)
 
 # Stagger the release along the bank. Adjacent slices are in different
 # stages of the same event, even when the deep-water crest is almost straight.
@@ -39,7 +50,7 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	growth *= pocket
 	var pitch := smoothstep(-1.9,.45,a)*pocket
 	var spent := smoothstep(2.18,3.75,a)*pocket
-	var height := (1.05+2.55*growth)*(1.0-.76*spent)
+	var height := (1.05+2.55*growth)*(1.0-.76*spent)*_height_scale(t,centre)
 	var width := lerpf(11.0,6.1,pitch)+spent*4.0
 	# A broad back, rounded shoulder, accelerating drop and tangent toe.
 	var h := 0.0
@@ -61,13 +72,13 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 		var r := (d-run)/(.82+.55*after)
 		var pulse := .53*pocket*smoothstep(.0,.42,after)*(1.0-smoothstep(.64,2.68,after))
 		level+=pulse*exp(-r*r)
-	var drift := SPEED*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
+	var drift := _speed(t)*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
 	return Vector2(lerpf(background,level,.94*weight),lerpf(current,drift,.94*weight))
 
 func roll(sheet,s,dt:float,t:float) -> void:
 	s.z = crest(s.x,t)
 	s.y = sheet._elevation(s.x,s.z)
-	s.c = SPEED
+	s.c = _speed(t)
 	var a := age(s.x,s.z)
 	# The bank ends in a spilling shoulder. Roll back the angle first,
 	# leaving a lateral exit instead of sealing it with a cross-wall.
@@ -80,7 +91,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	var decay := smoothstep(2.18,3.55,a)
 	var open:float = rise*s.edge_weight
 	s.strength = open*(1.0-decay)
-	s.height = 3.6*open
+	s.height = 3.6*open*_height_scale(t,s.z)
 	if open<=sheet.ACTIVE or a>3.9:
 		s.foam = 0.0
 		sheet._curve(s,dt)
@@ -92,7 +103,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	var curl := smoothstep(-0.12,1.85,a)*bank
 	var angle := lerpf(.20,3.81,curl)
 	var barrel_width := lerpf(1.65,2.65,curl)
-	var barrel_height := lerpf(1.45,2.10,curl)
+	var barrel_height := lerpf(1.45,2.10,curl)*_height_scale(t,s.z)
 	var fall := maxf(0.0,a-lerpf(1.95,1.58,bank))*bank
 	var drop := 4.905*fall*fall
 	s.low_z = INF
@@ -126,14 +137,14 @@ func roll(sheet,s,dt:float,t:float) -> void:
 			entrainment=maxf(entrainment,dry_jet*load)
 		var impact := gap<=0.0 and b>2.0 and fall>.15
 		if impact and not wet and s.strength>sheet.ACTIVE:
-			var v := Vector3(0,-9.81*fall,SPEED+1.6*sin(b))
+			var v := Vector3(0,-9.81*fall,_speed(t)+1.6*sin(b))
 			# Locate the actual intersection, not the first submerged mesh
 			# vertex: that used to make each splash jump by one full facet.
 			var frac := clampf(previous_gap/maxf(.0001,previous_gap-gap),.0,1.)
 			var hit_z := lerpf(previous_z,z,frac)
 			var base:Vector4 = sheet._sample(s.x,hit_z)
 			sheet._touchdown(s,Vector4(hit_z,base.x,base.x,0),v,base.z,0.0,fall,dt)
-			sheet.breaking_sample.emit(Vector3(s.x,base.x,hit_z),Vector3(0,0,SPEED),.5*1025.0*.07*v.y*v.y*dt)
+			sheet.breaking_sample.emit(Vector3(s.x,base.x,hit_z),Vector3(0,0,_speed(t)),.5*1025.0*.07*v.y*v.y*dt)
 			wet = true
 		previous_gap=gap
 		previous_z=z
@@ -161,7 +172,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		s.outer[j]=outer
 		s.inner_contact[j]=Vector2(p.y-floor_y,maxf(0.0,floor_y-sheet._bed_at.call(s.x,p.z)))
 		s.outer_contact[j]=sheet._water_distance(outer)
-		s.velocities[j]=Vector3(0,2.1*cos(b)-9.81*fall*q*q,SPEED+2.5*sin(b))
+		s.velocities[j]=Vector3(0,2.1*cos(b)-9.81*fall*q*q,_speed(t)+2.5*sin(b))
 		s.low_z=minf(s.low_z,minf(p.z,outer.z))
 		s.high_z=maxf(s.high_z,maxf(p.z,outer.z))
 	# Carry trapped air briefly with this sheet; deposition remains _touchdown's job.
