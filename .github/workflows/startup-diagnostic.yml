@@ -28,8 +28,11 @@ jobs:
         run: |
           python3 -m pip install --break-system-packages playwright==1.62.0 Pillow==13.0.0
           python3 tests/qa_web.py .build/web .build/evidence --chromium "$(command -v google-chrome)" --software-gl
+          python3 tests/qa_web.py .build/web .build/evidence-mobile --chromium "$(command -v google-chrome)" --software-gl --mobile --width 390 --height 844
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: startup-diagnostic
-          path: .build/evidence/
+          path: |
+            .build/evidence/
+            .build/evidence-mobile/
