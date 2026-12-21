@@ -36,10 +36,15 @@ func get_water_v2() -> RefCounted:
 
 
 func _ready() -> void:
-	if not water_v2.reset():
+	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
+	if compact:
+		Engine.physics_ticks_per_second = 30
+		Engine.max_physics_steps_per_frame = 1
+	if not water_v2.reset(compact) or (compact and not water_v2.coastal.start_swell()):
 		push_error("Coastal water failed to initialize")
 		set_physics_process(false)
 		return
+	sim_time = water_v2.time()
 	ocean = OCEAN.new()
 	breaker = BREAKER.new()
 	coast = COAST.new()
@@ -53,7 +58,7 @@ func _ready() -> void:
 		_water_materials.append(WATER_MATERIALS.create(kind))
 	coast.set_bed_sampler(BED.height)
 	ocean.configure(water_v2.coastal,_water_materials[0],_water_materials[1])
-	breaker.configure(water_v2.coastal.face_at,water_v2.coastal.break_hint,-66.0,66.0,1.35)
+	breaker.configure(water_v2.coastal.face_at,water_v2.coastal.break_hint,-66.0,66.0,3.3 if compact else 1.35)
 	_water_materials[2].set_shader_parameter("sheet_contact",true)
 	breaker.set_water_material(_water_materials[2])
 	breaker.set_surface_sampler(water_v2.coastal.surface_at)
@@ -70,6 +75,11 @@ func _ready() -> void:
 		add_child(node)
 	breaker.breaking_sample.connect(spray.emit_break)
 	breaker.reentry.connect(spray.emit_reentry)
+	rider.water_entry.connect(func(point:Vector3,incident:Vector3,impulse:float,flight:float) -> void:
+		# Deposit the normal impulse once, without adding water mass.
+		water_v2.coastal.queue_reentry(point,incident,0.62,impulse,flight)
+		spray.emit_reentry(point,incident,0.62,impulse,flight)
+	)
 	spray.configure_water(func(x:float,z:float) -> float:
 		var s := water_v2.coastal.face_at(x,z)
 		return s.x if s.z > 0.008 else NAN,

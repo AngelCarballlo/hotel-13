@@ -12,6 +12,7 @@ class Pond:
 	var face := 0.0
 	var dry := false
 	var roof := false
+	var jet := Vector3.ZERO
 	var roof_normal := Vector3.UP
 	var shallow_ledge := false
 	func sample_ground(x:float,_z:float) -> float: return clampf((x-0.50)*0.63,-0.6,0.68)
@@ -24,7 +25,7 @@ class Pond:
 	func layers(p:Vector3,t:float) -> Array[Dictionary]:
 		if dry: return []
 		var content: Array[Dictionary] = [{"bottom_y":sample_ground(p.x,p.z) if shallow_ledge else -INF,"top_y":sample_height(p.x,p.z,t),"normal":sample_normal(p.x,p.z,t),"velocity":sample_velocity(p.x,p.z,t),"is_bulk":true}]
-		if roof: content.append({"bottom_y":0.72,"top_y":1.06,"normal":roof_normal,"velocity":Vector3.ZERO,"is_bulk":false})
+		if roof: content.append({"bottom_y":0.72,"top_y":1.06,"normal":roof_normal,"velocity":jet,"is_bulk":false})
 		return content
 
 func check(ok:bool,label:String) -> void:
@@ -107,8 +108,18 @@ func run() -> void:
 	for i in 30: r.advance(DT,(float(i)+1.0)*DT)
 	check(r.state==&"air" and r.position.y>0.62,"Finite upper sheet can exert force but cannot handle the normal surf/landing state")
 	r.free()
+	pond=Pond.new();pond.roof=true;pond.jet=Vector3(0,-2,9)
+	r=make(pond,true,2.0)
+	r.advance(DT,DT)
+	check(r.state==&"wipeout" and r.velocity.z>0.1 and r.last_landing.reason=="lip","A moving lip transfers momentum to the torso")
+	var hit_y:float=r.position.y
+	r.advance(DT,2*DT)
+	check(absf(r.position.y-hit_y)<0.04 and r.velocity.z>0.1,"Wipeout preserves momentum and height continuity")
+	r.free()
 	for misalign in [false,true]:
 		pond=Pond.new();r=make(pond,true,7.0);r.set_camera_heading(Vector3.RIGHT)
+		var entries: Array = []
+		r.water_entry.connect(func(point,incident,impulse,flight): entries.append([point,incident,impulse,flight]))
 		var touch:=Vector2(230,320)
 		r.begin_pointer(3,touch,Vector2(1000,620))
 		var clock:=0.0
@@ -124,6 +135,7 @@ func run() -> void:
 		for i in 160:
 			before=r.position.y;clock+=DT;r.advance(DT,clock)
 			if r.state!=&"air": entry_delta=absf(r.position.y-before);break
+		check(entries.size()==1 and entries[0][1].y<0 and entries[0][2]>0 and entries[0][3]>0.085,"Single downward entry impulse")
 		if misalign:
 			check(r.state==&"wipeout" and not r.last_landing.get("clean",true),"A transverse landing still starts a wipeout on real lower-water contact")
 			var hit_time:=clock

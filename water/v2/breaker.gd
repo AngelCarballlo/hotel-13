@@ -614,8 +614,15 @@ func fluid_segments(p:Vector3,_sample_time:float)->Array[Dictionary]:
 			liquid.append({"is_bulk":false,"bottom_y":lo,"top_y":hi.y,"normal":hi.normal,"velocity":hi.velocity})
 	return liquid
 
-func shell_contact(p:Vector3,_sample_time:float,radius:float=.16)->bool:
+func shell_contact(p:Vector3,sample_time:float,radius:float=.16)->bool:
 	if breaker_strength(p.x)<ACTIVE:return false
+	# Camera queries ahead of the live tick. Advect the query back into the
+	# measured crest frame, without moving the collision mesh for the rider.
+	var lead := clampf(sample_time-_time,0.0,0.9)
+	if lead > 0.0:
+		var along := _coordinate(p.x)
+		var i := mini(_sections.size()-2,floori(along))
+		p.z -= maxf(0.0,lerpf(_sections[i].c,_sections[i+1].c,along-i))*lead
 	# Neighbouring fixed cuts include collisions against a near-vertical rim.
 	for dx in [0.0,-.55*radius,.55*radius]:
 		for dz in [0.0,-.73*radius,.73*radius]:
