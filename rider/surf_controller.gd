@@ -217,8 +217,13 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
-	_speed_trim = 0.0
-	_pump_load = 0.0
+	var continuous_ride := (previous == &"surf" and next == &"air") or (previous == &"air" and next == &"surf")
+	if not continuous_ride:
+		_speed_trim = 0.0
+		_pump_load = 0.0
+	else:
+		_speed_trim *= 0.5
+		_pump_load *= 0.5
 	_extension = 0.0
 	_pearling_exposure = 0.0
 	if next != &"surf" and next != &"air":
@@ -581,7 +586,7 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 		force += heading * (pump_power / maxf(2.4,body_speed))
 		if state == &"surf" and body_speed > 0.5:
 			var trim_contact := smoothstep(0.04,0.30,wet_bulk)
-			var brake := smoothstep(0.15,0.85,-_speed_trim)
+			var brake := smoothstep(0.15,0.85,-_speed_trim) * (1.0 - 0.65 * landing_compression)
 			force -= _physical_ground_relative * (HULL_MASS * 1.35 * brake * trim_contact)
 			var drive := smoothstep(0.15,0.85,_speed_trim) * physical_planing * smoothstep(0.12,0.60,wave_energy)
 			force += heading * (260.0 * drive / maxf(2.4,body_speed))
@@ -690,6 +695,8 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 
 func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	_air_for += dt
+	_pump_load = move_toward(_pump_load,0.0,dt*0.8)
+	_speed_trim = move_toward(_speed_trim,0.0,dt*2.0)
 	_turn(intent, 3.65, 8.0, dt)
 	var incident := velocity
 	_integrate_physical_water(dt, t, true)
