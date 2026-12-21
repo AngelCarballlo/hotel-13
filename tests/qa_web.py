@@ -8,6 +8,7 @@ import io
 import json
 import statistics
 import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,6 +55,7 @@ def main():
             def console(m):
                 if m.type == 'error' or 'SCRIPT ERROR:' in m.text or 'SHADER ERROR:' in m.text: errors.append(m.text)
                 if m.type == 'log': messages.append(m.text)
+                print(f'browser {m.type}: {m.text}', flush=True)
             page.on('console', console)
             page.goto(f'http://127.0.0.1:{http.server_port}/', wait_until='commit')
             page.wait_for_function("!document.getElementById('status') && !!document.getElementById('canvas')")
@@ -65,7 +67,16 @@ def main():
                 # The primary pause button is the only broad flat foam-coloured rectangle.
                 w,h=img.size; crop=img.crop((w//2-100,h//2-62,w//2+100,h//2-2))
                 return sum(n for n, rgb in (crop.getcolors(crop.width*crop.height) or []) if rgb==(186,211,197))
-            beach=snap('01-beach'); assert min(ImageStat.Stat(beach).stddev)>10, 'black or flat first paint'
+            # The HTML loader disappears before Godot has initialized the world.
+            # Wait for an actual rendered frame, but fail if it never arrives.
+            deadline = time.monotonic() + 60
+            while True:
+                beach = snap('01-beach')
+                if min(ImageStat.Stat(beach).stddev) > 10:
+                    break
+                if errors or time.monotonic() >= deadline:
+                    raise AssertionError(f'black or flat first paint; browser errors: {errors}')
+                page.wait_for_timeout(1000)
             page.touchscreen.tap(opt.width-32,30)
             page.wait_for_timeout(240); pause=snap('02-pause')
             assert primary_pixels(pause)>2000 and primary_pixels(beach)<1500,'touch did not open the panel'

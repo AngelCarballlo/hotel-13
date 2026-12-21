@@ -32,6 +32,7 @@ var _water_materials: Array[ShaderMaterial] = []
 var _continuity := 0
 var _compact_clock := false
 var _water_draw_pending := false
+var _world_ready := false
 
 
 func get_water_v2() -> RefCounted:
@@ -41,8 +42,8 @@ func get_water_v2() -> RefCounted:
 func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
-	# Optional art prototype, never enabled implicitly on mobile.
-	var pixel_art: bool = "--pixel-art" in OS.get_cmdline_user_args() or (OS.has_feature("web") and JavaScriptBridge.eval("new URLSearchParams(location.search).get('pixel') === '1'",true) == true)
+	# Optional art prototype for native builds.
+	var pixel_art: bool = false if OS.has_feature("web") else "--pixel-art" in OS.get_cmdline_user_args()
 	if pixel_art:
 		var window := get_tree().root
 		window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
@@ -129,9 +130,12 @@ func _ready() -> void:
 	pause_menu.muted_toggled.connect(sound.set_muted)
 	pause_menu.paused_toggled.connect(func(value:bool) -> void: rider.set_controls_enabled(not value))
 	_apply_world(0.0)
+	_world_ready = true
 
 
 func _physics_process(delta:float) -> void:
+	if not _world_ready:
+		return
 	if not step_simulation(delta,_compact_clock):
 		push_error("Coastal solver refused an unsafe step; freezing at the last committed epoch")
 
