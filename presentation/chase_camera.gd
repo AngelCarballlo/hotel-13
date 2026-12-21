@@ -17,6 +17,8 @@ var _body := Vector3.ZERO
 var _has_body := false
 var _avoid_mix := 0.0
 var _avoid_hold := 0.0
+var _was_wiping_out := false
+var _remount_view_for := 0.0
 var _free_eye := Vector3.ZERO
 var _last_pivot := Vector3.ZERO
 var _contour := Vector3.RIGHT
@@ -52,6 +54,8 @@ func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, s
 	_bank_side = 0.0
 	_avoid_mix = 0.0
 	_avoid_hold=0.0
+	_was_wiping_out = state == &"wipeout"
+	_remount_view_for = 0.0
 	_last_target = target_position
 	_last_pivot = _body if _has_body else target_position+Vector3.UP*.88
 	_spring_speed = Vector3.ZERO
@@ -70,6 +74,10 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	if delta <= 0.0:
 		return
 	var dt := minf(delta,0.1)
+	var wiping_out := state == &"wipeout"
+	_remount_view_for = maxf(0.0,_remount_view_for-dt)
+	if _was_wiping_out and not wiping_out: _remount_view_for = 0.18
+	_was_wiping_out = wiping_out
 	var speed := Vector2(velocity.x,velocity.z).length()
 	var direction := _flat(heading)
 	var travel := _flat(velocity)
@@ -179,7 +187,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	_focus = af[0]
 	_focus_speed = af[1]
 	fov = lerpf(fov,float(shot[2]),1.0-exp(-2.25*dt))
-	_point_at_focus()
+	_point_at_focus(deg_to_rad(282.0)*dt if _remount_view_for > 0.0 else INF)
 
 ## Fraction of the boom visible from the chest. The first sample is near the pivot; the
 ## radius expands towards the eye to protect its near plane without treating the rider as a wall.
@@ -242,14 +250,21 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 	aim.y += clampf(velocity.y*0.037,-0.13,0.17)
 	return [camera_pos,aim,angle]
 
-func _point_at_focus() -> void:
+func _point_at_focus(max_turn:float=INF) -> void:
 	var view := _focus-global_position
 	if _has_body and _shell_sampler.is_valid():
 		# As the boom closes the same metre of lead can put the rider off a phone screen.
 		var to_body := _body-global_position
 		view = to_body + (_focus-_body).limit_length(to_body.length()*.16)
 	if view.length_squared()>0.01 and absf(view.normalized().y)<0.995:
-		global_basis = Basis.looking_at(view,Vector3.UP)
+		# The body rises from the water on the same tick as the remount.
+		# Limit the resulting aiming change, even if the boom itself moved little.
+		var desired := view.normalized()
+		if is_finite(max_turn):
+			var previous := -global_basis.z.normalized()
+			var angle := previous.angle_to(desired)
+			if angle > max_turn: desired = previous.slerp(desired,max_turn/angle)
+		global_basis = Basis.looking_at(desired,Vector3.UP)
 
 static func _step_spring(p: Vector3, v: Vector3, goal: Vector3, w: float, dt: float) -> Array[Vector3]:
 	var d := p-goal

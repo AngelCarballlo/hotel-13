@@ -145,6 +145,7 @@ void fragment() {
 	float optical_flow=beach_flow;
 #ifdef V2_LIP
 	float q=clamp(breaker_data.b,0.,1.);
+	float jet_air=grain_foam;
 	float sheet=clamp(breaker_data.g,0.,1.);
 	// With the signed interface, zero is a measured, fully squeezed film.
 	// Only the negative no-data sentinel may use the older heuristic.
@@ -153,12 +154,9 @@ void fragment() {
 	float free_film=1.0;
 	if (sheet_contact) {
 		free_film=sea_detached_film(sheet_distances.x,wall_width,beach_flow);
-		vec3 bedpoint=world_p-vec3(0.,sheet_distances.x,0.);
-		vec3 bulk_n=cross(dFdx(bedpoint),dFdy(bedpoint));
-		if (dot(bulk_n,bulk_n)>1e-10) {bulk_n=normalize(bulk_n);}
-		else {bulk_n=vec3(0.,1.,0.);}
-		if (dot(bulk_n,view)<0.0) {bulk_n=-bulk_n;}
-		basis_n=normalize(mix(bulk_n,basis_n,free_film)+view*.000005);
+		// Near touchdown the offset vertices already follow the receiving surface.
+		// Differentiating a projected fold per fragment gave every triangle a
+		// different receiver normal; retain the continuous mesh normal here.
 	}
 	float enclosed=(1.0-smoothstep(.25,1.0,breaker_data.a))*free_film;
 	float seam=mix(-.42*world_p.y*basis_n.z,5.1*q+.22*world_p.y,free_film);
@@ -272,6 +270,10 @@ void fragment() {
 	// outermost foam parcel across the entire sea.
 	vec2 edge=min(footprint,1.-footprint)*vec2(textureSize(impact_foam,0));
 	float deposited=textureLod(impact_foam,footprint,0.).r*smoothstep(0.,1.,min(edge.x,edge.y));
+	// Resolve coherent buoyant whitewater across the transported foam footprint;
+	// its moving, partly translucent perimeter does not paint a solid ribbon.
+	float bubble_cloud=smoothstep(.22,.74,.57*tide.a+.43*flutter.a);
+	float rolling_foam=smoothstep(.04,.77,deposited)*(.23+.54*bubble_cloud+.15*flutter.b);
 	float first=max(deposited,max(grain_foam*(1.-.49*roof_contact),coastal*.83));
 #ifndef V2_LIP
 	// Whitewater is gated by actual bathymetry, beachward current and slope.
@@ -291,7 +293,15 @@ void fragment() {
 	float bubble_density=tide.a*.46+flutter.a*.39+length(gradient)*.15;
 	float sparse_air=smoothstep(.35,.68,bubble_density);
 	float thin_volume=smoothstep(0.0,.010,wall_width);
-	white=mix(white,aeration*(.08+.52*sparse_air)*thin_volume,free_film);
+	// The air front sits on the overturning edge while its body stays clear.
+	// Keep it attached to measured entrainment, not the height of every crest.
+	float jet_fringe=smoothstep(.69,.97,q)*smoothstep(.06,.68,jet_air);
+	float air_streak=smoothstep(.16,.76,.53*tide.a+.31*flutter.a+.38*tide.b);
+	float sheet_air=max(aeration*(.08+.52*sparse_air)*thin_volume,jet_fringe*(.29+.68*air_streak));
+	white=mix(max(white,rolling_foam),sheet_air,free_film);
+#endif
+	#ifndef V2_LIP
+	white=max(white,rolling_foam);
 #endif
 	white*=1.-.18*max(enclosed,roof_contact);
 	glint*=sky_open*(1.-white)*(.70+.30*smoothstep(.22,.64,tide.a*.63+flutter.a*.37));
@@ -363,6 +373,9 @@ void fragment() {
 	scattering+=vec3(.031,.153,.128)*(1.-path_tr)*backscatter*
 		(.18+.82*sunlight)*sheet*free_film;
 #endif
-	EMISSION=membrane+sky*reflected*(1.-white)+(scattering*(1.-white)+sun_tint.rgb*glint*.91)*
+	// Entrained air scatters the surrounding daylight even on the lee side.
+	// The sea face remains water, not diffuse painted foam under a low sun.
+	vec3 indirect_foam=spray_white.rgb*(.075+.095*ambient)*white;
+	EMISSION=indirect_foam+membrane+sky*reflected*(1.-white)+(scattering*(1.-white)+sun_tint.rgb*glint*.91)*
 		(1.-.44*max(roof_contact,enclosed));
 }

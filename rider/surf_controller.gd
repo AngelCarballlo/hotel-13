@@ -83,6 +83,8 @@ var _yaw_speed := 0.0
 var _slow_for := 0.0
 var _unbalanced_for := 0.0
 var _fall_elapsed := 0.0
+var _regrip := false
+var _extension := 0.0 # Remaining leg extension, never a motor in flat water.
 var _air_for := 0.0
 var _support_y := 0.0
 var _support_rate := 0.0
@@ -130,14 +132,20 @@ func set_controls_enabled(value: bool) -> void:
 
 func cancel_input() -> void:
 	_gesture.cancel()
+	_regrip = false
+	_extension = 0.0
 	_requested_jump = 0.0
 	_jump_direction = Vector3.ZERO
 	charge = 0.0
 	_haptic_sent = false
 
 func begin_pointer(id: int, point: Vector2, viewport_size: Vector2) -> bool:
-	if not _enabled or state == &"wipeout": return false
-	if not _gesture.begin(id, point, viewport_size): return false
+	if not _enabled or not _gesture.begin(id, point, viewport_size): return false
+	# On a wipeout a fresh press may set up the next line, but cannot charge
+	# a jump, steer the submerged board, or cut the contact animation short.
+	if state == &"wipeout":
+		_gesture.mode = Gesture.Mode.STEER
+		_regrip = true
 	# Freeze screen axes for this gesture; a chase-camera turn cannot re-steer
 	# a held finger into an endless circle. A fresh press uses the new camera.
 	_gesture_forward = _camera_forward
@@ -151,10 +159,16 @@ func end_pointer(id: int, point: Vector2, cancelled := false) -> void:
 	if cancelled or not _enabled:
 		cancel_input()
 		return
+	var compressed := _gesture.mode == Gesture.Mode.COMPRESS
+	var depth: float = _gesture.charge
 	var command: Dictionary = _gesture.release(id, point)
+	_regrip = false
 	if state == &"surf" and not command.is_empty():
 		_requested_jump = float(command.strength)
 		_jump_direction = _to_world(command.direction)
+	elif state == &"surf" and compressed and depth > 0.16 and physical_planing > 0.1:
+		# Extend out of the crouch to pump; flicking instead is still an ollie.
+		_extension = depth
 	charge = 0.0
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -201,6 +215,7 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	_extension = 0.0
 	_pearling_exposure = 0.0
 	if next != &"surf" and next != &"air":
 		physical_wetted_fraction = 0.0
@@ -319,7 +334,11 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	var effort := intent.length()
 	paddling = effort > 0.12
 	_turn(intent, 3.0, 7.0, dt)
-	var target := intent * 3.30 + _flat(flow).limit_length(2.5) * 0.24
+	# A thumb moving about half its travel already establishes a useful
+	# paddle cadence. Keep the centre dead zone, light trim and full reach;
+	# a small deliberate shoulder turn should not brake the swimmer to zero.
+	var stroke := intent * (2.12 - 1.12 * effort) if _physical_sampler.is_valid() else intent
+	var target := stroke * 3.30 + _flat(flow).limit_length(2.5) * 0.24
 	var horizontal := _flat(velocity).move_toward(target, (3.4 if paddling else 1.0) * dt)
 	if _physical_sampler.is_valid():
 		# The board still floats while prone. A collapsing sheet can shove
@@ -338,8 +357,20 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	# use the actual board heading, not a single new drag sample.
 	var lining_up := not _physical_sampler.is_valid() or heading.z > -0.70
 	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
+		if _physical_sampler.is_valid() and not _standing_clear(t): return
 		_state(&"surf")
 		landing_compression = 0.20
+
+## A prone paddler should not stand through the liquid. Query the same
+## finite chest volume as the upright hull, before the state/impulse changes.
+## Waiting here keeps paddle control and its existing real water drag.
+func _standing_clear(t: float) -> bool:
+	var chest := position + Vector3.UP * 1.02
+	for layer in _physical_sampler.call(chest,t):
+		if layer.is_bulk: continue
+		var overlap := minf(chest.y+0.22,layer.top_y)-maxf(chest.y-0.22,layer.bottom_y)
+		if overlap > 0.04: return false
+	return true
 
 func _surf(intent: Vector3, dt: float, t: float) -> void:
 	if _physical_sampler.is_valid():
@@ -519,6 +550,14 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			force += across*(HULL_MASS*body_speed*turn*bite*wave_energy)
 		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy)
 		force += heading * (pump_power / maxf(2.4,body_speed))
+		if _extension > 0.0:
+			# Push against the loaded face over a finite extension stroke.
+			# No flat-water thrust, no extra lift, no steering assistance.
+			var bite := smoothstep(0.10,0.38,_flat(bulk_normal).length()) * physical_planing
+			var forward := smoothstep(0.5,2.0,heading.dot(_physical_ground_relative))
+			var power := 1400.0 * _extension * bite * forward * smoothstep(0.10,0.46,wave_energy)
+			force += heading * (power / maxf(2.4,body_speed))
+			_extension = move_toward(_extension,0.0,dt/0.34)
 		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53) * physical_planing)
 		moment += nose * (lean * 13.0 * smoothstep(0.04, 0.30, wet_bulk))
 	elif physical_wetted_fraction < 0.01:
@@ -764,6 +803,7 @@ func _begin_fall(t: float, impact: float, alignment: float, reason: String) -> v
 	# A held carve survives a fall. Never carry a charged launch across it.
 	if _gesture.mode != Gesture.Mode.STEER: cancel_input()
 	_fall_elapsed = 0.0
+	_regrip = false
 	wipeout_progress = 0.0
 	last_landing = {"time": t, "position": position, "clean": false, "impact": impact, "alignment": alignment, "reason": reason}
 	_state(&"wipeout")
@@ -783,16 +823,22 @@ func _fall(dt: float, t: float) -> void:
 		position.y = water + FOOT - 0.80 * sin(wipeout_progress * PI)
 		velocity.y = (position.y - old_y) / dt
 	lean *= exp(-3.0 * dt)
-	if _fall_elapsed + 0.00001 < FALL_TIME: return
+	var early := _fall_elapsed + 0.00001 < FALL_TIME
+	if early and (not _regrip or _fall_elapsed < 0.70 or _gesture.steering.length_squared() < 0.09): return
 	var safe := position
+	var found_clear := false
 	# Try a nearby shoulder before the last clear patch; no lives, no menu.
 	for offset in [Vector3.ZERO, Vector3(1.6, 0, 1.3), Vector3(-1.6, 0, 1.3), Vector3(0, 0, 3.0), Vector3(0, 0, -3.0)]:
 		var candidate: Vector3 = position + offset
 		candidate.y = _field.sample_height(candidate.x, candidate.z, t)
 		if candidate.y - _ground_y(candidate.x, candidate.z) > 0.6 and _field.tube_amount(candidate + Vector3.UP * 0.7, t) < 0.27:
+			if early and _has_shell and _field.shell_contact(candidate + Vector3.UP*0.7,t,0.32): continue
 			safe = candidate
+			found_clear = true
 			break
 		if _has_safe and position.distance_to(_last_safe) < 8.0: safe = _last_safe
+	if early and not found_clear: return
+	_regrip = false
 	var drift := _flat(velocity)
 	var recovery_heading := drift.normalized() if drift.length() > 1.0 else heading
 	place_on_board(safe, recovery_heading, clampf(drift.length(),2.9,6.0), t, true)

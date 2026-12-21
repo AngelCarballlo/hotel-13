@@ -9,9 +9,7 @@ extends MeshInstance3D
 const Bed := preload("res://water/v2/coast_bed.gd")
 const SHORE_Z := -6.0
 const SNAP := 6.0
-const X_FINE := 1.5
 const Z_FINE := 0.32
-const X_HALF_COUNT := 11
 const Z_HALF_COUNT := 19
 const HEIGHT_MIN := -16.0
 const HEIGHT_SPAN := 32.0
@@ -58,10 +56,13 @@ func configure(source: RefCounted, surface: ShaderMaterial, shore: ShaderMateria
 	_cache_anchor = Vector2(INF, INF)
 	visible = false
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_xs = PackedFloat64Array([-1320.0, -410.0, -110.0, -42.0])
-	for i in range(-X_HALF_COUNT, X_HALF_COUNT + 1):
-		_xs.append(i * X_FINE)
-	_xs.append_array(PackedFloat64Array([42.0, 110.0, 410.0, 1320.0]))
+	# Keep the nearest nine metres at full collision precision, then
+	# gradually spread existing columns around the finite breaker. Going
+	# directly from 16.5 m to 42 m undersampled the curved outgoing shoulder.
+	var ring := PackedFloat64Array([.0,1.5,3.,4.5,6.,7.5,9.,11.25,14.25,18.25,23.5,30.5,42.,86.,330.,1320.])
+	_xs.clear()
+	for i in range(ring.size()-1,0,-1): _xs.append(-ring[i])
+	_xs.append_array(ring)
 	_layout(-24.0)
 	var deep_rows := _zs.size() - SHORE_ROWS.size()
 	_world_xs.resize(_xs.size())

@@ -174,7 +174,7 @@ func draw_section(w,z:float) -> void:
 		if i>0: quad(prior,p,Vector3(0,-6,at),Vector3(0,-6,prior.z))
 		prior=p
 	var b=w.breaker
-	var section=b._sections[b._sections.size() >> 1]
+	var section=b._sections[roundi(b._coordinate(0.0))]
 	if section.strength>b.ACTIVE:
 		for i in b.PARTS:
 			quad(section.inner[i],section.inner[i+1],section.outer[i+1],section.outer[i])

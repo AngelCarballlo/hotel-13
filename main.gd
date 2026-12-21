@@ -30,6 +30,8 @@ var impact_foam := preload("res://water/v2/impact_foam.gd").new()
 var water_v2 := FIELD.new()
 var _water_materials: Array[ShaderMaterial] = []
 var _continuity := 0
+var _compact_clock := false
+var _water_draw_pending := false
 
 
 func get_water_v2() -> RefCounted:
@@ -38,9 +40,12 @@ func get_water_v2() -> RefCounted:
 
 func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
+	_compact_clock = compact
 	if compact:
 		Engine.physics_ticks_per_second = 30
-		Engine.max_physics_steps_per_frame = 1
+		# One step per draw makes a 20 FPS device run the whole game at 2/3 speed.
+		# Two restores real-time play down to 15 FPS without unbounded catch-up.
+		Engine.max_physics_steps_per_frame = 2
 	if not water_v2.reset(compact) or (compact and not water_v2.coastal.start_swell()):
 		push_error("Coastal water failed to initialize")
 		set_physics_process(false)
@@ -64,7 +69,10 @@ func _ready() -> void:
 	water_v2.coastal.plunge.origin = sim_time
 	breaker.plunge = water_v2.coastal.plunge
 	ocean.configure(water_v2.coastal,_water_materials[0],_water_materials[1])
-	breaker.configure(water_v2.coastal.face_at,water_v2.coastal.break_hint,-66.0,66.0,1.0 if compact else 0.75)
+	# The curling bank has support (-30,14); outside it the same navigable
+	# ocean stays present, but every section of the thin sheet is buried.
+	# Keep >4.7 m on either side for the end fade and identical grid points.
+	breaker.configure(water_v2.coastal.face_at,water_v2.coastal.break_hint,-36.0,21.0,1.0 if compact else 0.75)
 	_water_materials[2].set_shader_parameter("sheet_contact",true)
 	breaker.set_water_material(_water_materials[2])
 	breaker.set_surface_sampler(water_v2.coastal.surface_at)
@@ -113,13 +121,14 @@ func _ready() -> void:
 
 
 func _physics_process(delta:float) -> void:
-	if not step_simulation(delta):
+	if not step_simulation(delta,_compact_clock):
 		push_error("Coastal solver refused an unsafe step; freezing at the last committed epoch")
 
 
 ## Advance a frame using only the water ticks that committed. The frame
 ## driver reports a rejection; headless replays can also inspect it directly.
-func step_simulation(delta:float) -> bool:
+func step_simulation(delta:float, hold_water_uploads := false) -> bool:
+	breaker.defer_draw = hold_water_uploads
 	var previous := sim_time
 	var accepted := water_v2.advance(delta)
 	sim_time = water_v2.time()
@@ -127,20 +136,32 @@ func step_simulation(delta:float) -> bool:
 	if elapsed > 0.0:
 		rider.set_camera_heading(-chase.global_transform.basis.z)
 		rider.advance(elapsed,sim_time)
-		_apply_world(elapsed)
+		_apply_world(elapsed,hold_water_uploads)
 	if not accepted:
 		set_physics_process(false)
 	return accepted
 
 
-func _apply_world(delta:float) -> void:
+# Each compact display frame can consume two physics ticks. Collision, board,
+# input and camera still see both. Upload only the last committed ocean/sheet.
+func _process(_delta: float) -> void:
+	if _water_draw_pending:
+		_water_draw_pending = false
+		breaker.present_mesh()
+		var p:Vector3 = rider.global_position
+		ocean.sync(water_v2.epoch(),Vector2(p.x,p.z))
+
+func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	var p: Vector3 = rider.global_position
 	var heading: Vector3 = -rider.global_transform.basis.z
 	heading.y = 0.0
 	heading = Vector3.FORWARD if heading.length_squared() < 0.01 else heading.normalized()
 	var v: Vector3 = rider.velocity
 	var state: StringName = rider.state
-	ocean.sync(water_v2.epoch(),Vector2(p.x,p.z))
+	if hold_water_uploads:
+		_water_draw_pending = true
+	else:
+		ocean.sync(water_v2.epoch(),Vector2(p.x,p.z))
 	for mat in _water_materials:
 		mat.set_shader_parameter("ocean_time",sim_time)
 	impact_foam.step(delta,water_v2.coastal)
