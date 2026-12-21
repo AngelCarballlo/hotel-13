@@ -6,9 +6,20 @@ signal landed(impact: float, clean: bool)
 signal state_changed(previous: StringName, current: StringName)
 
 const Gesture := preload("res://rider/gesture.gd")
+const Buoyancy := preload("res://water/v2/buoyancy.gd")
+# Effective board + rider hull in metres/kg, not shortboard catalogue volume.
+const HULL_MASS := 82.0
+const HULL_COM_OFFSET := 0.24
+const HULL_PROBE_RADIUS := 0.125
+const HULL_PROBE_VOLUME := 0.038
 const MAX_STEP := 1.0 / 60.0
 const FOOT := 0.055
 const FALL_TIME := 1.5
+const PEARL_DECK_DEPTH := 0.37
+const PEARL_FULL_DEPTH := 0.82
+const PEARL_EXPOSURE := 0.12
+# Solid terrain uses the real keel, not the larger fluid displacement caps.
+const KEEL_CONTACTS = [Vector3(0,-0.052,0), Vector3(0,-0.045,-0.60), Vector3(0,-0.045,0.60)]
 const MOUSE_POINTER := -2
 # Turn rate, rail grip, longitudinal drag and minimum wave energy to plane.
 const BOARDS := {
@@ -36,7 +47,28 @@ var haptics_enabled := true
 var last_landing: Dictionary = {} # Emitted impact is relative to the moving face.
 var last_takeoff: Dictionary = {}
 
+## Physical values are zero in non-surf legacy states and read-only to callers.
+var physical_wetted_fraction := 0.0
+var physical_planing := 0.0
+
 var _field
+var _hydro
+var _physical_sampler: Callable
+var _physical_pitch := 0.0
+var _physical_bank := 0.0
+var _pitch_rate := 0.0
+var _bank_rate := 0.0
+var _physical_dry_for := 0.0
+var _pearling_exposure := 0.0
+var _physical_bed_contact := false
+var _physical_bed_impact := 0.0
+var _bulk_probe_hit := 0
+var _bulk_depth_weight := 0.0
+var _bulk_normal_sum := Vector3.ZERO
+var _bulk_flow_sum := Vector3.ZERO
+var _bulk_pressure_volume := Vector3.ZERO
+var _physical_impact_speed := 0.0
+var _physical_ground_relative := Vector3.ZERO
 var _ground: Callable
 var _gesture := Gesture.new()
 var _enabled := true
@@ -64,6 +96,20 @@ func set_wave_field(field) -> void:
 	_field = field
 	_has_shell = field != null and field.has_method("shell_contact")
 	_has_lane = field != null and field.has_method("tube_lane")
+
+## Opt-in for the shared water-v2 clock; an invalid Callable restores legacy.
+## `sampler(point,t)` supplies water intervals; only `is_bulk` segments support surfing.
+func enable_physical_water(sampler: Callable) -> void:
+	_physical_sampler = sampler
+	_reset_physical_pose()
+	if not sampler.is_valid() or _hydro != null: return
+	_hydro = Buoyancy.new()
+	_hydro.tangent_drag_coefficient = 0.048
+	_hydro.normal_drag_coefficient = 1.45
+	_hydro.effective_linear_drag_m_s = 0.76
+	for x in [-0.25,0.25]:
+		for z in [-0.70,0.70]:
+			_hydro.add_probe(Vector3(x,-0.296,z),HULL_PROBE_RADIUS,HULL_PROBE_VOLUME,0.037)
 
 func set_ground_height(sampler: Callable) -> void: _ground = sampler
 
@@ -153,6 +199,10 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	_pearling_exposure = 0.0
+	if next != &"surf" and next != &"air":
+		physical_wetted_fraction = 0.0
+		physical_planing = 0.0
 	paddling = false
 	_slow_for = 0.0
 	_unbalanced_for = 0.0
@@ -160,6 +210,7 @@ func _state(next: StringName) -> void:
 
 func return_to_beach(point: Vector3) -> void:
 	cancel_input()
+	_reset_physical_pose()
 	point.y = _ground_y(point.x, point.z)
 	position = point
 	velocity = Vector3.ZERO
@@ -179,6 +230,7 @@ func return_to_beach(point: Vector3) -> void:
 func place_on_board(point: Vector3, direction: Vector3, speed: float, t: float) -> void:
 	if _field == null: return
 	cancel_input()
+	_reset_physical_pose()
 	position = point
 	heading = _flat(direction).normalized()
 	if heading.length_squared() < 0.01: heading = Vector3.RIGHT
@@ -265,6 +317,9 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 		landing_compression = 0.20
 
 func _surf(intent: Vector3, dt: float, t: float) -> void:
+	if _physical_sampler.is_valid():
+		_surf_physical(intent,dt,t)
+		return
 	var flow: Vector3 = _field.sample_velocity(position.x, position.z, t)
 	var v := _flat(velocity)
 	var speed := v.length()
@@ -319,6 +374,195 @@ func _surf(intent: Vector3, dt: float, t: float) -> void:
 	_slow_for = _slow_for + dt if speed < 1.62 and wave_energy < _profile.w * 0.68 else 0.0
 	if _slow_for > 0.75: _state(&"swim")
 
+func _reset_physical_pose() -> void:
+	_physical_pitch = 0.0
+	_physical_bank = 0.0
+	_pitch_rate = 0.0
+	_bank_rate = 0.0
+	_physical_dry_for = 0.0
+	_pearling_exposure = 0.0
+	_physical_bed_contact = false
+	_physical_bed_impact = 0.0
+	physical_wetted_fraction = 0.0
+	physical_planing = 0.0
+
+func _physical_basis() -> Basis:
+	return Basis.looking_at(heading, Vector3.UP) * Basis(Vector3.RIGHT, _physical_pitch) * Basis(Vector3.FORWARD, _physical_bank)
+
+func _physical_probe_layers(world_point: Vector3, time: float) -> Variant:
+	var layers: Variant = _physical_sampler.call(world_point, time)
+	if not layers is Array: return layers
+	for span in layers:
+		if not span is Dictionary or not span.get("is_bulk", false) or not span.has("bottom_y") or not span.has("top_y"): continue
+		# Accumulate the granel support through the solver's existing query.
+		# The solver separately integrates exact cap volume for ALL wet layers.
+		var lo := maxf(world_point.y - HULL_PROBE_RADIUS, float(span.bottom_y))
+		var hi := minf(world_point.y + HULL_PROBE_RADIUS, float(span.top_y))
+		var wet := clampf((hi - lo) / (2.0 * HULL_PROBE_RADIUS), 0.0, 1.0)
+		if wet <= 0.0: continue
+		var normal: Vector3 = span.get("normal", Vector3.UP)
+		var flow: Vector3 = span.get("velocity", Vector3.ZERO)
+		_bulk_probe_hit += int(wet > 0.055)
+		_bulk_depth_weight += wet
+		_bulk_normal_sum += normal * wet
+		_bulk_flow_sum += flow * wet
+		# Approximate lateral Froude–Krylov pressure from p=ρg(η−y).
+		# Weight by the actual submerged bulk cap, not by contact or shell
+		# height, and limit unresolved gradients at a numerical bore.
+		if normal.is_finite() and normal.y > 0.01:
+			var a := (lo - (world_point.y - HULL_PROBE_RADIUS)) / (2.0 * HULL_PROBE_RADIUS)
+			var b := a + wet
+			var cap := b*b*(3.0 - 2.0*b) - a*a*(3.0 - 2.0*a)
+			var downhill := (_flat(normal) / normal.y).limit_length(1.0)
+			_bulk_pressure_volume += downhill * (cap * HULL_PROBE_VOLUME)
+		break
+	return layers
+
+func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
+	_bulk_probe_hit = 0
+	_bulk_depth_weight = 0.0
+	_bulk_normal_sum = Vector3.ZERO
+	_bulk_flow_sum = Vector3.ZERO
+	_bulk_pressure_volume = Vector3.ZERO
+	var hull_axis := _physical_basis()
+	var center_of_mass := position + hull_axis.y * HULL_COM_OFFSET
+	var side := _right(heading)
+	var nose := -hull_axis.z
+	var angular := side * _pitch_rate + nose * _bank_rate
+	var wrench = _hydro.evaluate(Transform3D(hull_axis, center_of_mass), velocity, angular, HULL_MASS, _physical_probe_layers, t)
+	physical_wetted_fraction = wrench.wetted_fraction
+	var force: Vector3 = wrench.force + _bulk_pressure_volume * (_hydro.density_kg_m3 * _hydro.gravity_m_s2)
+	var moment: Vector3 = wrench.torque
+	var bulk_normal := Vector3.UP
+	var flow := Vector3.ZERO
+	if _bulk_depth_weight > 0.0001:
+		bulk_normal = _bulk_normal_sum.normalized() if _bulk_normal_sum.length_squared() > 0.0001 else Vector3.UP
+		flow = _bulk_flow_sum / _bulk_depth_weight
+		_raw_normal = bulk_normal
+		surface_normal = surface_normal.lerp(bulk_normal, 1.0 - exp(-13.0 * dt)).normalized()
+	var relative := velocity - flow
+	_physical_impact_speed = maxf(0.0, -relative.dot(bulk_normal))
+	_physical_ground_relative = _flat(relative)
+	var body_speed := _physical_ground_relative.length()
+	var wet_bulk := _bulk_depth_weight * 0.25
+	# Dynamic lift and fin side force are separate from the solver's real
+	# current-relative drag. Neither adds throttle or a centreline constraint.
+	physical_planing = 0.0
+	if not flying:
+		physical_planing = smoothstep(2.4, 6.3, body_speed) * smoothstep(0.04, 0.37, wet_bulk)
+		force += bulk_normal * (HULL_MASS * minf(3.95, 0.071 * body_speed * body_speed) * physical_planing)
+		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53) * physical_planing)
+		moment += nose * (lean * 13.0 * smoothstep(0.04, 0.30, wet_bulk))
+	elif physical_wetted_fraction < 0.01:
+		# Only the separately specified air resistance applies to a dry board.
+		force -= _flat(velocity) * (0.09 * HULL_MASS)
+	velocity += force * (dt / HULL_MASS)
+	center_of_mass += velocity * dt
+	_pitch_rate = clampf(_pitch_rate + moment.dot(side) * dt / 13.5, -2.7, 2.7)
+	_bank_rate = clampf(_bank_rate + moment.dot(nose) * dt / 6.8, -2.8, 2.8)
+	_physical_pitch = clampf(_physical_pitch + _pitch_rate * dt, -0.97, 0.97)
+	_physical_bank = clampf(_physical_bank + _bank_rate * dt, -1.05, 1.05)
+	if absf(_physical_pitch) >= 0.97 and _pitch_rate * _physical_pitch > 0.0: _pitch_rate = 0.0
+	if absf(_physical_bank) >= 1.05 and _bank_rate * _physical_bank > 0.0: _bank_rate = 0.0
+	# The transform's visible origin is the deck, not the COM integrated above.
+	var finished_axis := _physical_basis()
+	position = center_of_mass - finished_axis.y * HULL_COM_OFFSET
+	_resolve_physical_bed(finished_axis)
+
+func _resolve_physical_bed(axis: Basis) -> void:
+	_physical_bed_contact = false
+	_physical_bed_impact = 0.0
+	if position.y - _ground_y(position.x,position.z) > 1.4: return
+	var penetration := 0.0
+	var hit := position
+	for offset: Vector3 in KEEL_CONTACTS:
+		var keel := position + axis * offset
+		var overlap := _ground_y(keel.x,keel.z) - keel.y
+		if overlap > penetration:
+			penetration = overlap
+			hit = keel
+	if penetration <= 0.0: return
+	# Correct only this step's solid overlap; no water height correction.
+	position.y += penetration
+	_physical_bed_contact = true
+	var dx := _ground_y(hit.x-0.25,hit.z) - _ground_y(hit.x+0.25,hit.z)
+	var dz := _ground_y(hit.x,hit.z-0.25) - _ground_y(hit.x,hit.z+0.25)
+	var normal := Vector3(dx,0.50,dz).normalized()
+	_physical_bed_impact = maxf(0.0,-velocity.dot(normal))
+	velocity += normal * _physical_bed_impact # inelastic: remove inward normal speed only
+
+func _physical_deck_depth(t: float) -> float:
+	# In the shallows the ground can cut two hull probes out of the liquid.
+	# Require at least two real bulk contacts and an independently covered
+	# deck; the volume of an overhead sheet cannot pass either test.
+	if _bulk_probe_hit < 2 or _bulk_depth_weight < 1.1: return 0.0
+	return maxf(0.0,float(_field.sample_height(position.x,position.z,t))-position.y)
+
+func _begin_pearling(t: float) -> void:
+	# Report a real water-relative or ground-normal impact to presentation;
+	# this transition does not apply its own impulse or synthesize input.
+	var impact := maxf(_physical_bed_impact,maxf(_physical_impact_speed,_physical_ground_relative.length()*0.32))
+	_begin_fall(t,impact,0.0,"pearling")
+
+func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
+	var speed := _flat(velocity).length()
+	_turn(intent, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)), 5.3, dt)
+	_integrate_physical_water(dt, t, false)
+	if _resolve_shore(t): return
+	# Only the underlying bulk counts as contact. Hysteresis avoids repeatedly
+	# entering air due to one sampled patch drying near a crest or a tube seam.
+	_physical_dry_for = _physical_dry_for + dt if _bulk_depth_weight < 0.035 else 0.0
+	if _physical_dry_for > 0.075:
+		_air_for = 0.0
+		_state(&"air")
+		return
+	var deck_depth := _physical_deck_depth(t)
+	var exposure := smoothstep(PEARL_DECK_DEPTH,PEARL_FULL_DEPTH,deck_depth)
+	_pearling_exposure = _pearling_exposure + exposure * dt if exposure > 0.0 else 0.0
+	if _pearling_exposure >= PEARL_EXPOSURE or (_physical_bed_contact and exposure > 0.0):
+		_begin_pearling(t)
+		return
+	var body_up := Vector3.UP.lerp(surface_normal, 0.22).normalized()
+	var roof_hit: bool = _has_shell and (tube_amount > 0.06 or wave_energy > 0.42) and _field.shell_contact(position + body_up * (1.04 - charge * 0.34), t, 0.14)
+	var lateral := absf(_physical_ground_relative.dot(_right(heading)))
+	var rail_stall := speed > 5.4 and lateral > 4.65 and _flat(surface_normal).length() > 0.51
+	_unbalanced_for = _unbalanced_for + dt if (roof_hit or rail_stall) else maxf(0.0, _unbalanced_for - dt * 2.0)
+	if _unbalanced_for > (0.11 if roof_hit else 0.34):
+		_begin_fall(t, maxf(3.0,lateral),0.0,"lip" if roof_hit else "rail")
+		return
+	if _bulk_probe_hit >= 2 and deck_depth < PEARL_DECK_DEPTH and tube_amount < 0.18 and _ground_y(position.x,position.z) < position.y - 0.8: _remember_clear()
+	_slow_for = _slow_for + dt if speed < 1.62 and wave_energy < _profile.w * 0.68 else 0.0
+	if _slow_for > 0.75:
+		_support_y = _sample_support(t)
+		_support_rate = velocity.y
+		_state(&"swim")
+
+func _air_physical(intent: Vector3, dt: float, t: float) -> void:
+	_air_for += dt
+	_turn(intent, 3.65, 8.0, dt)
+	_integrate_physical_water(dt, t, true)
+	if _resolve_shore(t): return
+	if _physical_bed_contact and _physical_deck_depth(t) > PEARL_DECK_DEPTH:
+		_begin_pearling(t)
+		return
+	if _has_shell and _air_for > 0.09 and _field.shell_contact(position + Vector3.UP * 0.70, t, 0.14):
+		_begin_fall(t, maxf(2.8,velocity.length() * 0.38),0.0,"lip")
+		return
+	# A single contact at the nose or a wetted sheet is not a clean landing.
+	if _air_for < 0.085 or _bulk_probe_hit < 2 or _bulk_depth_weight < 0.32: return
+	if _physical_impact_speed < 0.11 and _bulk_depth_weight < 0.92: return
+	var impact := _physical_impact_speed
+	var travel := _physical_ground_relative.length()
+	var alignment := 1.0 if travel < 1.5 else _physical_ground_relative.normalized().dot(heading)
+	if impact >= 10.3 or (travel > 2.0 and absf(alignment) < 0.55):
+		_begin_fall(t, impact, alignment, "landing")
+		return
+	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "reason": "landing"}
+	landing_compression = clampf(impact / 6.0, 0.25, 1.0)
+	_physical_dry_for = 0.0
+	_state(&"surf")
+	landed.emit(impact,true)
+
 func _advance_planar(v: Vector3, dt: float) -> void:
 	velocity.x = v.x
 	velocity.z = v.z
@@ -326,15 +570,20 @@ func _advance_planar(v: Vector3, dt: float) -> void:
 	position.z += v.z * dt
 
 func _resolve_shore(t: float) -> bool:
-	if position.z < -3.0: return false
+	if position.z < -3.0 and not (state == &"air" and _physical_bed_contact): return false
 	var terrain := _ground_y(position.x, position.z)
 	var water: float = _field.sample_height(position.x, position.z, t)
 	if position.z > 0.25 or water - terrain < 0.22:
 		# Above the shoreline, keep the entire ballistic arc. The dry sand
 		# takes over contact only on an actual descending touchdown.
 		if state == &"air":
-			if position.y > terrain + FOOT or velocity.y >= 0.0: return true
-			var impact := maxf(-velocity.y, 0.0)
+			var impact := 0.0
+			if _physical_sampler.is_valid():
+				if not _physical_bed_contact: return true
+				impact = _physical_bed_impact
+			else:
+				if position.y > terrain + FOOT or velocity.y >= 0.0: return true
+				impact = maxf(-velocity.y,0.0)
 			last_landing = {"time": t, "position": Vector3(position.x,terrain,position.z), "clean": true, "impact": impact, "reason": "sand"}
 			landing_compression = clampf(impact / 6.0, 0.25, 1.0)
 			landed.emit(impact, true)
@@ -388,6 +637,9 @@ func _attach_water(dt: float, t: float) -> void:
 	surface_normal = surface_normal.lerp(_raw_normal, 1.0 - exp(-19.0 * dt)).normalized()
 
 func _take_off(t: float) -> void:
+	if _physical_sampler.is_valid():
+		_sample_support(t) # Curvature only. Do not write to the board height.
+		_support_rate = velocity.y
 	var speed := _flat(velocity).length()
 	var up_face := maxf(0.0, -heading.dot(_flat(surface_normal)))
 	var lip := wave_energy * clampf(0.24 + 2.65 * _convexity + 0.85 * up_face, 0.0, 1.18)
@@ -399,6 +651,9 @@ func _take_off(t: float) -> void:
 	_state(&"air")
 
 func _air(intent: Vector3, dt: float, t: float) -> void:
+	if _physical_sampler.is_valid():
+		_air_physical(intent,dt,t)
+		return
 	_air_for += dt
 	# Turns in the air orient the board, not the existing ballistic trajectory.
 	_turn(intent, 3.65, 8.0, dt)
@@ -443,11 +698,16 @@ func _begin_fall(t: float, impact: float, alignment: float, reason: String) -> v
 func _fall(dt: float, t: float) -> void:
 	_fall_elapsed += dt
 	wipeout_progress = minf(_fall_elapsed / FALL_TIME, 1.0)
-	_advance_planar(_flat(velocity) * exp(-2.8 * dt), dt)
-	var water: float = _field.sample_height(position.x, position.z, t)
-	var old_y := position.y
-	position.y = water + FOOT - 0.80 * sin(wipeout_progress * PI)
-	velocity.y = (position.y - old_y) / dt
+	if _physical_sampler.is_valid() and last_landing.get("reason", "") == "pearling":
+		# The submerged hull keeps its momentum. No planing while the rider
+		# is off the deck and no old height-following wipeout animation.
+		_integrate_physical_water(dt,t,true)
+	else:
+		_advance_planar(_flat(velocity) * exp(-2.8 * dt), dt)
+		var water: float = _field.sample_height(position.x, position.z, t)
+		var old_y := position.y
+		position.y = water + FOOT - 0.80 * sin(wipeout_progress * PI)
+		velocity.y = (position.y - old_y) / dt
 	lean *= exp(-3.0 * dt)
 	if _fall_elapsed + 0.00001 < FALL_TIME: return
 	var safe := position
@@ -463,6 +723,9 @@ func _fall(dt: float, t: float) -> void:
 	landing_compression = 0.26
 
 func _orient(dt: float) -> void:
+	if _physical_sampler.is_valid() and (state == &"surf" or state == &"air"):
+		basis = _physical_basis()
+		return
 	var up := surface_normal
 	var roll := lean * 0.37
 	if state == &"walk": roll = lean * 0.055

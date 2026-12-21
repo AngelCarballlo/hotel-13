@@ -31,7 +31,16 @@ func _ready() -> void:
 	_footprints()
 	_bird_flock()
 
+## Optionally attach the water system's bathymetry before entering the tree.
+var _bed_sampler: Callable
+
+func set_bed_sampler(sampler: Callable) -> void:
+	assert(not is_inside_tree(), "Set the bed before building the coast")
+	_bed_sampler = sampler
+
 func sample_ground(x: float, z: float) -> float:
+	if _bed_sampler.is_valid():
+		return float(_bed_sampler.call(x, z))
 	if z < 0.0:
 		return z * 0.29
 	var toe := smoothstep(28.0, 49.0, z)
@@ -78,7 +87,14 @@ func _sand() -> void:
 	mat.shader = SAND_SHADER
 	mat.set_shader_parameter("grain_map",SAND_TEXTURE)
 	# Exact z=0 vertices keep the sloping seabed from swallowing the waterline.
-	var rows := PackedFloat32Array([-210., -70., -23., -10., -4., 0., 4., 12., 22., 28.])
+	var rows := PackedFloat32Array([-210., -70.])
+	if _bed_sampler.is_valid():
+		# Resolve the nearshore bank rather than drawing a plane over its crest.
+		for i in range(-68, 0, 2):
+			rows.append(float(i))
+	else:
+		rows.append_array(PackedFloat32Array([-23.,-10.,-4.]))
+	rows.append_array(PackedFloat32Array([0.,4.,12.,22.,28.]))
 	for i in range(32,153,4):
 		rows.append(float(i))
 	rows.append_array(PackedFloat32Array([176.,208.,256.,320.]))

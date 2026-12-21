@@ -1,0 +1,211 @@
+extends RefCounted
+## A small bank of shallow-water transects, joined by interpolation alongshore.
+## Offshore linear swell drives the boundary. Not a full 2D horizontal solver.
+
+const Hydro := preload("res://water/v2/hydro_core.gd")
+const Bed := preload("res://water/v2/coast_bed.gd")
+const Z0 := -68.0
+const DZ := 0.5
+const CELLS := 165
+const X0 := -72.0
+const DX := 9.0
+const COUNT := 17
+const DT := 1.0 / 120.0
+const PERIOD := 8.0
+const HEIGHT := 3.1
+const OBLIQUITY := 0.21
+const TRANSITION := 14.0
+
+const REENTRY_DENSITY := 1025.0
+const MAX_REENTRIES := 64
+
+class ReentryPulse:
+	var x := 0.0
+	var z := 0.0
+	var radius := 0.0
+	var jet_u := 0.0
+	var down := 0.0
+	var area := 0.0
+	var duration := 0.0
+	var age := 0.0
+
+var reentry_mixing_m2_s := 0.65
+var _reentries: Array[ReentryPulse] = []
+var tick := 0
+var _strips: Array[RefCounted] = []
+var _hints := PackedFloat64Array()
+var _k := PackedFloat64Array()
+var _u_scale := PackedFloat64Array()
+
+
+func reset() -> bool:
+	tick = 0
+	_reentries.clear()
+	_strips.clear()
+	_hints.resize(COUNT)
+	_k.resize(COUNT)
+	_u_scale.resize(COUNT)
+	for i in COUNT:
+		var x := X0 + DX * i
+		var hydro := Hydro.new()
+		var profile := Bed.profile(x, Z0, DZ, CELLS)
+		if not hydro.setup(profile,Z0,DZ,DT):
+			return false
+		_strips.append(hydro)
+		_hints[i] = hydro.breaker_z(PERIOD,HEIGHT)
+		var c := Hydro.dispersive_speeds(PERIOD,-profile[0]).x
+		_k[i] = TAU / (PERIOD*c)
+		_u_scale[i] = c * cos(OBLIQUITY) / -profile[0]
+	return true
+
+
+func step() -> bool:
+	if _strips.size() != COUNT:
+		return false
+	var t := (tick+1)*DT
+	var ramp := smoothstep(0.0, PERIOD*0.72, t)
+	for i in COUNT:
+		var wave := _incident(i,Z0,t,ramp)
+		if not _strips[i].prepare_step(wave, _u_scale[i]*wave):
+			for strip in _strips:
+				strip.discard_step()
+			return false
+	_stage_reentries()
+	for strip in _strips:
+		strip.commit_step()
+	tick += 1
+	for i in range(_reentries.size()-1,-1,-1):
+		_reentries[i].age += DT
+		if _reentries[i].age >= _reentries[i].duration:
+			_reentries.remove_at(i)
+	return true
+
+
+func _incident(i: int, z: float, t: float, ramp: float) -> float:
+	var x := X0 + DX * i
+	var phase := _k[i] * ((z-Z0)*cos(OBLIQUITY) - x*sin(OBLIQUITY)) - t*TAU/PERIOD
+	return 0.5*HEIGHT * ramp * sin(phase)
+
+
+## (surface height, flow towards land, column depth, actual bed height).
+func face_at(x: float, z: float) -> Vector4:
+	return _face_at(x,z,false)
+
+
+func previous_face(x: float, z: float) -> Vector4:
+	return _face_at(x,z,tick > 0)
+
+
+func _face_at(x: float, z: float, previous: bool) -> Vector4:
+	var bed := Bed.height(x,z)
+	if _strips.is_empty() or z > Z0 + DZ*(CELLS-1):
+		return Vector4(bed,0.0,0.0,bed)
+	var stripe := clampf((x-X0)/DX,0.0,COUNT-1)
+	var i := mini(COUNT-2,floori(stripe))
+	var w := stripe-i
+	var sample := _strip_at(i,z,bed,previous).lerp(_strip_at(i+1,z,bed,previous),w)
+	var depth := maxf(0.0,sample.x-bed)
+	return Vector4(bed+depth,sample.y if depth > Hydro.WET_EPS else 0.0,depth,bed)
+
+
+func _strip_at(i: int, z: float, bed: float, previous: bool) -> Vector4:
+	var query := maxf(z,Z0)
+	var edge: Vector4 = _strips[i].sample_previous(query) if previous else _strips[i].sample(query)
+	if z >= Z0:
+		return edge
+	var t := (tick-int(previous))*DT
+	var ramp := smoothstep(0.0,PERIOD*0.72,t)
+	var source := _incident(i,z,t,ramp)
+	var edge_source := _incident(i,Z0,t,ramp)
+	var attach := 1.0-smoothstep(0.0,TRANSITION,Z0-z)
+	var elevation := source + attach*(edge.x-edge_source)
+	var u := _u_scale[i]*source + attach*(edge.y-_u_scale[i]*edge_source)
+	return Vector4(elevation,u,maxf(0.0,elevation-bed),bed)
+
+
+func break_hint(x: float) -> float:
+	if _strips.is_empty():
+		return NAN
+	var stripe := clampf((x-X0)/DX,0.0,COUNT-1)
+	var i := mini(COUNT-2,floori(stripe))
+	return lerpf(_hints[i],_hints[i+1],stripe-i)
+
+
+## Mesh batches read each transect only once per row. Caller can cache the
+## analytic bed for fixed vertices while the physical surface advances.
+func render_row(xs_world: PackedFloat64Array, z: float, beds: PackedFloat64Array,
+		offset: int = 0) -> PackedVector2Array:
+	var heights := PackedFloat64Array()
+	var output := PackedVector2Array()
+	output.resize(xs_world.size())
+	if not _strips.is_empty() and z <= Z0 + DZ*(CELLS-1):
+		heights.resize(COUNT)
+		for i in COUNT:
+			heights[i] = _strip_at(i,z,0.0,false).x
+	var cached := offset >= 0 and beds.size() >= offset+xs_world.size()
+	for j in xs_world.size():
+		var bed := beds[offset+j] if cached else Bed.height(xs_world[j],z)
+		var water := bed
+		if not heights.is_empty():
+			var stripe := clampf((xs_world[j]-X0)/DX,0.0,COUNT-1)
+			var i := mini(COUNT-2,floori(stripe))
+			water = lerpf(heights[i],heights[i+1],stripe-i)
+		var depth := maxf(0.0,water-bed)
+		output[j] = Vector2(bed+depth,depth)
+	return output
+
+
+## Consume the sheet's measured downward reentry signal. The bulk already
+## accounts for its water, so do not pour the estimated volume back as mass.
+## Convert impulse to an effective paired momentum exchange over several ticks.
+func queue_reentry(point: Vector3, incident_velocity: Vector3, spread_m: float,
+		impulse_ns: float, travel_age_s: float) -> bool:
+	if not point.is_finite() or not incident_velocity.is_finite() or incident_velocity.y >= -0.30 			or not is_finite(spread_m) or spread_m <= 0.0 or not is_finite(impulse_ns) or impulse_ns <= 0.0 			or not is_finite(travel_age_s) or travel_age_s < 0.0 or _reentries.size() >= MAX_REENTRIES 			or point.x < X0 or point.x > X0+DX*(COUNT-1) or point.z < Z0+2.0:
+		return false
+	var face := face_at(point.x,point.z)
+	if face.z < 0.08 or absf(point.y-face.x) > 0.12:
+		return false
+	var p := ReentryPulse.new()
+	p.x=point.x
+	p.z=point.z
+	p.radius=clampf(spread_m,0.28,1.8)
+	p.jet_u=clampf(incident_velocity.z,-6.0,9.0)
+	p.down=clampf(-incident_velocity.y,0.30,8.0)
+	p.area=minf(impulse_ns,3000.0)/(REENTRY_DENSITY*p.down*DX)
+	p.duration=0.16+0.12*p.radius
+	_reentries.append(p)
+	return true
+
+
+func _stage_reentries() -> void:
+	for p in _reentries:
+		var s := clampf((p.x-X0)/DX,0.0,COUNT-1)
+		var i := mini(COUNT-2,floori(s))
+		var w := s-i
+		var progress := clampf(p.age/p.duration,0.0,1.0)
+		var after := clampf((p.age+DT)/p.duration,0.0,1.0)
+		# Integral of the linearly decaying normalized pulse.
+		var impulse_share := (after-progress)*(2.0-after-progress)
+		var radius := p.radius+sqrt(2.0*maxf(0.0,reentry_mixing_m2_s)*p.age)
+		var nu := clampf(reentry_mixing_m2_s,0.0,1.5)*(1.0-progress)
+		var z := p.z+0.35*p.age*p.jet_u
+		if w<0.999:
+			_strips[i].stage_reentry(z,radius,p.jet_u,p.area*impulse_share*(1.0-w),nu*(1.0-w),p.down)
+		if w>0.001:
+			_strips[i+1].stage_reentry(z,radius,p.jet_u,p.area*impulse_share*w,nu*w,p.down)
+
+
+## Used by the many geometric root queries from the breaking sheet. Match
+## face_at() height and its wet/dry clamp, without reconstructing the flow.
+func surface_at(x: float,z: float) -> float:
+	if z<Z0:
+		return face_at(x,z).x
+	var bed := Bed.height(x,z)
+	if _strips.is_empty() or z>Z0+DZ*(CELLS-1):
+		return Vector2(bed,0.0).x
+	var s := clampf((x-X0)/DX,0.0,COUNT-1)
+	var i := mini(COUNT-2,floori(s))
+	var w := s-i
+	var y0: float = _strips[i].surface_y(z)
+	var y1: float = _strips[i+1].surface_y(z)
+	return Vector2(maxf(bed,lerpf(y0,y1,w)),0.0).x
