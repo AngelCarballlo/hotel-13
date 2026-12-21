@@ -81,14 +81,12 @@ func start_swell() -> bool:
 
 func step() -> bool:
 	if _strips.size() != strip_count:
-		print("STRIP_COUNT_INVALID actual=", _strips.size(), " expected=", strip_count)
 		return false
 	var t := (tick+1)*step_seconds
 	var ramp := smoothstep(0.0, PERIOD*0.72, t)
 	for i in strip_count:
 		var wave := _incident(i,Z0,t,ramp)
 		if not _strips[i].prepare_step(wave, _u_scale[i]*wave):
-			print("COAST_REJECT tick=", tick, " strip=", i)
 			for strip in _strips:
 				strip.discard_step()
 			return false
