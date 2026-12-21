@@ -12,6 +12,9 @@ const AUDIO := preload("res://coast/surf_audio.gd")
 const PAUSE := preload("res://ui/pause_menu.gd")
 
 const BEACH_START := Vector3(0.0, 0.42, 6.0)
+const DRY_SWITCH_Z := 2.0
+const DEFAULT_SEA: StringName = &"live"
+const SEA_SEVERITY := {&"calm": 0.22, &"live": 0.55}
 
 var sim_time := 0.0
 var ocean
@@ -22,8 +25,12 @@ var surfer
 var chase
 var sound
 var pause_menu
+var _sea_conditions: StringName = DEFAULT_SEA
+var sea_conditions: StringName:
+	get: return _sea_conditions
 
 func _ready() -> void:
+	FIELD.configure(float(SEA_SEVERITY[DEFAULT_SEA]), 0)
 	ocean = OCEAN.new()
 	breaker = BREAKER.new()
 	coast = COAST.new()
@@ -51,10 +58,35 @@ func _ready() -> void:
 	chase.set_shell_probe(func(p: Vector3, radius: float, lead: float) -> bool:
 		return FIELD.shell_contact(p, sim_time + lead, radius)
 	)
+	pause_menu.set_sea_controls(
+		func() -> StringName: return sea_conditions, can_change_sea_conditions, set_sea_conditions
+	)
 	pause_menu.restart_requested.connect(_restart)
 	pause_menu.muted_toggled.connect(sound.set_muted)
 	pause_menu.paused_toggled.connect(func(value: bool) -> void: rider.set_controls_enabled(not value))
 	_apply_world(0.0)
+
+## Apply only behind the tideline. Moving a shell around a paused surfer can trap
+## them behind the lip at resume, even if the board has not been moved.
+func can_change_sea_conditions() -> bool:
+	return is_node_ready() and is_inside_tree() and get_tree().paused \
+		and rider.state == &"walk" and rider.global_position.z >= DRY_SWITCH_Z
+
+## UI contract: false is a no-op (unknown, still playing, or not on dry sand).
+## The controller, clock and camera are untouched; only the water is rebuilt.
+func set_sea_conditions(preset: StringName) -> bool:
+	if not SEA_SEVERITY.has(preset) or not can_change_sea_conditions():
+		return false
+	if preset == _sea_conditions:
+		return true
+	FIELD.configure(float(SEA_SEVERITY[preset]), 0)
+	_sea_conditions = preset
+	var p: Vector3 = rider.global_position
+	ocean.set_rider(p, 0.0, false)
+	ocean.reanchor_waves(sim_time)
+	breaker.set_focus_x(p.x)
+	breaker.apply_time(sim_time)
+	return true
 
 func _physics_process(delta: float) -> void:
 	sim_time += delta

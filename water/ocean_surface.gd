@@ -60,6 +60,17 @@ func set_field(field: Script) -> void:
 		_roof_texture.update(_roof_image)
 	_frame = UNSET
 
+## At the paused stage's existing clock, replace both physical snapshots and
+## forget trails from the old sea. Camera and rider state are untouched.
+func reanchor_waves(t: float) -> void:
+	_frame = UNSET
+	_clear_wake_history()
+	_last_clock = -1000.0
+	if _impact_spray != null:
+		_impact_spray.restart()
+		_impact_spray.emitting = false
+	apply_time(t)
+
 func _ready() -> void:
 	_setup()
 
@@ -256,14 +267,17 @@ func _fill_snapshot(t: float, target: int, advance: bool) -> void:
 			var c := (z-cz2)*0.50
 			_pixels[off+2+target] = maxf(s0/(1.0+a*a),maxf(s1/(1.0+b*b),s2/(1.0+c*c)))
 
+func _clear_wake_history() -> void:
+	for mat in _materials:
+		mat.set_shader_parameter("impact_stamp", Vector4(0,0,-1000,0))
+	_wake_times.fill(-1000)
+	_wake_strengths.fill(0)
+	_last_wake_t = -1000.0
+	_wake_head = -1
+
 func _update_wake(t: float) -> void:
 	if t < _last_clock:
-		for mat in _materials:
-			mat.set_shader_parameter("impact_stamp", Vector4(0,0,-1000,0))
-		_wake_times.fill(-1000)
-		_wake_strengths.fill(0)
-		_last_wake_t = -1000.0
-		_wake_head = -1
+		_clear_wake_history()
 	var center := Vector2(_rider.x, _rider.z)
 	var previous := _wake_positions[_wake_head] if _wake_head >= 0 else center
 	var distance := center.distance_to(previous)
