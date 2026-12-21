@@ -87,6 +87,7 @@ func step() -> bool:
 	for i in strip_count:
 		var wave := _incident(i,Z0,t,ramp)
 		if not _strips[i].prepare_step(wave, _u_scale[i]*wave):
+			print("COAST_REJECT tick=", tick, " strip=", i)
 			for strip in _strips:
 				strip.discard_step()
 			return false
