@@ -1,0 +1,27 @@
+name: Web startup investigation
+on: [pull_request]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: mar-de-fondo-web-904d86bbd21cfeec083e0b72a8894df26272396c
+          path: .build/web
+          run-id: 50859042485
+          github-token: ${{ github.token }}
+      - run: |
+          python3 -m pip install --break-system-packages playwright==1.62.0 Pillow==13.0.0
+          python3 tests/qa_web.py .build/web .build/evidence --chromium "$(command -v google-chrome)" --software-gl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: startup-diagnostic
+          path: .build/evidence/
