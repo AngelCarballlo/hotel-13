@@ -695,11 +695,17 @@ func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 		water_entry.emit(point,incident,HULL_MASS*impact,_air_for)
 	var travel := _physical_ground_relative.length()
 	var alignment := 1.0 if travel < 1.5 else _physical_ground_relative.normalized().dot(heading)
-	if impact >= 10.3 or (travel > 2.0 and absf(alignment) < 0.55):
+	var deck_alignment := clampf(_physical_basis().y.dot(surface_normal),0.0,1.0)
+	var clean_angle := smoothstep(0.55,0.95,absf(alignment)) * smoothstep(0.65,0.98,deck_alignment)
+	var impact_limit := lerpf(9.0,11.8,clean_angle)
+	if impact >= impact_limit or (travel > 2.0 and absf(alignment) < 0.45):
 		_begin_fall(t, impact, alignment, "landing")
 		return
-	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "reason": "landing"}
+	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "quality": clean_angle, "reason": "landing"}
 	landing_compression = clampf(impact / 6.0, 0.25, 1.0)
+	# Dissipate residual board rotation on contact, not forward momentum.
+	_pitch_rate *= lerpf(0.65,0.28,clean_angle)
+	_bank_rate *= lerpf(0.65,0.28,clean_angle)
 	_physical_dry_for = 0.0
 	_state(&"surf")
 	landed.emit(impact,true)
