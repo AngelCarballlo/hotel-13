@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  pages: write
+  id-token: write
 concurrency:
   group: surf-web-${{ github.ref }}
   cancel-in-progress: true
@@ -101,6 +103,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Configure GitHub Pages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Upload GitHub Pages artifact
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .build/web
       - name: Publish browser build for Gherkin Games
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: bash
@@ -117,3 +129,15 @@ jobs:
           git --git-dir="$GITHUB_WORKSPACE/.git" --work-tree="$RUNNER_TEMP/arcade-web" add -f --all
           git -c user.name='Gherkin Games' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Browser build for $SOURCE_SHA"
           git push origin "HEAD:refs/tags/$tag"
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: preview
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
