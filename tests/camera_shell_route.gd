@@ -29,7 +29,9 @@ func _run():
 			var touch:=InputEventScreenTouch.new();touch.index=1;touch.pressed=true;touch.position=first;root.push_input(touch,true)
 		if held:
 			var dir:=Vector3(-.18,0,-1)
-			if t>=16.0:dir=Vector3(1,0,.55)
+			# Turn onto the left shoulder while it is still approaching; a
+			# held drag out to sea deliberately leaves the rider prone.
+			if t>=13.8:dir=Vector3(-1,0,.55)
 			var right:=Vector3(-forward.z,0,forward.x)
 			var drag:=InputEventScreenDrag.new();drag.index=1;drag.position=first+Vector2(dir.dot(right),-dir.dot(forward)).normalized()*span;root.push_input(drag,true)
 		world._physics_process(STEP)

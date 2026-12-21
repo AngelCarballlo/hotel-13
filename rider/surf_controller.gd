@@ -321,6 +321,10 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	_turn(intent, 3.0, 7.0, dt)
 	var target := intent * 3.30 + _flat(flow).limit_length(2.5) * 0.24
 	var horizontal := _flat(velocity).move_toward(target, (3.4 if paddling else 1.0) * dt)
+	if _physical_sampler.is_valid():
+		# The board still floats while prone. A collapsing sheet can shove
+		# the paddler back without forcing them to stand on the foam.
+		horizontal += _flat(_body_drag(Basis.IDENTITY,dt,t)) * (dt/HULL_MASS)
 	_advance_planar(horizontal, dt)
 	if _resolve_shore(t): return
 	_attach_water(dt, t)
@@ -329,7 +333,11 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	var threshold := _profile.w
 	if _physical_sampler.is_valid() and position.z < -8.0:
 		threshold *= 0.48
-	if position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
+	# Sets on this beach travel towards +Z. Paddling nose-first through a
+	# set is not a request to stand up. Wait for a turn towards the shoulder;
+	# use the actual board heading, not a single new drag sample.
+	var lining_up := not _physical_sampler.is_valid() or heading.z > -0.70
+	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
 		_state(&"surf")
 		landing_compression = 0.20
 
@@ -443,17 +451,23 @@ func _body_drag(axis: Basis, dt: float, t: float) -> Vector3:
 	if state == &"wipeout":
 		arm = arm.lerp(Vector3.ZERO,smoothstep(0.0,0.38,wipeout_progress))
 	var chest := position + axis.y * HULL_COM_OFFSET + arm
+	var prone := state == &"swim"
+	var half_height := 0.15 if prone else 0.22
+	if prone: chest = position + heading*0.34 + Vector3.UP*0.26
 	var force := Vector3.ZERO
 	for layer in _physical_sampler.call(chest,t):
-		var overlap := minf(chest.y+0.22,layer.top_y)-maxf(chest.y-0.22,layer.bottom_y)
+		if prone and layer.is_bulk: continue # bulk drift already drives the paddle
+		var overlap := minf(chest.y+half_height,layer.top_y)-maxf(chest.y-half_height,layer.bottom_y)
 		if overlap <= 0.0: continue
 		var slip: Vector3 = layer.velocity - velocity
-		var area := 0.24 * overlap / 0.44
+		var wet := overlap / (2.0*half_height)
+		var area := (0.16 if prone else 0.24) * wet
 		var rate: float = 0.5 * _hydro.density_kg_m3 * area * slip.length() / HULL_MASS
 		var impulse := slip * (HULL_MASS * (1.0-exp(-rate*dt)))
 		force += impulse / dt
 		if not layer.is_bulk:
-			_lip_speed = maxf(_lip_speed,slip.length()*sqrt(overlap/0.44))
+			_lip_speed = maxf(_lip_speed,slip.length()*sqrt(wet))
+	if prone: return force
 	var torque := arm.cross(force)
 	_pitch_rate += torque.dot(_right(heading))*dt/13.5
 	_bank_rate += torque.dot(-axis.z)*dt/6.8

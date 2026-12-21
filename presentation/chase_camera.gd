@@ -163,13 +163,18 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 					if room>1.0 and cost<score:
 						score=cost
 						best=choice
-				possible = best
+				# When all rays start in water there is no clear boom. Keep a
+				# third-person shot through the splash, never retract into the body.
+				possible = best if best.distance_to(pivot) >= 1.0 else side_eye
 			global_position = possible
 		# Slow release is handled by the spring; correct the eye only, never roll the horizon.
 	# A lip passing through the chest can obstruct every candidate. A short
 	# splash across the lens is preferable to a cut through the rider.
-	if track_shell:
-		global_position = carried_eye.move_toward(global_position,15.0*dt)
+	if track_shell or state == &"wipeout":
+		# A fall releases shell avoidance; keep the eye moving rather than cutting to its free boom.
+		var boom := carried_eye.distance_to(pivot)
+		var rate := 6.0 if state == &"wipeout" else minf(15.0, maxf(3.0, boom*4.5))
+		global_position = carried_eye.move_toward(global_position,rate*dt)
 	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
 	_focus = af[0]
 	_focus_speed = af[1]
@@ -239,6 +244,10 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 
 func _point_at_focus() -> void:
 	var view := _focus-global_position
+	if _has_body and _shell_sampler.is_valid():
+		# As the boom closes the same metre of lead can put the rider off a phone screen.
+		var to_body := _body-global_position
+		view = to_body + (_focus-_body).limit_length(to_body.length()*.16)
 	if view.length_squared()>0.01 and absf(view.normalized().y)<0.995:
 		global_basis = Basis.looking_at(view,Vector3.UP)
 

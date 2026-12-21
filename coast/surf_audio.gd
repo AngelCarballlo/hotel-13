@@ -6,19 +6,23 @@ const SHORE := preload("res://coast/assets/shore.ogg")
 const RAIL := preload("res://coast/assets/rail.ogg")
 const TUBE := preload("res://coast/assets/tube.ogg")
 const ENTRY := preload("res://coast/assets/entry.ogg")
+const BOARD := preload("res://coast/assets/board_water.ogg")
 const STEP_WET := preload("res://coast/assets/step_wet.ogg")
 const STEP_DRY := preload("res://coast/assets/step_dry.ogg")
 
 var _layers: Array[AudioStreamPlayer]=[]
 var _gains:=PackedFloat32Array([0.,0.,0.,0.])
 var _entry:AudioStreamPlayer
+var _board:AudioStreamPlayer
+var _board_impulse:=0.
+var _break_wash:=0.
+var _listener:=Vector3.ZERO
 var _step:AudioStreamPlayer
 var _armed:=false
 var _muted:=false
 var _last_state:StringName=&""
 var _stride:=0.
 var _step_index:=0
-var _shore_z:=4.
 var _lean:=0.
 var _charge:=0.
 
@@ -30,6 +34,7 @@ func _ready() -> void:
 		var p:=_player(spec[0],stream)
 		_layers.append(p)
 	_entry=_player("Entry",ENTRY)
+	_board=_player("BoardContact",BOARD)
 	_step=_player("Foot",STEP_DRY)
 
 func _player(label:String, clip:AudioStream) -> AudioStreamPlayer:
@@ -58,24 +63,44 @@ func set_muted(value:bool) -> void:
 		else:
 			p.play()
 	if value:
+		_board_impulse=0.
+		_break_wash=0.
+		_board.stop()
 		_entry.stop()
 		_step.stop()
 
 ## Optional extra texture from the rider; advance still works without this hook.
 func set_motion_context(pos:Vector3,lean:float=0.,charge:float=0.) -> void:
-	_shore_z=pos.z
+	_listener=pos
 	_lean=clampf(absf(lean),0.,1.)
 	_charge=clampf(charge,0.,1.)
 
-func advance(delta:float,state:StringName,speed:float,near_breaker:float) -> void:
+## Queue the actual impulse; the rider decides clean landing versus wipeout later in the same tick.
+func board_entry(_point:Vector3,_velocity:Vector3,impulse:float,_flight:float) -> void:
+	if _armed and not _muted:
+		_board_impulse=maxf(_board_impulse,impulse)
+
+## The breaker sends one hit per crest section. Combine them into one wash envelope:
+## no per-section players, and a denser mesh must not create a louder crash.
+func break_reentry(point:Vector3,_velocity:Vector3,spread:float,impulse:float,_age:float) -> void:
 	if not _armed or _muted: return
+	var distance:=_listener.distance_to(point)
+	var near:=1.-smoothstep(3.,25.,distance)
+	var strength:=smoothstep(3.,200.,impulse/maxf(.25,spread))
+	_break_wash=maxf(_break_wash,near*strength)
+
+func advance(delta:float,state:StringName,speed:float,near_breaker:float) -> void:
+	if not _armed or _muted:
+		_last_state=state
+		return
 	var falling:=state==&"wipeout"
 	var ashore:=state==&"walk"
 	var zoom:=smoothstep(.85,12.,speed)
 	var cavity:=smoothstep(.12,.87,clampf(near_breaker,0.,1.)) if state==&"surf" else 0.
-	var shore_proximity:=clampf(1.-absf(_shore_z)/45.,.08,1.)
+	var shore_proximity:=clampf(1.-absf(_listener.z)/45.,.08,1.)
 	var bed:=.36 if not falling else .052
-	var wash:=(.36*shore_proximity+.07)*(1.-.77*cavity)
+	var wash:=(.36*shore_proximity+.07+.32*_break_wash)*(1.-.77*cavity)
+	_break_wash*=exp(-delta/.64)
 	var rail:=(.11+.54*zoom+_lean*.08)*(1.-.64*cavity)*(1.-.20*_charge) if state==&"surf" else 0.
 	if state==&"swim": rail=.075+.06*zoom
 	if state==&"air": rail=.039*zoom
@@ -89,12 +114,18 @@ func advance(delta:float,state:StringName,speed:float,near_breaker:float) -> voi
 	if falling and _last_state!=&"wipeout":
 		_entry.volume_db=-3.8
 		_entry.play()
+	elif _board_impulse>0. and not falling:
+		var weight:=smoothstep(45.,420.,_board_impulse)
+		_board.volume_db=lerpf(-12.0,-2.8,weight)
+		_board.pitch_scale=lerpf(1.16,.85,weight)
+		_board.play()
+	_board_impulse=0.
 	if ashore and speed>.45:
 		_stride+=delta*minf(speed,5.9)
 		if _stride>.91:
 			_stride=fmod(_stride,.91)
 			_step_index+=1
-			_step.stream=STEP_WET if _shore_z<3.25 else STEP_DRY
+			_step.stream=STEP_WET if _listener.z<3.25 else STEP_DRY
 			_step.pitch_scale=1.+.064*sin(float(_step_index)*2.39996)
 			_step.volume_db=-7.8+.65*cos(float(_step_index)*.91)
 			_step.play()

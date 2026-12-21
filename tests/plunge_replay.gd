@@ -6,8 +6,11 @@ var cam: Camera3D
 var cut:ImmediateMesh
 var impacts := 0
 var coverage := 0
-var entered := 0.0
-var left := 0.0
+var current_ticks := 0
+var start_x := 0.0
+var best_ticks := 0
+var best_run_m := 0.0
+var has_continuous_ride := false
 var fastest := 0.0
 var lowest := INF
 var climb := 0.0
@@ -108,11 +111,19 @@ func run() -> void:
 		if r.state==&"surf" and r.position.z< -6:
 			var height:float=w.water_v2.sample_height(r.position.x,r.position.z,w.sim_time)
 			max_surface_error=maxf(max_surface_error,absf(height-triangle_height(w.ocean,r.position)))
+		if r.state==&"surf" and r.tube_amount>.45:
+			if current_ticks==0: start_x=r.position.x
+			current_ticks+=1
+			coverage+=1
+			var distance:float=r.position.x-start_x
+			if current_ticks>best_ticks:
+				best_ticks=current_ticks
+				best_run_m=distance
+			if current_ticks>=hz and distance>5.0:
+				has_continuous_ride=true
+		else:
+			current_ticks=0
 		if r.state==&"surf":
-			if r.tube_amount>.45:
-				if coverage==0: entered=r.position.x
-				coverage+=1
-				left=r.position.x
 			if coverage>0:
 				fastest=maxf(fastest,Vector2(r.velocity.x,r.velocity.z).length())
 				if t>12.2:
@@ -136,11 +147,11 @@ func run() -> void:
 	print("rise ",first_height," -> ",peak_height," clear width ",clear_span," peeling ",peeling," touchdown spread ",last_hit-first_hit," max triangle deviation ",max_surface_error)
 	if peak_height-first_height<1.0 or clear_span<1.5 or not peeling or last_hit-first_hit<1.0 or max_surface_error>.10:
 		failed=true
-	var passed:bool=not failed and coverage>=30 and left-entered>5.0 and fastest>5.0 and climb>.18 and impacts>0 and r.tube_amount<.05 and r.state==&"surf"
+	var passed:bool=not failed and has_continuous_ride and fastest>5.0 and climb>.18 and impacts>0 and r.tube_amount<.05 and r.state==&"surf"
 	if hit:
 		passed = r.state==&"wipeout" and r.last_landing.reason=="lip" and r.last_landing.impact>0.0
 		print("late turn ",r.last_landing)
-	print("tube ticks ",coverage," alongshore ",left-entered," speed ",fastest," ascent ",climb," impacts ",impacts," pass ",passed)
+	print("longest continuous ride ",float(best_ticks)/hz," s / ",best_run_m," m; total tube ticks ",coverage," speed ",fastest," ascent ",climb," impacts ",impacts," pass ",passed)
 	touch.pressed=false
 	root.push_input(touch,true)
 	w.queue_free()

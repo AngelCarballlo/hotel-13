@@ -82,6 +82,8 @@ func _ready() -> void:
 	breaker.breaking_sample.connect(spray.emit_break)
 	breaker.reentry.connect(spray.emit_reentry)
 	breaker.reentry.connect(impact_foam.deposit)
+	breaker.reentry.connect(sound.break_reentry)
+	rider.water_entry.connect(sound.board_entry)
 	rider.water_entry.connect(func(point:Vector3,incident:Vector3,impulse:float,flight:float) -> void:
 		# Deposit the normal impulse once, without adding water mass.
 		water_v2.coastal.queue_reentry(point,incident,0.62,impulse,flight)

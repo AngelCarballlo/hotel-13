@@ -6,8 +6,16 @@ const PERIOD := 16.0
 const LENGTH := SPEED*PERIOD
 var origin := 0.0
 
+func _pocket(x:float) -> float:
+	return smoothstep(-38.0,-17.0,x)*(1.0-smoothstep(6.0,23.0,x))
+
 func crest(x:float,t:float) -> float:
-	return -LENGTH + fposmod((t-origin)*SPEED - .085*x + .45*sin(.21*x)-57.0,LENGTH)
+	return _crest(x,t,_pocket(x))
+
+func _crest(x:float,t:float,pocket:float) -> float:
+	# Shoreward at the peak, trailing at the shoulders: a finite swell packet
+	# meets the reef at an angle instead of an unbounded line of equal phase.
+	return -LENGTH + fposmod((t-origin)*SPEED-.085*x+.45*sin(.21*x)-4.2*(1.0-pocket)-57.0,LENGTH)
 
 # Stagger the release along the bank. Adjacent slices are in different
 # stages of the same event, even when the deep-water crest is almost straight.
@@ -18,15 +26,19 @@ func age(x:float,z0:float) -> float:
 func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	var weight := smoothstep(-65.0,-52.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
 	if weight<=0.0: return Vector2(background,current)
-	var centre := crest(x,t)
+	var pocket := _pocket(x)
+	var centre := _crest(x,t,pocket)
 	var d := z-centre
 	# Local coordinate on the closest travelling set, including wraparound.
 	d -= roundf(d/LENGTH)*LENGTH
 	centre = z-d
 	var a := age(x,centre)
 	var growth := smoothstep(-48.0,-28.0,centre)
-	var pitch := smoothstep(-1.9,.45,a)
-	var spent := smoothstep(2.30,3.75,a)
+	# Only the shoaling pocket pitches into a deep face. Beyond the peel the
+	# same set keeps travelling as a broader, lower unbroken shoulder.
+	growth *= pocket
+	var pitch := smoothstep(-1.9,.45,a)*pocket
+	var spent := smoothstep(2.30,3.75,a)*pocket
 	var height := (1.05+2.55*growth)*(1.0-.76*spent)
 	var width := lerpf(11.0,4.7,pitch)+spent*4.0
 	# A broad back, rounded shoulder, accelerating drop and tangent toe.
@@ -54,8 +66,8 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	var open:float = rise*s.edge_weight
 	s.strength = open*(1.0-decay)
 	s.height = 3.6*open
-	s.foam = 0.0
 	if open<=sheet.ACTIVE or a>3.9:
+		s.foam = 0.0
 		sheet._curve(s,dt)
 		return
 	# Elliptic roll starts submerged in the steep shoulder. Its inner
@@ -66,6 +78,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	s.low_z = INF
 	s.high_z = -INF
 	var wet := false
+	var entrainment := 0.0
 	for j in sheet.STRIDE:
 		var q:float = float(j)/sheet.PARTS
 		var b := lerpf(-.91,angle,q)
@@ -73,6 +86,15 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		var floor_y:float = sheet._elevation(s.x,z)
 		var y:float = s.y+open*(-1.16+1.84*sin(b))-drop*q*q*q-.28*(1.0-smoothstep(-.91,-.50,b))
 		var gap := y-floor_y
+		# Only the accelerating lip approaching the water entrains air.
+		# The crest's root and the rising shoulder cannot produce this foam.
+		if q>.72 and b>1.75:
+			var descent := 9.81*fall*q*q-2.1*cos(b)
+			var dry_jet := smoothstep(-.44,-.06,gap)
+			var near_contact := 1.0-smoothstep(.30,2.2,gap)
+			var rolled := smoothstep(1.75,2.7,b)
+			var load := lerpf(.55*rolled,1.0,near_contact)*smoothstep(.85,3.5,descent)
+			entrainment=maxf(entrainment,dry_jet*load)
 		var impact := gap<=0.0 and b>2.0 and fall>.15
 		if impact and not wet and s.strength>sheet.ACTIVE:
 			var v := Vector3(0,-9.81*fall,SPEED+1.6*sin(b))
@@ -114,4 +136,6 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		s.velocities[j]=Vector3(0,2.1*cos(b)-9.81*fall*q*q,SPEED+2.5*sin(b))
 		s.low_z=minf(s.low_z,minf(p.z,outer.z))
 		s.high_z=maxf(s.high_z,maxf(p.z,outer.z))
+	# Carry trapped air briefly with this sheet; deposition remains _touchdown's job.
+	s.foam=lerpf(s.foam,entrainment,1.0-exp(-(13.0 if entrainment>s.foam else 5.2)*dt))
 	if not wet: sheet._mark_dry(s,dt)
