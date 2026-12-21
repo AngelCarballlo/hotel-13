@@ -26,8 +26,8 @@ uniform vec3 sun_vector = vec3(-.47,.24,-.85);
 uniform vec4 sun_tint : source_color = vec4(1.,.823,.602,1.);
 uniform vec4 cloud_horizon : source_color = vec4(.689,.757,.769,1.);
 uniform vec4 upper_sky : source_color = vec4(.232,.442,.581,1.);
-uniform vec4 seawater : source_color = vec4(.077,.345,.355,1.);
-uniform vec4 deep_water : source_color = vec4(.035,.170,.222,1.);
+uniform vec4 seawater : source_color = vec4(.075,.410,.434,1.);
+uniform vec4 deep_water : source_color = vec4(.035,.198,.267,1.);
 uniform vec4 spray_white : source_color = vec4(.765,.838,.805,1.);
 uniform vec4 bottom_reference : source_color = vec4(.484,.442,.347,1.);
 
@@ -239,7 +239,7 @@ void fragment() {
 #endif
 	vec3 inbound=sea_transmittance(absorption_rgb,min(4.0,waterpath*.43));
 	vec3 scatter=seawater.rgb*(.43+.55*ambient) +
-		sun_tint.rgb*vec3(.075,.390,.267)*wall_volume*(.22+lobe*.78)*(.31+.69*sidelight)*inbound;
+		sun_tint.rgb*vec3(.088,.470,.357)*wall_volume*(.22+lobe*.78)*(.31+.69*sidelight)*inbound;
 	// Sunlight reaching this sandy bottom is filtered twice: on its way
 	// down the column, then on the way back to the eye. A thin wave face
 	// should not turn into deep ocean colour as its optical path shrinks.
@@ -369,7 +369,7 @@ void fragment() {
 	vec3 incident_sky=mix(vec3(.049,.210,.262),vec3(.095,.390,.424),sky_window)*sky_aperture;
 	vec3 incident_sun=sun_tint.rgb*vec3(.103,.397,.355)*sunlight;
 	float backscatter=mix(.63,1.,lobe);
-	vec3 lit_film=path_tr*(incident_sky*.48+incident_sun*backscatter*.94);
+	vec3 lit_film=path_tr*(incident_sky*.66+incident_sun*backscatter*.94);
 	membrane=lit_film*sheet*free_film*thin_volume*(.63+.55*volume_detail)*(1.-sheen*.66)*(1.-white*.92);
 	// From within the hollow the viewer looks up through the thin roof.
 	// Use a low-frequency incident sky colour, filtered through the sheet;

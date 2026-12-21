@@ -212,7 +212,7 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 	var height := lerpf(1.72,1.96,run)
 	var lead := lerpf(0.66,1.28,run)
 	var focus_height := 0.79
-	var angle := lerpf(48.5,56.5,run)
+	var angle := lerpf(54.0,63.0,run)
 	var side := 0.36+_bank_side*0.70
 	if state == &"walk":
 		rear = 3.65
@@ -238,11 +238,11 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		focus_height = 0.33
 		angle = 50.0
 	if state == &"surf" or state == &"air":
-		rear = lerpf(rear,2.38,_tube)
+		rear = lerpf(rear,2.86,_tube)
 		height = lerpf(height,1.20,_tube)
 		focus_height = lerpf(focus_height,0.78,_tube)
 		lead = lerpf(lead,0.83,_tube)
-		angle = lerpf(angle,51.5,_tube)
+		angle = lerpf(angle,61.0,_tube)
 		side = lerpf(side,_bank_side*.31,_tube)
 	var right := forward.cross(Vector3.UP)
 	var camera_pos := target - forward*rear + Vector3.UP*height + right*side
@@ -255,7 +255,7 @@ func _point_at_focus(max_turn:float=INF) -> void:
 	if _has_body and _shell_sampler.is_valid():
 		# As the boom closes the same metre of lead can put the rider off a phone screen.
 		var to_body := _body-global_position
-		view = to_body + (_focus-_body).limit_length(to_body.length()*.16)
+		view = to_body + (_focus-_body).limit_length(to_body.length()*.23)
 	if view.length_squared()>0.01 and absf(view.normalized().y)<0.995:
 		# The body rises from the water on the same tick as the remount.
 		# Limit the resulting aiming change, even if the boom itself moved little.

@@ -37,10 +37,12 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	# Only the shoaling pocket pitches into a deep face. Beyond the peel the
 	# same set keeps travelling as a broader, lower unbroken shoulder.
 	growth *= pocket
-	var pitch := smoothstep(-1.9,.45,a)*pocket
+	# Curvature increases through the shoaling pocket, with less pitch
+	# on the shoulder. Keep the change in the shared support surface.
+	var pitch := smoothstep(-2.2,.60,a)*pocket
 	var spent := smoothstep(2.30,3.75,a)*pocket
 	var height := (1.05+2.55*growth)*(1.0-.76*spent)
-	var width := lerpf(11.0,4.7,pitch)+spent*4.0
+	var width := lerpf(12.1,5.25,pitch)+spent*4.0
 	# A broad back, rounded shoulder, accelerating drop and tangent toe.
 	var h := 0.0
 	if d<0.0:
@@ -48,7 +50,7 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	else:
 		var r := .085+.6*(1.0-pitch)
 		var u := clampf((sqrt(d*d+r*r)-r)/width,0.0,1.0)
-		h = pow(1.0-u,2.0+.85*pitch)
+		h = pow(1.0-u,2.0+1.12*pitch)
 	var level := height*h - .46*growth*exp(-pow((d-3.0)/6.0,2))
 	# When the lip catches the trough it pushes up a broad travelling
 	# roller. This is part of the same navigable surface, not a row of

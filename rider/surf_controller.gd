@@ -559,7 +559,9 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			force += heading * (power / maxf(2.4,body_speed))
 			_extension = move_toward(_extension,0.0,dt/0.34)
 		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53) * physical_planing)
-		moment += nose * (lean * 13.0 * smoothstep(0.04, 0.30, wet_bulk))
+		var rail_contact := smoothstep(0.04,0.30,wet_bulk)
+		moment += nose * ((lean * 13.0 - _bank_rate * 9.0) * rail_contact)
+		moment -= side * (_pitch_rate * 11.0 * rail_contact)
 	elif physical_wetted_fraction < 0.01:
 		# Only the separately specified air resistance applies to a dry board.
 		force -= _flat(velocity) * (0.09 * HULL_MASS)
@@ -613,7 +615,7 @@ func _begin_pearling(t: float) -> void:
 
 func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var speed := _flat(velocity).length()
-	_turn(intent, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)), 5.3, dt)
+	_turn(intent, _profile.x * lerpf(0.83, 1.11, smoothstep(1.6, 7.0, speed)), 7.0, dt)
 	_integrate_physical_water(dt, t, false)
 	if _resolve_shore(t): return
 	# Only the underlying bulk counts as contact. Hysteresis avoids repeatedly
