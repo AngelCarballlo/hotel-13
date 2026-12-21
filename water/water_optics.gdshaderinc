@@ -4,17 +4,19 @@
 uniform bool sample_grid = false;
 uniform sampler2D height_frames : repeat_disable, filter_nearest;
 uniform sampler2D roof_columns : repeat_disable, filter_nearest;
+// R/G = CC0 tileable normal slopes; B/A = the original whitewater lace and cover.
 uniform sampler2D pattern_tex : repeat_enable, filter_linear_mipmap;
+uniform sampler2D sky_panorama : source_color, repeat_enable, filter_linear_mipmap;
 uniform vec2 cell_texel;
 uniform float ocean_time;
 uniform float frame_blend;
 uniform vec4 wake_points[7];
 uniform vec2 wake_center;
 uniform vec4 impact_stamp = vec4(0.0,0.0,-1000.0,0.0);
-uniform vec4 abyss : source_color = vec4(0.055, 0.235, 0.295, 1.0);
-uniform vec4 offshore : source_color = vec4(0.075, 0.352, 0.395, 1.0);
-uniform vec4 reef : source_color = vec4(0.128, 0.500, 0.490, 1.0);
-uniform vec4 jade : source_color = vec4(0.320, 0.666, 0.566, 1.0);
+uniform vec4 abyss : source_color = vec4(0.041, 0.168, 0.250, 1.0);
+uniform vec4 offshore : source_color = vec4(0.066, 0.267, 0.321, 1.0);
+uniform vec4 reef : source_color = vec4(0.101, 0.411, 0.393, 1.0);
+uniform vec4 jade : source_color = vec4(0.29, 0.568, 0.490, 1.0);
 uniform vec4 lace_color : source_color = vec4(0.855, 0.915, 0.851, 1.0);
 uniform vec4 sky_zenith : source_color = vec4(0.235, 0.465, 0.565, 1.0);
 uniform vec4 sky_edge : source_color = vec4(0.726, 0.789, 0.750, 1.0);
@@ -98,11 +100,14 @@ void fragment() {
 	// perturbed. World coordinates anchor foam when the LOD patch moves.
 	float phase=ocean_time;
 	vec2 advect=vec2(phase*0.023,phase*0.049);
-	vec4 long_ripples=texture(pattern_tex,coordinates*vec2(.085,.132)-advect*.28);
-	vec2 turned=mat2(vec2(.842,.539),vec2(-.539,.842))*coordinates;
-	vec4 short_ripples=texture(pattern_tex,turned*vec2(.32,.43)+vec2(.12,-.32)+advect*.41);
+	vec4 long_ripples=texture(pattern_tex,coordinates*vec2(.143,.174)-advect*.43);
+	mat2 wind_turn=mat2(vec2(.842,.539),vec2(-.539,.842));
+	vec2 turned=wind_turn*coordinates;
+	vec4 short_ripples=texture(pattern_tex,turned*vec2(.385,.55)+vec2(.12,-.32)+advect*.55);
 	float detail=1.0-smoothstep(25.0,150.0,eye_range);
-	vec2 slopes=(long_ripples.rg-.5)*vec2(.22,.31)+(short_ripples.rg-.5)*vec2(.10,.15)*detail;
+	// Rotate the shorter sampled slope back into the wave's tangent frame.
+	vec2 slopes=(long_ripples.rg-.5)*vec2(.46,.51)+transpose(wind_turn)*((short_ripples.rg-.5)*vec2(.27,.33))*detail;
+	slopes*=1.0-.33*clamp(break_data.r,0.,1.);
 	vec3 normal=normalize(gn+tx*slopes.x+tz*slopes.y);
 	NORMAL=normalize((VIEW_MATRIX*vec4(normal,0.)).xyz);
 
@@ -135,20 +140,32 @@ void fragment() {
 		water=mix(water,abyss.rgb*.64,.30+sheet*.32);
 	}
 	float nv=clamp(dot(normal,eye),0.0,1.0);
-	float fresnel=0.025+0.92*pow(1.0-nv,5.0);
+	float grazing=1.0-nv;
+	float grazing2=grazing*grazing;
+	float fresnel=.0204+.9796*grazing2*grazing2*grazing;
 	vec3 reflection=reflect(-eye,normal);
-	vec3 sky=mix(sky_edge.rgb,sky_zenith.rgb,pow(clamp(reflection.y,0.,1.),.52));
+	// Same equiangular sky lookup as the level. Clamp reflected elevations
+	// at the marine horizon so the lower atlas hemisphere cannot paint the sea.
+	float sky_up=clamp(reflection.y,.006,.99997);
+	vec2 reflect_uv=vec2(.5+atan(reflection.x,-reflection.z)/TAU,.5-asin(sky_up)/PI);
+	float mip=3.45+2.10*(1.-detail)+1.55*break_data.r;
+	vec3 sky=mix(sky_edge.rgb,sky_zenith.rgb,sqrt(sky_up));
+	sky=mix(sky,textureLod(sky_panorama,reflect_uv,mip).rgb,.76);
 	float sun_alignment=max(0.0,dot(reflection,sun));
 	// Bounded solar glitter keeps the golden path without a blown-out white
 	// disk on the grazing shoal (very low roughness GGX clips in Web's LDR).
 	float gold=pow(sun_alignment,28.)*.22+pow(sun_alignment,155.)*.72;
 	sky=mix(sky,sun_glow.rgb,min(gold,.95));
-	water=mix(water,sky,fresnel*.87);
+	// Looking into another swell below the horizon is not a view of sky.
+	// Inside the curling wall, water and occlusion replace most of that view.
+	float open_sky=mix(.40,.86,smoothstep(-.075,.11,reflection.y));
+	float shelter=max(roof_shade,inner_sheet?.82:0.0);
+	water=mix(water,sky,fresnel*open_sky*(1.-.57*shelter));
 
 	// Broken-cell foam. Current lip masks and older physical crest footprints
 	// produce dense aeration, irregular rafts, stretched lacelike veins and spray.
 	vec2 curl_uv=coordinates*vec2(.088,.185)-vec2(.015,.062)*phase
-		+(long_ripples.rg-.5)*.069;
+		+(long_ripples.rg-.5)*vec2(.115,.17);
 	vec4 cell=texture(pattern_tex,curl_uv);
 	float film=break_data.r*(1.-.52*roof_shade);
 	// The zenith of the curled arc is near q=.2, before the free lip. Short
@@ -159,7 +176,8 @@ void fragment() {
 		float tassels=smoothstep(.30,.73,cell.a+.13*(long_ripples.a-.5));
 		film=max(film,crest_arc*sheet*(.10+.59*tassels));
 	}
-	float shore=1.0-smoothstep(.07+cell.a*.10,.73+cell.a*.28,column);
+	float wash_gap=.24*(cell.a-.5)+.36*(long_ripples.g-.5);
+	float shore=1.0-smoothstep(.065+wash_gap,.63+.30*cell.a+wash_gap,column);
 	float wake=rider_foam(world_p.xz);
 	float impact_age=phase-impact_stamp.z;
 	if (impact_age>=0.0 && impact_age<1.38 && impact_stamp.w>.01) {
@@ -178,11 +196,11 @@ void fragment() {
 	float islands=smoothstep(.16,.84,cell.a);
 	// Density ramps continuously instead of thresholding a scrolling sheet.
 	// At low source only thin separated threads survive; the core stays aerated.
-	float body=smoothstep(.09,.85,source)*(.15+.34*lace+.15*islands);
-	float threads=smoothstep(.15,.80,source)*smoothstep(.17,.79,lace)*(.53+.17*islands);
+	float body=smoothstep(.12,.85,source)*(.12+.31*lace+.20*islands);
+	float threads=smoothstep(.15,.80,source)*smoothstep(.22,.76,lace)*(.54+.17*islands);
 	float white=clamp(body+threads,0.,.9)*(1.-.39*immersed_foam);
 	float lather=clamp(source*(.075+islands*.095),0.,.18);
-	vec3 foam=mix(lace_color.rgb*vec3(.76,.87,.87),lace_color.rgb,.42+.45*islands);
+	vec3 foam=mix(lace_color.rgb*vec3(.74,.82,.83),lace_color.rgb,.36+.56*islands);
 	water=mix(water,foam,lather);
 	// The half-vector glint breaks into small, narrow golden ripples. Reserve
 	// headroom by replacing body energy first instead of stacking highlights.
@@ -190,9 +208,9 @@ void fragment() {
 	float nh=max(dot(normal,h),0.0);
 	float glitter=(.18*pow(nh,32.)+.84*pow(nh,174.))*(.74+.26*long_ripples.a)*(1.-white);
 	if (underside || inner_sheet) { glitter*=.17; }
-	glitter*=1.-.72*roof_shade;
+	glitter*=1.-.79*shelter;
 	water=mix(water,abyss.rgb*.82,roof_shade*.30);
-	ALBEDO=mix(water,foam,white)*(1.-.56*glitter);
+	ALBEDO=mix(water,foam,white)*(1.-.56*glitter)*(1.-.14*shelter);
 	ROUGHNESS=mix(.36+.055*(1.-detail),.68,white);
 	METALLIC=0.;
 	SPECULAR=0.;
@@ -203,7 +221,7 @@ void fragment() {
 	EMISSION=vec3(.039,.20,.153)*top_light+sky*fresnel*.075+sun_glow.rgb*gold*(.115+.22*fresnel)*(1.0-white)
 		+glass*transmission*.065+foam*white*.045
 		+vec3(1.,.79,.50)*glitter*.79;
-	EMISSION*=1.-roof_shade*.54;
+	EMISSION*=1.-shelter*.54;
 
 #ifdef TRANSLUCENT_SHOAL
 	// Only the shoal is in the transparent queue. Real seabed and submerged

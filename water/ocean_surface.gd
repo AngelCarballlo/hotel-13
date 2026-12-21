@@ -6,6 +6,7 @@ const DEEP_SHADER := preload("res://water/ocean.gdshader")
 const CURL_SHADER := preload("res://water/curl.gdshader")
 const SHOAL_SHADER := preload("res://water/shallows.gdshader")
 const PATTERN := preload("res://water/capillary_lace.png")
+const SKY_PANORAMA := preload("res://coast/assets/horizon.jpg")
 const SNAPSHOT_DT := 1.0 / 10.0
 const LAND_EDGE := 9.0
 const SHOAL_START := -16.0
@@ -94,6 +95,7 @@ func _make_mat(shader: Shader, sample_grid: bool) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	mat.set_shader_parameter("pattern_tex", PATTERN)
+	mat.set_shader_parameter("sky_panorama", SKY_PANORAMA)
 	mat.set_shader_parameter("height_frames", _height_texture)
 	mat.set_shader_parameter("roof_columns", _roof_texture)
 	mat.set_shader_parameter("cell_texel", Vector2(1.0 / _xs.size(), 1.0 / _zs.size()))
