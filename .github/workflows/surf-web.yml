@@ -81,9 +81,11 @@ jobs:
           "$py/pip" --disable-pip-version-check install 'playwright==1.62.0' 'Pillow==13.0.0'
           if command -v google-chrome >/dev/null; then
             "$py/python" tests/qa_web.py .build/web .build/evidence --chromium "$(command -v google-chrome)" --software-gl
+            "$py/python" tests/qa_web.py .build/web .build/evidence/mobile --chromium "$(command -v google-chrome)" --software-gl --mobile --width 390 --height 844
           else
             "$py/playwright" install chromium --only-shell
             "$py/python" tests/qa_web.py .build/web .build/evidence --software-gl
+            "$py/python" tests/qa_web.py .build/web .build/evidence/mobile --software-gl --mobile --width 390 --height 844
           fi
       - name: Guardar capturas y métricas de software para la revisión
         if: always()
