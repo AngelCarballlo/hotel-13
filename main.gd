@@ -39,10 +39,12 @@ func get_water_v2() -> RefCounted:
 
 
 func _ready() -> void:
+	print("WORLD_READY_ENTER")
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
 	# Optional art prototype, never enabled implicitly on mobile.
 	var pixel_art: bool = "--pixel-art" in OS.get_cmdline_user_args() or (OS.has_feature("web") and JavaScriptBridge.eval("new URLSearchParams(location.search).get('pixel') === '1'",true) == true)
+	print("WORLD_READY_FEATURES compact=",compact)
 	if pixel_art:
 		var window := get_tree().root
 		window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
@@ -59,6 +61,7 @@ func _ready() -> void:
 		push_error("Coastal water failed to initialize")
 		set_physics_process(false)
 		return
+	print("WORLD_READY_WATER")
 	sim_time = water_v2.time()
 	ocean = OCEAN.new()
 	breaker = BREAKER.new()
