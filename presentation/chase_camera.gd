@@ -159,7 +159,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 		if ratio<.999:
 			var diff := global_position-pivot
 			var possible := pivot.lerp(global_position,ratio)
-			if possible.distance_to(pivot)<2.8:
+			if possible.distance_to(pivot)<1.85:
 				# Prefer a side view that keeps the board legible. Test low/mid alternatives before retracting.
 				var best := possible
 				var score := 19.0
@@ -169,12 +169,12 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 					var choice := pivot.lerp(v,rr)
 					var room := choice.distance_to(pivot)
 					var cost := choice.distance_to(global_position)+5.0*maxf(0,1.85-room)
-					if room>2.8 and cost<score:
+					if room>1.85 and cost<score:
 						score=cost
 						best=choice
 				# When all rays start in water there is no clear boom. Keep a
 				# third-person shot through the splash, never retract into the body.
-				possible = best if best.distance_to(pivot) >= 2.8 else side_eye
+				possible = best if best.distance_to(pivot) >= 1.85 else side_eye
 			global_position = possible
 		# Slow release is handled by the spring; correct the eye only, never roll the horizon.
 	# A lip passing through the chest can obstruct every candidate. A short
@@ -182,7 +182,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	if track_shell or state == &"wipeout":
 		# A fall releases shell avoidance; keep the eye moving rather than cutting to its free boom.
 		var boom := carried_eye.distance_to(pivot)
-		var rate := 6.0 if state == &"wipeout" else minf(8.0, maxf(3.0, boom*2.8))
+		var rate := 6.0 if state == &"wipeout" else minf(15.0, maxf(3.0, boom*4.5))
 		global_position = carried_eye.move_toward(global_position,rate*dt)
 	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
 	_focus = af[0]
