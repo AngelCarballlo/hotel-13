@@ -18,7 +18,9 @@ func _speed(t:float) -> float:
 
 func _height_scale(t:float,z:float) -> float:
 	# Follow the packet rather than changing height abruptly at phase wrap.
-	return 1.0 + 0.19*sin(TAU*(t-origin-z/SPEED)/48.0)
+	var packet_time := t-origin-z/SPEED
+	var group := 0.5+0.5*cos(TAU*packet_time/80.0)
+	return lerpf(0.52,1.12,smoothstep(0.12,0.82,group)) * (1.0+0.12*sin(TAU*packet_time/48.0))
 
 func crest(x:float,t:float) -> float:
 	return _crest(x,t,_pocket(x))
@@ -48,7 +50,8 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	# Only the shoaling pocket pitches into a deep face. Beyond the peel the
 	# same set keeps travelling as a broader, lower unbroken shoulder.
 	growth *= pocket
-	var pitch := smoothstep(-1.9,.45,a)*pocket
+	var set_strength := smoothstep(0.48,0.88,_height_scale(t,centre))
+	var pitch := smoothstep(-1.9,.45,a)*pocket*set_strength
 	var spent := smoothstep(2.18,3.75,a)*pocket
 	var height := (1.05+2.55*growth)*(1.0-.76*spent)*_height_scale(t,centre)
 	var width := lerpf(11.0,6.1,pitch)+spent*4.0
@@ -83,7 +86,8 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	# The bank ends in a spilling shoulder. Roll back the angle first,
 	# leaving a lateral exit instead of sealing it with a cross-wall.
 	var bank := smoothstep(-30.0,-17.0,s.x)*(1.0-smoothstep(7.5,14.0,s.x))
-	var rise := smoothstep(-0.25,1.15,a)*smoothstep(0.0,.90,bank)
+	var set_strength := smoothstep(0.48,0.88,_height_scale(t,s.z))
+	var rise := smoothstep(-0.25,1.15,a)*smoothstep(0.0,.90,bank)*set_strength
 	# On the shallow pocket a crest can throw a detached sheet. Across
 	# the deeper shoulder the same crest spills down the receiving face;
 	# it cannot support a thin hanging canopy in mid-air at half strength.
