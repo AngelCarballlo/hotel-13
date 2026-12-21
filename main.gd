@@ -136,7 +136,11 @@ func _apply_world(delta:float) -> void:
 		mat.set_shader_parameter("ocean_time",sim_time)
 	spray.step(delta,p,v,rider.physical_planing if state==&"surf" else 0.0,_continuity)
 	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress)
-	surfer.apply_pose(delta,state,v,rider.charge,rider.surface_normal,rider.lean)
+	# Duck under an incoming lip before its leading edge reaches the head.
+	var tuck:float = rider.charge
+	if state == &"surf" and breaker.shell_contact(p+Vector3.UP*1.18,sim_time+0.24,0.42):
+		tuck = maxf(tuck,0.86)
+	surfer.apply_pose(delta,state,v,tuck,rider.surface_normal,rider.lean)
 	chase.set_wave_context(rider.tube_amount,rider.surface_normal)
 	chase.set_rider_anchor(surfer.camera_anchor_world())
 	chase.advance(delta,p,v,state,heading)

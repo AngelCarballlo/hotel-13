@@ -107,7 +107,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 			tangent=-tangent
 		if _avoid_mix<.10 or tangent.dot(_contour)>0.0:
 			_contour=tangent
-		side_eye = pivot - _contour*1.94 - Vector3.UP*.21 + Vector3.BACK*.32
+		side_eye = pivot - _contour*1.85 - Vector3.UP*.26 + Vector3.BACK*.65
 		var horizon := .86
 		var look_shift := velocity*horizon
 		look_shift.y=clampf(look_shift.y,-.18,.85)
@@ -166,12 +166,10 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 				possible = best
 			global_position = possible
 		# Slow release is handled by the spring; correct the eye only, never roll the horizon.
-	# Bound the boom velocity relative to the chest, including release
-	# from a collision correction. Keep the existing water safety test.
-	if track_shell and carried_eye.distance_to(global_position)>15.0*dt:
-		var candidate := carried_eye.move_toward(global_position,15.0*dt)
-		if global_position.distance_to(pivot)<.35 or _unobstructed(pivot,candidate,0.0,.085)>=.999:
-			global_position = candidate
+	# A lip passing through the chest can obstruct every candidate. A short
+	# splash across the lens is preferable to a cut through the rider.
+	if track_shell:
+		global_position = carried_eye.move_toward(global_position,15.0*dt)
 	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
 	_focus = af[0]
 	_focus_speed = af[1]
