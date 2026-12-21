@@ -73,6 +73,7 @@ var _physical_impact_speed := 0.0
 var _physical_ground_relative := Vector3.ZERO
 var _ground: Callable
 var _pump_load := 0.0
+var _speed_trim := 0.0
 var _gesture := Gesture.new()
 var _enabled := true
 var _camera_forward := Vector3.FORWARD
@@ -216,6 +217,7 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	_speed_trim = 0.0
 	_pump_load = 0.0
 	_extension = 0.0
 	_pearling_exposure = 0.0
@@ -577,6 +579,12 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 		_pump_load -= release
 		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy) + 360.0 * release / maxf(dt,0.001)
 		force += heading * (pump_power / maxf(2.4,body_speed))
+		if state == &"surf" and body_speed > 0.5:
+			var trim_contact := smoothstep(0.04,0.30,wet_bulk)
+			var brake := smoothstep(0.15,0.85,-_speed_trim)
+			force -= _physical_ground_relative * (HULL_MASS * 1.35 * brake * trim_contact)
+			var drive := smoothstep(0.15,0.85,_speed_trim) * physical_planing * smoothstep(0.12,0.60,wave_energy)
+			force += heading * (260.0 * drive / maxf(2.4,body_speed))
 		if _extension > 0.0:
 			# Push against the loaded face over a finite extension stroke.
 			# No flat-water thrust, no extra lift, no steering assistance.
@@ -640,7 +648,14 @@ func _begin_pearling(t: float) -> void:
 
 func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var speed := _flat(velocity).length()
-	_turn(intent, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)), 5.3, dt)
+	var travel_dir := _flat(velocity).normalized() if speed > 1.0 else heading
+	var trim := intent.dot(travel_dir)
+	_speed_trim = lerpf(_speed_trim,trim,1.0-exp(-8.0*dt))
+	# A straight reverse gesture brakes; a diagonal reverse gesture still carves.
+	var steer := intent
+	if trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
+		steer = Vector3.ZERO
+	_turn(steer, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)), 5.3, dt)
 	_integrate_physical_water(dt, t, false)
 	if _resolve_shore(t): return
 	# Only the underlying bulk counts as contact. Hysteresis avoids repeatedly
