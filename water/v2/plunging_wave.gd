@@ -72,7 +72,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	# The bank ends in a spilling shoulder. Roll back the angle first,
 	# leaving a lateral exit instead of sealing it with a cross-wall.
 	var bank := smoothstep(-30.0,-17.0,s.x)*(1.0-smoothstep(7.5,14.0,s.x))
-	var rise := smoothstep(0.0,1.05,a)*smoothstep(0.0,.90,bank)
+	var rise := smoothstep(-0.25,1.15,a)*smoothstep(0.0,.90,bank)
 	# On the shallow pocket a crest can throw a detached sheet. Across
 	# the deeper shoulder the same crest spills down the receiving face;
 	# it cannot support a thin hanging canopy in mid-air at half strength.
@@ -89,7 +89,10 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	# tangent turns continuously from climbing to horizontal to falling.
 	# The lip throws forward while the face is still climbing, then folds
 	# beyond vertical. Do not wait until touchdown to form the hollow.
-	var angle := lerpf(.20,3.81,smoothstep(.02,1.72,a)*bank)
+	var curl := smoothstep(-0.12,1.85,a)*bank
+	var angle := lerpf(.20,3.81,curl)
+	var barrel_width := lerpf(1.65,2.65,curl)
+	var barrel_height := lerpf(1.45,2.10,curl)
 	var fall := maxf(0.0,a-1.58)*bank
 	var drop := 4.905*fall*fall
 	s.low_z = INF
@@ -106,9 +109,9 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		var heel_u := clampf(q/.30,0.,1.)
 		var arc_u := maxf(0.,(q-.30)/.70)
 		var b := lerpf(-.36,angle,arc_u)
-		var z:float = s.z+open*lerpf(-1.85,3.20-2.26*cos(b),smoothstep(.0,1.0,heel_u))
+		var z:float = s.z+open*lerpf(-1.85,(barrel_width+0.94)-barrel_width*cos(b),smoothstep(.0,1.0,heel_u))
 		var floor_y:float = sheet._elevation(s.x,z)
-		var y:float = s.y+open*(-1.16+1.84*sin(b))-drop*arc_u*arc_u*arc_u
+		var y:float = s.y+open*(-1.16+barrel_height*sin(b))-drop*arc_u*arc_u*arc_u
 		if q<.30:
 			y=lerpf(floor_y-.14,y,smoothstep(.60,1.0,heel_u))
 		var gap := y-floor_y
@@ -136,7 +139,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		previous_z=z
 		var detached := smoothstep(0.0,.38,gap)*(1.0-decay)*detached_fraction
 		var p := Vector3(s.x,lerpf(floor_y-.08,y,detached),z)
-		var tangent := Vector2(2.26*open*sin(b),1.84*open*cos(b)-3.0*drop*arc_u*arc_u/(angle+.36)).normalized()
+		var tangent := Vector2(barrel_width*open*sin(b),barrel_height*open*cos(b)-3.0*drop*arc_u*arc_u/(angle+.36)).normalized()
 		var thickness := (.53-.36*q)*detached*open*(1.0-.95*smoothstep(.90,1.0,q))
 		var outer := p+Vector3(0,tangent.x,-tangent.y)*thickness
 		# The back feeds the jet over a rounded shoulder. Extend the outer
@@ -144,7 +147,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		if b<PI*.5:
 			var outer_b := lerpf(-.91,-.36,heel_u) if q<.30 else b
 			var u := clampf((outer_b+.91)/(.91+PI*.5),0.0,1.0)
-			var back_z:float = s.z+open*lerpf(-1.85,3.2,u)
+			var back_z:float = s.z+open*lerpf(-1.85,barrel_width+0.94,u)
 			var back_y:float = sheet._elevation(s.x,back_z)
 			var crown:float = s.y+open*(.68+.53-.36*q)
 			var top := lerpf(s.y-.48,crown,smoothstep(.0,1.0,u))-drop*arc_u*arc_u*arc_u
