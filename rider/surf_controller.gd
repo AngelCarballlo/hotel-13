@@ -216,6 +216,7 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	_pump_load = 0.0
 	_extension = 0.0
 	_pearling_exposure = 0.0
 	if next != &"surf" and next != &"air":
