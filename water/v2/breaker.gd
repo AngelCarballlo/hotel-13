@@ -52,6 +52,8 @@ class EdgeHit:
 	var normal: Vector3
 	var velocity: Vector3
 
+const Plunge := preload("res://water/v2/plunging_wave.gd")
+var plunge: Plunge
 var _face_at: Callable
 var _surface_at: Callable
 var _bed_at: Callable
@@ -121,7 +123,7 @@ func configure(face_at:Callable, break_hint:Callable, x_min:float, x_max:float, 
 	_crest_mesh.clear_surfaces()
 	_renderer.visible=false
 	var width:=maxf(.5,x_max-x_min)
-	var cells:=clampi(ceili(width/maxf(.55,spacing)),1,96)
+	var cells:=clampi(ceili(width/maxf(.55,spacing)),1,192)
 	_spacing=width/float(cells)
 	for i in range(cells+1):
 		var s:=Section.new()
@@ -146,6 +148,12 @@ func advance(dt:float, t:float) -> void:
 	var high_row:=-1
 	for row in _sections.size():
 		var s:=_sections[row]
+		if plunge:
+			plunge.roll(self,s,step,t)
+			if s.strength>ACTIVE:
+				low_row=mini(low_row,row)
+				high_row=row
+			continue
 		var activation:=_track(s,step)*s.edge_weight
 		var response:=2.8 if activation>s.strength else 3.9
 		s.strength=move_toward(s.strength,activation,response*step)
@@ -482,6 +490,10 @@ func _write_mesh(first:int,last:int) -> void:
 			var q:=float(j)/PARTS
 			var lighting_normal:=heel.slerp(norm,smoothstep(.0,.21,q)) if q<.21 and s.strength>ACTIVE else norm
 			_n[a]=-lighting_normal;_n[a+half]=lighting_normal
+			if plunge and s.strength>ACTIVE:
+				var arc := s.outer[mini(PARTS,j+1)]-s.outer[maxi(0,j-1)]
+				var outside := arc.cross(next.outer[j]-prev.outer[j]).normalized()
+				if outside.length_squared()>.5: _n[a+half]=outside
 			var foam:=s.strength*s.foam*(.06+.88*smoothstep(.55,1.0,q))
 			_colors[a]=Color(foam,s.strength,q,.25)
 			_colors[a+half]=Color(minf(1.0,foam*1.16),s.strength,q,1.0)

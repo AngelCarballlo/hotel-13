@@ -26,6 +26,7 @@ var chase
 var sound
 var pause_menu
 var spray
+var impact_foam := preload("res://water/v2/impact_foam.gd").new()
 var water_v2 := FIELD.new()
 var _water_materials: Array[ShaderMaterial] = []
 var _continuity := 0
@@ -56,9 +57,14 @@ func _ready() -> void:
 	spray = SPRAY.new()
 	for kind in [&"surface",&"shore",&"lip"]:
 		_water_materials.append(WATER_MATERIALS.create(kind))
+	for mat in _water_materials:
+		mat.set_shader_parameter("impact_foam",impact_foam.texture)
 	coast.set_bed_sampler(BED.height)
+	water_v2.coastal.plunge = preload("res://water/v2/plunging_wave.gd").new()
+	water_v2.coastal.plunge.origin = sim_time
+	breaker.plunge = water_v2.coastal.plunge
 	ocean.configure(water_v2.coastal,_water_materials[0],_water_materials[1])
-	breaker.configure(water_v2.coastal.face_at,water_v2.coastal.break_hint,-66.0,66.0,3.3 if compact else 1.35)
+	breaker.configure(water_v2.coastal.face_at,water_v2.coastal.break_hint,-66.0,66.0,1.0 if compact else 0.75)
 	_water_materials[2].set_shader_parameter("sheet_contact",true)
 	breaker.set_water_material(_water_materials[2])
 	breaker.set_surface_sampler(water_v2.coastal.surface_at)
@@ -75,6 +81,7 @@ func _ready() -> void:
 		add_child(node)
 	breaker.breaking_sample.connect(spray.emit_break)
 	breaker.reentry.connect(spray.emit_reentry)
+	breaker.reentry.connect(impact_foam.deposit)
 	rider.water_entry.connect(func(point:Vector3,incident:Vector3,impulse:float,flight:float) -> void:
 		# Deposit the normal impulse once, without adding water mass.
 		water_v2.coastal.queue_reentry(point,incident,0.62,impulse,flight)
@@ -134,6 +141,7 @@ func _apply_world(delta:float) -> void:
 	ocean.sync(water_v2.epoch(),Vector2(p.x,p.z))
 	for mat in _water_materials:
 		mat.set_shader_parameter("ocean_time",sim_time)
+	impact_foam.step(delta,water_v2.coastal)
 	spray.step(delta,p,v,rider.physical_planing if state==&"surf" else 0.0,_continuity)
 	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress)
 	# Duck under an incoming lip before its leading edge reaches the head.

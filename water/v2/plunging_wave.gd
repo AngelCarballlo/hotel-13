@@ -1,0 +1,117 @@
+extends RefCounted
+## Local reconstruction of a plunging breaker. +Z runs shoreward. All queries
+## use the same phase, including the previous tick for material velocity.
+const SPEED := 3.35
+const PERIOD := 16.0
+const LENGTH := SPEED*PERIOD
+var origin := 0.0
+
+func crest(x:float,t:float) -> float:
+	return -LENGTH + fposmod((t-origin)*SPEED - .085*x + .45*sin(.21*x)-57.0,LENGTH)
+
+# Stagger the release along the bank. Adjacent slices are in different
+# stages of the same event, even when the deep-water crest is almost straight.
+func age(x:float,z0:float) -> float:
+	var reef := -23.3+6.6*tanh(x*.098)+.20*sin(.34*x)
+	return (z0-reef)/SPEED
+
+func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
+	var weight := smoothstep(-65.0,-52.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
+	if weight<=0.0: return Vector2(background,current)
+	var centre := crest(x,t)
+	var d := z-centre
+	# Local coordinate on the closest travelling set, including wraparound.
+	d -= roundf(d/LENGTH)*LENGTH
+	centre = z-d
+	var a := age(x,centre)
+	var growth := smoothstep(-48.0,-28.0,centre)
+	var pitch := smoothstep(-1.9,.45,a)
+	var spent := smoothstep(2.30,3.75,a)
+	var height := (1.05+2.55*growth)*(1.0-.76*spent)
+	var width := lerpf(11.0,4.7,pitch)+spent*4.0
+	# A broad back, rounded shoulder, accelerating drop and tangent toe.
+	var h := 0.0
+	if d<0.0:
+		h = exp(-d*d/31.0)
+	else:
+		var r := .085+.6*(1.0-pitch)
+		var u := clampf((sqrt(d*d+r*r)-r)/width,0.0,1.0)
+		h = pow(1.0-u,2.0+.85*pitch)
+	var level := height*h - .46*growth*exp(-pow((d-3.0)/6.0,2))
+	var drift := SPEED*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
+	return Vector2(lerpf(background,level,.94*weight),lerpf(current,drift,.94*weight))
+
+func roll(sheet,s,dt:float,t:float) -> void:
+	s.z = crest(s.x,t)
+	s.y = sheet._elevation(s.x,s.z)
+	s.c = SPEED
+	var a := age(s.x,s.z)
+	# The bank ends in a spilling shoulder. Roll back the angle first,
+	# leaving a lateral exit instead of sealing it with a cross-wall.
+	var bank := smoothstep(-30.0,-17.0,s.x)*(1.0-smoothstep(7.5,14.0,s.x))
+	var rise := smoothstep(0.0,1.05,a)*smoothstep(0.0,.38,bank)
+	var decay := smoothstep(2.28,3.22,a)
+	var open:float = rise*s.edge_weight
+	s.strength = open*(1.0-decay)
+	s.height = 3.6*open
+	s.foam = 0.0
+	if open<=sheet.ACTIVE or a>3.9:
+		sheet._curve(s,dt)
+		return
+	# Elliptic roll starts submerged in the steep shoulder. Its inner
+	# tangent turns continuously from climbing to horizontal to falling.
+	var angle := lerpf(.20,3.08,smoothstep(.04,1.98,a)*bank)
+	var fall := maxf(0.0,a-1.50)*bank
+	var drop := 4.905*fall*fall
+	s.low_z = INF
+	s.high_z = -INF
+	var wet := false
+	for j in sheet.STRIDE:
+		var q:float = float(j)/sheet.PARTS
+		var b := lerpf(-.91,angle,q)
+		var z:float = s.z+open*(3.20-2.26*cos(b))
+		var floor_y:float = sheet._elevation(s.x,z)
+		var y:float = s.y+open*(-1.16+1.84*sin(b))-drop*q*q*q-.28*(1.0-smoothstep(-.91,-.50,b))
+		var gap := y-floor_y
+		var impact := gap<=0.0 and b>2.0 and fall>.15
+		if impact and not wet and s.strength>sheet.ACTIVE:
+			var v := Vector3(0,-9.81*fall,SPEED+1.6*sin(b))
+			var base:Vector4 = sheet._sample(s.x,z)
+			sheet._touchdown(s,Vector4(z,y,floor_y,0),v,base.z,0.0,fall,dt)
+			sheet.breaking_sample.emit(Vector3(s.x,floor_y,z),Vector3(0,0,SPEED),.5*1025.0*.07*v.y*v.y*dt)
+			wet = true
+		var detached := smoothstep(0.0,.38,gap)*(1.0-decay)
+		var p := Vector3(s.x,lerpf(floor_y-.08,y,detached),z)
+		if j==0:
+			# Shared submerged root closes both triangle strips. Otherwise
+			# vertical cuts can pair a buried crossing with the tube ceiling.
+			p.z = s.z-1.85*open
+			floor_y = sheet._elevation(s.x,p.z)
+			p.y = floor_y-.09
+		elif j==1:
+			p.y = floor_y-.08
+		var tangent := Vector2(2.26*open*sin(b),1.84*open*cos(b)-3.0*drop*q*q/(angle+.91)).normalized()
+		var thickness := (.53-.36*q)*detached*open*(1.0-.95*smoothstep(.90,1.0,q))
+		var outer := p+Vector3(0,tangent.x,-tangent.y)*thickness
+		# The back feeds the jet over a rounded shoulder. Extend the outer
+		# skin into the swell so there is no second ridge behind the barrel.
+		if b<PI*.5:
+			var u := clampf((b+.91)/(.91+PI*.5),0.0,1.0)
+			var back_z:float = s.z+open*lerpf(-1.85,3.2,u)
+			var back_y:float = sheet._elevation(s.x,back_z)
+			var crown:float = s.y+open*(.68+.53-.36*q)
+			var top := lerpf(s.y-.48,crown,smoothstep(.0,1.0,u))-drop*q*q*q
+			outer.z = back_z
+			outer.y = lerpf(back_y-.09,top,(1.0-decay)*smoothstep(.0,.32,u)*smoothstep(.0,.72,open))
+			# Join the two faces at the free edge as the shoulder tapers.
+			var blend := smoothstep(.0,.45,angle-b)
+			outer = (p+Vector3(0,tangent.x,-tangent.y)*thickness).lerp(outer,blend)
+			if j==0: outer = p
+		s.inner[j]=p
+		s.outer[j]=outer
+		s.inner_contact[j]=Vector2(p.y-floor_y,maxf(0.0,floor_y-sheet._bed_at.call(s.x,p.z)))
+		s.outer_contact[j]=sheet._water_distance(outer)
+		s.velocities[j]=Vector3(0,2.1*cos(b)-9.81*fall*q*q,SPEED+2.5*sin(b))
+		s.low_z=minf(s.low_z,minf(p.z,outer.z))
+		s.high_z=maxf(s.high_z,maxf(p.z,outer.z))
+	if not wet: sheet._mark_dry(s,dt)

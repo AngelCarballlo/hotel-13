@@ -15,6 +15,7 @@ uniform sampler2D hydro_map : repeat_disable, filter_nearest;
 uniform vec2 hydro_texel;
 #endif
 #endif
+uniform sampler2D impact_foam : hint_default_black, repeat_disable, filter_linear;
 uniform sampler2D grain_atlas : repeat_enable, filter_linear_mipmap;
 uniform float ocean_time;
 uniform float fresnel_ior = 1.333;
@@ -243,7 +244,9 @@ void fragment() {
 	body=mix(body,mix(seawater.rgb*.48,sky,sky_open),sheen*.73);
 
 	float coastal=smoothstep(.012,.13,column)*(1.0-smoothstep(.065+.09*tide.a,.61+.33*flutter.a,column));
-	float first=max(grain_foam*(1.-.49*roof_contact),coastal*.83);
+	vec2 footprint=(world_p.xz+vec2(32.,38.)+.48*warp)/vec2(64.,40.);
+	float deposited=texture(impact_foam,footprint).r;
+	float first=max(deposited,max(grain_foam*(1.-.49*roof_contact),coastal*.83));
 #ifndef V2_LIP
 	// Whitewater is gated by actual bathymetry, beachward current and slope.
 	// There is no world-space flashing band on a still water column.

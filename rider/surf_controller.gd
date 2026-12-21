@@ -496,6 +496,13 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 		# A loaded rail redirects the flow. Pumping draws on the rider's
 		# effort only during a turn on a moving face (bounded mechanical power).
 		var loading := minf(1.0,absf(_yaw_speed)) * physical_planing
+		# Rail lift rotates relative flow across a steep face. Perpendicular
+		# to travel, it trades downhill speed for a turn back up the ramp.
+		if body_speed>1.0 and wave_energy>.08:
+			var across := _right(_physical_ground_relative/body_speed)
+			var bite := smoothstep(1.4,3.8,body_speed)*smoothstep(.05,.4,wet_bulk)
+			var turn := clampf(heading.dot(across)*3.2,-1.65,1.65)
+			force += across*(HULL_MASS*body_speed*turn*bite*wave_energy)
 		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy)
 		force += heading * (pump_power / maxf(2.4,body_speed))
 		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53) * physical_planing)

@@ -2,6 +2,8 @@ extends RefCounted
 ## A small bank of shallow-water transects, joined by interpolation alongshore.
 ## Offshore linear swell drives the boundary. Not a full 2D horizontal solver.
 
+const Plunge := preload("res://water/v2/plunging_wave.gd")
+var plunge: Plunge
 const Hydro := preload("res://water/v2/hydro_core.gd")
 const Bed := preload("res://water/v2/coast_bed.gd")
 const Z0 := -68.0
@@ -122,6 +124,10 @@ func _face_at(x: float, z: float, previous: bool) -> Vector4:
 	var i := mini(strip_count-2,floori(stripe))
 	var w := stripe-i
 	var sample := _strip_at(i,z,bed,previous).lerp(_strip_at(i+1,z,bed,previous),w)
+	if plunge:
+		var shaped := plunge.face(x,z,(tick-int(previous))*step_seconds,sample.x,sample.y)
+		sample.x = shaped.x
+		sample.y = shaped.y
 	var depth := maxf(0.0,sample.x-bed)
 	return Vector4(bed+depth,sample.y if depth > Hydro.WET_EPS else 0.0,depth,bed)
 
@@ -168,6 +174,8 @@ func render_row(xs_world: PackedFloat64Array, z: float, beds: PackedFloat64Array
 			var stripe := clampf((xs_world[j]-X0)/spacing,0.0,strip_count-1)
 			var i := mini(strip_count-2,floori(stripe))
 			water = lerpf(heights[i],heights[i+1],stripe-i)
+		if plunge:
+			water = plunge.face(xs_world[j],z,tick*step_seconds,water,0.0).x
 		var depth := maxf(0.0,water-bed)
 		output[j] = Vector2(bed+depth,depth)
 	return output
@@ -216,7 +224,7 @@ func _stage_reentries() -> void:
 ## Used by the many geometric root queries from the breaking sheet. Match
 ## face_at() height and its wet/dry clamp, without reconstructing the flow.
 func surface_at(x: float,z: float) -> float:
-	if z<Z0:
+	if plunge or z<Z0:
 		return face_at(x,z).x
 	var bed := Bed.height(x,z)
 	if _strips.is_empty() or z>Z0+DZ*(CELLS-1):
