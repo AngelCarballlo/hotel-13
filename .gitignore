@@ -1,8 +1,6 @@
 .godot/
-*.ipa
-*.xcarchive/
-*.p12
-*.mobileprovision
-.env*
-.DS_Store
+dist/
 build/
+*.log
+.build/
+__pycache__/

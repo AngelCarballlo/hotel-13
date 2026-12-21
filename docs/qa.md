@@ -1,0 +1,61 @@
+# Pruebas y exportación · Mar de Fondo
+
+## Jugar localmente
+
+Necesitas [Godot 4.8 estándar](https://godotengine.org/download/archive/4.8-stable/) (GDScript, no .NET). Abre `project.godot` y pulsa **F6 en `main.tscn`** o **F5**. Desde la raíz:
+
+```sh
+godot --headless --import
+godot --path .
+```
+
+En la playa, empieza a arrastrar sin esperar y mantén el dedo en esa dirección; camina hacia el agua. En el mar el mismo gesto rema o dirige la tabla. Para un salto, espera quieto sobre la tabla hasta que el surfista se agache, arrastra y suelta. En PC se hace igual con el botón izquierdo. `Esc` o el icono superior derecho abren la pausa. El botón tiene una diana de 48 unidades de interfaz, distinta de su icono más discreto. Al ajustar el límite de fotogramas o la resolución interna no se altera el paso de física, que permanece en 60 Hz. **Un límite de 60 no significa 60 medidos.**
+
+## Exportación Web real
+
+Instala las **plantillas de exportación 4.8-stable**, no las de otra versión. En la raíz del proyecto:
+
+```sh
+mkdir -p .build/web
+godot --headless --import
+godot --headless --export-release Web .build/web/index.html
+python3 -m http.server 8000 --bind 127.0.0.1 --directory .build/web
+```
+
+Abre **http://127.0.0.1:8000/**. No abras `index.html` con `file://`; conserva los nombres de JS, PCK, WASM y worklets. En un dominio público usa HTTPS. La compilación usa WebGL 2 Compatibility sin hilos, sin service worker ni extensión; no depende de cabeceras de aislamiento. El primer toque permite iniciar el audio. Una previsualización que intercepte la URL HTML pero no sirva los archivos `*.worklet.js` no valida sonido. [Documentación oficial de exportación Web](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_web.html).
+
+El workflow **Mar de Fondo · comprobaciones y web** importa y ejecuta los tests y un smoke de navegador (con audio, panel y capturas) en PR o al dispararlo manualmente; sube el directorio web listo para un alojamiento estático como artefacto `mar-de-fondo-web-<SHA>` durante siete días. **No publica Pages ni modifica Gherkin Games**. En PR comprueba el SHA **del head**, no el merge sintético. `build-info.json` en el artefacto reproduce el SHA, la versión y el renderizador. Para revisar una entrega comprueba que coinciden. Los presets de Linux x86-64, Windows x86-64, Android arm64 e iOS no son pruebas de esos dispositivos. Android necesita su SDK y configuración de firma; iOS requiere macOS/Xcode, equipo de desarrollo, firma y dispositivo. No se incluyen credenciales.
+
+## Repetir pruebas
+
+```sh
+# Cada suite sale con código distinto de cero al fallar, sin esperar interacción.
+godot --headless --import
+for f in tests/*.gd; do
+  if grep -q '^extends SceneTree' "$f"; then godot --headless --path . -s "res://$f" || exit 1; fi
+done
+```
+
+Para una prueba de navegador con el **export sin modificar** instala las dependencias de desarrollo `playwright` y `pillow` en un entorno Python aislado; ejecuta `playwright install chromium` o pasa `--chromium /ruta/al/ejecutable`. No son dependencias del juego.
+
+```sh
+python3 tests/qa_web.py .build/web .build/evidence
+```
+
+El script sirve por HTTP real en loopback, abre Chromium, comprueba los píxeles de la pausa táctil y de su cierre, envía un arrastre, captura el canvas y mide una muestra de la señal en el grafo Web Audio. Conserva imágenes y `report.json` con dimensiones de búfer, GPU, errores y cadencia de `requestAnimationFrame`. `--mobile --width 844 --height 390` emula un viewport táctil horizontal con densidad 2×, sin sustituir el pase nativo. `--software-gl` es para máquinas sin GPU; `--no-device-gamepads` evita que un entorno sin `udev` intente enumerar mandos físicos. Ninguna de las dos sustituye los gestos del juego. No confundir la cadencia del navegador en software con el tiempo de GPU de un móvil.
+
+### Grabar el recorrido desde arena, sin reubicar al surfista
+
+```sh
+mkdir -p .build/film
+godot --path . --write-movie .build/film/ruta.avi --fixed-fps 30 --resolution 960x540 res://tests/qa_session_film.tscn
+```
+
+La escena de prueba ejecuta la escena real y su cámara habitual. Desde la arena espera la serie y envía un solo contacto con cuatro direcciones de arrastre predefinidas. No coloca la tabla dentro de la ola ni modifica posiciones, estados o velocidad. Registra entrada, permanencia y salida en consola. El recorrido de la playa y la prueba que empieza en el hombro con velocidad inicial son pruebas **distintas**. El vídeo a paso fijo permite estudiar los gestos y la geometría, **no** medir FPS físicos.
+
+## Puertas de aceptación
+
+- Un dedo/ratón desde arena: caminar → remar → subirse, sin carga de escena. Iniciar un gesto sobre el HUD no mueve la tabla; un segundo dedo no roba el primero. Pausa detiene la simulación; Escape/Continuar la reanudan y Volver a la playa restablece el punto inicial. Cancelar un gesto o perder el foco no debe disparar un salto.
+- Dentro de una serie: comprobar espacio bajo el labio, desplazamiento continuo, salida por el hombro, mayor altura de salto con velocidad/pendiente y recuperación tras caída. Guardar capturas de la cámara jugable, no solo diagramas o distancias de tests.
+- Audio: probar en el navegador de entrega, desde el primer toque; contrastar playa, tabla, tubo y caída con auriculares y altavoz físico. Un RMS distinto de cero verifica que hay señal, no que la mezcla resulte agradable.
+- iPhone y Android físicos: comparar resolución completa/reducida y límites de 30/60, frío/caliente, carga, p50/p95 y tirón máximo en recorridos repetidos. Verificar zonas seguras, rotación, entradas, interrupción y audio en el altavoz. Anotar dispositivo, SO, navegador o build, resolución y SHA. Sin esos datos no hay objetivo de rendimiento certificado.

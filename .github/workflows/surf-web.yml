@@ -1,0 +1,99 @@
+name: Mar de Fondo · comprobaciones y web
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: surf-web-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: 4.8
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Reusar editor y plantillas oficiales
+        id: godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/godot/export_templates/4.8.stable/
+            ~/.local/bin/godot
+          key: godot-standard-linux-4.8-stable-vanilla-web-v1
+      - name: Instalar Godot 4.8 estándar + plantillas web sin hilos
+        if: steps.godot.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base="https://github.com/godotengine/godot-builds/releases/download/${VERSION}-stable"
+          editor="Godot_v${VERSION}-stable_linux.x86_64"
+          tpz="Godot_v${VERSION}-stable_export_templates.tpz"
+          curl --retry 3 -fsSLo "$editor.zip" "$base/$editor.zip"
+          curl --retry 3 -fsSLo "$tpz" "$base/$tpz"
+          # Digests published on the official 4.8-stable GitHub release assets.
+          printf '%s  %s\n' df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893 "$editor.zip" b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78 "$tpz" | sha256sum -c -
+          dest="$HOME/.local/share/godot/export_templates/$VERSION.stable"
+          mkdir -p "$dest" "$HOME/.local/bin"
+          unzip -q "$editor.zip" && install -m 755 "$editor" "$HOME/.local/bin/godot"
+          unzip -qj "$tpz" 'templates/web_nothreads_*.zip' templates/version.txt -d "$dest"
+      - name: Importar, probar y exportar el juego
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          godot --version | grep -E '^4\.8\.stable\.'
+          godot --headless --import 2>&1 | tee "$RUNNER_TEMP/surf-import.log"
+          ! grep -Eq 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/surf-import.log" || exit 1
+          for test in tests/*.gd; do
+            # Only standalone SceneTree suites are executable scripts.
+            if grep -q '^extends SceneTree' "$test"; then
+              timeout 120s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
+              ! grep -Eq 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/surf-suite.log" || exit 1
+            fi
+          done
+          mkdir -p .build/web
+          godot --headless --export-release Web .build/web/index.html 2>&1 | tee "$RUNNER_TEMP/surf-export.log"
+          ! grep -Eq 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/surf-export.log" || exit 1
+          for suffix in html js wasm pck audio.worklet.js audio.position.worklet.js; do test -s ".build/web/index.$suffix"; done
+          test "$(od -An -tx1 -N4 .build/web/index.wasm | tr -d ' \n')" = 0061736d
+          test "$(head -c4 .build/web/index.pck)" = GDPC
+          printf '{"source_sha":"%s","godot":"%s","renderer":"gl_compatibility","threads":false}\n' "$SOURCE_SHA" "$(godot --version)" > .build/web/build-info.json
+          touch .build/web/.nojekyll
+      - name: Probar el canvas y el audio por HTTP local en Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/surf-qa"
+          py="$RUNNER_TEMP/surf-qa/bin"
+          "$py/pip" --disable-pip-version-check install 'playwright==1.62.0' 'Pillow==13.0.0'
+          if command -v google-chrome >/dev/null; then
+            "$py/python" tests/qa_web.py .build/web .build/evidence --chromium "$(command -v google-chrome)" --software-gl
+          else
+            "$py/playwright" install chromium --only-shell
+            "$py/python" tests/qa_web.py .build/web .build/evidence --software-gl
+          fi
+      - name: Guardar capturas y métricas de software para la revisión
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mar-de-fondo-qa-${{ env.SOURCE_SHA }}
+          path: .build/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Subir paquete para revisión (no despliega)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mar-de-fondo-web-${{ env.SOURCE_SHA }}
+          path: .build/web/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

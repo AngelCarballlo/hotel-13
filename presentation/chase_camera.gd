@@ -1,0 +1,242 @@
+extends Camera3D
+## World-up chase rig; reads the rider's trajectory and the shared field, never writes either.
+## reset_chase() is for teleports. Ordinary state changes only move the spring goals.
+
+var _yaw := 0.0
+var _spring_speed := Vector3.ZERO
+var _last_target := Vector3.ZERO
+var _focus_speed := Vector3.ZERO
+var _focus := Vector3.ZERO
+var _tube := 0.0
+var _wall := Vector3.UP
+var _bank_side := 0.0
+var _initialised := false
+var _height_sampler: Callable
+var _shell_sampler: Callable
+var _body := Vector3.ZERO
+var _has_body := false
+var _avoid_mix := 0.0
+var _avoid_hold := 0.0
+var _free_eye := Vector3.ZERO
+var _contour := Vector3.RIGHT
+
+
+func _ready() -> void:
+	near = 0.055
+	far = 1400.0
+	keep_aspect = Camera3D.KEEP_HEIGHT
+	top_level = true
+
+func set_wave_context(tube: float, surface_normal: Vector3) -> void:
+	_tube = clampf(tube,0.0,1.0)
+	_wall = surface_normal
+
+## Optional surface-floor probe. The game supplies its *existing* world function, including epoch.
+func set_surface_height(sampler: Callable) -> void:
+	_height_sampler = sampler
+
+## World-space points, sphere radius and prediction seconds against the *same* moving shell as the rider.
+func set_shell_probe(sampler: Callable) -> void:
+	_shell_sampler = sampler
+
+func set_rider_anchor(centre: Vector3) -> void:
+	_body = centre
+	_has_body = true
+
+func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, state: StringName = &"walk") -> void:
+	var direction := _flat(heading)
+	if direction.is_zero_approx():
+		direction = Vector3.FORWARD
+	_yaw = atan2(-direction.x,-direction.z)
+	_bank_side = 0.0
+	_avoid_mix = 0.0
+	_avoid_hold=0.0
+	_last_target = target_position
+	_spring_speed = Vector3.ZERO
+	_focus_speed = Vector3.ZERO
+	var shot := _composition(target_position,direction,Vector3.ZERO,state,0.0)
+	global_position = shot[0]
+	_free_eye=global_position
+	_focus = shot[1]
+	fov = shot[2]
+	_initialised = true
+	_point_at_focus()
+
+func advance(delta: float, target_position: Vector3, velocity: Vector3, state: StringName, heading: Vector3) -> void:
+	if not _initialised or global_position.distance_squared_to(target_position) > 324.0:
+		reset_chase(target_position,heading,state)
+	if delta <= 0.0:
+		return
+	var dt := minf(delta,0.1)
+	var speed := Vector2(velocity.x,velocity.z).length()
+	var direction := _flat(heading)
+	var travel := _flat(velocity)
+	if direction.is_zero_approx():
+		direction = travel if not travel.is_zero_approx() else Vector3(-sin(_yaw),0,-cos(_yaw))
+	# Sliding never rotates the lens through the surfer or flips a camera on a cutback.
+	if not travel.is_zero_approx() and direction.dot(travel) > -0.15:
+		direction = direction.lerp(travel,smoothstep(1.0,8.0,speed)*0.34).normalized()
+	var goal_yaw := atan2(-direction.x,-direction.z)
+	var difference := angle_difference(_yaw,goal_yaw)
+	var yaw_step := difference * (1.0-exp(-3.8*dt))
+	_yaw += clampf(yaw_step,-1.82*dt,1.82*dt)
+	var forward := Vector3(-sin(_yaw),0,-cos(_yaw))
+	var right := forward.cross(Vector3.UP)
+	_bank_side = lerpf(_bank_side,clampf(_wall.dot(right)*1.8,-1,1),1.0-exp(-2.2*dt))
+	var shot := _composition(target_position,forward,velocity,state,speed)
+	var p: Vector3 = shot[0]
+	var aim: Vector3 = shot[1]
+	var pivot: Vector3 = _body if _has_body else target_position+Vector3.UP*.88
+	var track_shell := _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
+	var side_eye := p
+	if track_shell:
+		# A lip can start *at* the rider. Retracting alone would produce a first-person cut.
+		# Evaluate the requested shot ahead of this moment; move around the wave along its contour.
+		var travel_hint := travel if not travel.is_zero_approx() else forward
+		var tangent := Vector3(_wall.z,0,-.25*_wall.x).normalized()
+		# When approaching perpendicular to shore there is no left/right travel signal;
+		# use the positive-X peeling direction until a deliberate alongshore course is established.
+		var along := -1.0 if travel_hint.x < -.46 else 1.0
+		if absf(_wall.z)<.10:
+			tangent = Vector3.RIGHT*along
+		elif tangent.x*along<0:
+			tangent=-tangent
+		if _avoid_mix<.10 or tangent.dot(_contour)>0.0:
+			_contour=tangent
+		side_eye = pivot - _contour*2.18 - Vector3.UP*.16
+		var horizon := .86
+		var look_shift := velocity*horizon
+		look_shift.y=clampf(look_shift.y,-.18,.85)
+		var raised := look_shift + Vector3.UP*.52
+		var danger := _unobstructed(pivot,p,0.0,.22)<.97 or _unobstructed(pivot+look_shift,p+look_shift,horizon,.41)<.97 or _unobstructed(pivot+raised,p+raised,horizon,.33)<.97
+		if danger: _avoid_hold=.72
+		else: _avoid_hold=maxf(0.0,_avoid_hold-dt)
+		var protect := danger or _avoid_hold>0 or _tube>.22
+		var dest := float(protect)
+		var gain := 4.8 if protect else 1.65
+		var goal := lerpf(_avoid_mix,dest,1.0-exp(-gain*dt))
+		_avoid_mix=move_toward(_avoid_mix,goal,2.1*dt)
+		aim = aim.lerp(pivot+_contour*.48,_avoid_mix*.92)
+	else:
+		_avoid_mix=0.0
+		_avoid_hold=0.0
+	# Analytic critical damping with independent vertical inertia filters short chop.
+	# Carry most horizontal travel, then damp the relative error. A stationary-target
+	# spring alone accumulates metres of lag in a fast, narrow barrel.
+	var shift := target_position-_last_target
+	_last_target = target_position
+	var carried := Vector3(shift.x*.84,shift.y*.23,shift.z*.84)
+	var baseline := _free_eye+carried
+	_focus += Vector3(shift.x*.90,shift.y*.38,shift.z*.90)
+	var hp := _step_spring(baseline,_spring_speed,p,6.8,dt)
+	var vp := _step_spring(baseline,_spring_speed,p,4.7,dt)
+	_free_eye = Vector3(hp[0].x,vp[0].y,hp[0].z)
+	global_position = _free_eye.lerp(side_eye,_avoid_mix)
+	_spring_speed = Vector3(hp[1].x,vp[1].y,hp[1].z)
+	if _height_sampler.is_valid():
+		var floor_y := float(_height_sampler.call(Vector2(global_position.x,global_position.z)))
+		var clearance := lerpf(0.33,0.19,_tube)
+		if global_position.y < floor_y+clearance:
+			global_position.y = floor_y+clearance
+			_spring_speed.y = maxf(_spring_speed.y,0.0)
+	if track_shell:
+		var ratio := _unobstructed(pivot,global_position,0.0,.16)
+		if ratio<.999:
+			var diff := global_position-pivot
+			var possible := pivot.lerp(global_position,ratio)
+			if possible.distance_to(pivot)<1.50:
+				# Prefer a side view that keeps the board legible. Test low/mid alternatives before retracting.
+				var best := possible
+				var score := 19.0
+				for desired in [side_eye,side_eye-Vector3.UP*.39,pivot+diff.rotated(Vector3.UP,-.55),pivot+diff.rotated(Vector3.UP,.55),pivot+diff.rotated(Vector3.UP,-1.05),pivot+diff.rotated(Vector3.UP,1.05)]:
+					var v: Vector3 = desired
+					var rr := _unobstructed(pivot,v,0.0,.16)
+					var choice := pivot.lerp(v,rr)
+					var room := choice.distance_to(pivot)
+					var cost := choice.distance_to(global_position)+5.0*maxf(0,1.85-room)
+					if room>1.0 and cost<score:
+						score=cost
+						best=choice
+				possible = best
+			global_position = possible
+		# Slow release is handled by the spring; correct the eye only, never roll the horizon.
+	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
+	_focus = af[0]
+	_focus_speed = af[1]
+	fov = lerpf(fov,float(shot[2]),1.0-exp(-2.25*dt))
+	_point_at_focus()
+
+## Fraction of the boom visible from the chest. The first sample is near the pivot; the
+## radius expands towards the eye to protect its near plane without treating the rider as a wall.
+func _unobstructed(pivot: Vector3, eye: Vector3, lead: float, margin: float) -> float:
+	var distance := pivot.distance_to(eye)
+	var count := clampi(ceili(distance/.20),4,32)
+	for k in range(1,count+1):
+		var u := float(k)/count
+		var point := pivot.lerp(eye,u)
+		var r := lerpf(.026,margin,sqrt(u))
+		var wet_wall := bool(_shell_sampler.call(point,r,lead))
+		var below := false
+		if _height_sampler.is_valid() and lead<.01:
+			below=point.y<float(_height_sampler.call(Vector2(point.x,point.z)))+.04
+		if wet_wall or below:
+			return maxf(0,u-(1.14/count)-.045/maxf(.1,distance))
+	return 1.0
+
+func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: StringName, speed: float) -> Array:
+	var run := smoothstep(1.5,13.0,speed)
+	var rear := lerpf(3.9,4.65,run)
+	var height := lerpf(1.72,1.96,run)
+	var lead := lerpf(0.66,1.28,run)
+	var focus_height := 0.79
+	var angle := lerpf(48.5,56.5,run)
+	var side := 0.36+_bank_side*0.70
+	if state == &"walk":
+		rear = 3.65
+		height = 1.65
+		focus_height = 0.91
+		lead = 0.47
+		angle = 47.0
+		side = 0.38
+	elif state == &"swim":
+		rear = 3.18
+		height = 1.24
+		focus_height = 0.39
+		lead = 0.50
+		angle = 48.5
+	elif state == &"air":
+		rear += 0.58
+		height += 0.26
+		focus_height += 0.06
+		angle += 1.6
+	elif state == &"wipeout":
+		rear = 3.55
+		height = 1.36
+		focus_height = 0.33
+		angle = 50.0
+	if state == &"surf" or state == &"air":
+		rear = lerpf(rear,2.38,_tube)
+		height = lerpf(height,1.20,_tube)
+		focus_height = lerpf(focus_height,0.78,_tube)
+		lead = lerpf(lead,0.83,_tube)
+		angle = lerpf(angle,51.5,_tube)
+		side = lerpf(side,_bank_side*.31,_tube)
+	var right := forward.cross(Vector3.UP)
+	var camera_pos := target - forward*rear + Vector3.UP*height + right*side
+	var aim := target + forward*lead + Vector3.UP*focus_height + right*(side*0.19)
+	aim.y += clampf(velocity.y*0.037,-0.13,0.17)
+	return [camera_pos,aim,angle]
+
+func _point_at_focus() -> void:
+	var view := _focus-global_position
+	if view.length_squared()>0.01 and absf(view.normalized().y)<0.995:
+		global_basis = Basis.looking_at(view,Vector3.UP)
+
+static func _step_spring(p: Vector3, v: Vector3, goal: Vector3, w: float, dt: float) -> Array[Vector3]:
+	var d := p-goal
+	var j := v+w*d
+	var decay := exp(-w*dt)
+	return [goal+(d+j*dt)*decay,(v-w*j*dt)*decay]
+
+static func _flat(v: Vector3) -> Vector3:
+	return Vector3(v.x,0,v.z).normalized()

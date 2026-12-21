@@ -1,0 +1,8 @@
+# Lúa / Salitre
+
+Lúa (1.74 m) and the Salitre board (2.06 m, 54.6 cm wide) are original to this game. The rider and board have one material each, no texture downloads. Ankle leash: eight instanced segments, one shared material, no individual shadow maps. Geometry is modelled in metres, Y up, nose along –Z.
+
+* `source/build_models.py` is the editable source for the closed lofts, pigment panels, head, live skin weights, resin shape, rocker, deck pad and moulded fins. Python standard library only: run `python3 presentation/source/build_models.py`, then import once with `godot --headless --import`.
+* `surfer_visual.gd` retargets the 19-joint skin using short two-link solves and continuous state blends. Walking carries the board; paddling/navigating without the board, edging, charging, tucking, landing and separating on a fall share the same rig. On steep faces torso and hips counterbalance the deck against world gravity. Foot contacts remain fixed to the board through a charged stance and aerial.
+* `chase_camera.gd` has no wave simulation or input of its own. Send `advance(delta,position,velocity,state,heading)` after the rider moves. It uses a world-up frame, 47° vertical walking FOV, 48.5–56.5° open-water FOV and a closer 51.5° tube view; abrupt reversals have a yaw-rate limit. The `set_surface_height` callback accepts a `Vector2(x,z)` in world metres and returns the floor (not roof) at this epoch. Use `reset_chase` for actual teleports only.
+* Regression: `godot --headless -s tests/camera_contract.gd` after import. Asset poses and a software-rendered game frame are not a physical-device performance measurement.

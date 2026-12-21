@@ -1,0 +1,250 @@
+extends Node3D
+## Lúa & Salitre. Pure presentation: the controller owns the moving surface, heading and bank.
+## All joint goals are in the rider's board coordinates (+Y up, -Z nose). No physics is fed back.
+const RIDER_MODEL := preload("res://presentation/lua.glb")
+const BOARD_MODEL := preload("res://presentation/salitre.glb")
+
+var _skeleton: Skeleton3D
+var _board: Node3D
+var _leash: MultiMesh
+var _bones := {}
+var _bind := PackedVector3Array()
+var _walk := 1.0
+var _prone := 0.0
+var _air := 0.0
+var _wipe := 0.0
+var _charge := 0.0
+var _turn := 0.0
+var _phase := 0.0
+var _breath := 0.0
+var _paddling := true
+var _landing := 0.0
+var _wipe_progress := 0.0
+var _first := true
+var _rear_ankle := Vector3.ZERO
+
+func _ready() -> void:
+	var model := RIDER_MODEL.instantiate()
+	model.name = "Lua"
+	add_child(model)
+	_skeleton = model.find_child("Skeleton3D", true, false)
+	_board = BOARD_MODEL.instantiate()
+	_board.name = "Salitre"
+	add_child(_board)
+	_bind.resize(_skeleton.get_bone_count())
+	for i in _skeleton.get_bone_count():
+		_bones[String(_skeleton.get_bone_name(i))] = i
+		_bind[i] = _skeleton.get_bone_global_rest(i).origin
+	_make_leash()
+	apply_pose(0.0, &"walk", Vector3.ZERO, 0.0, Vector3.UP, 0.0)
+
+## The actual torso centre is available to the camera even on a steep face.
+func camera_anchor_world() -> Vector3:
+	return _skeleton.to_global(_skeleton.get_bone_global_pose(_bones.Chest).origin) if _skeleton else global_position+Vector3.UP*.85
+
+func set_context(paddling: bool, landing_compression: float, wipeout_progress: float) -> void:
+	_paddling = paddling
+	_landing = clampf(landing_compression, 0.0, 1.0)
+	_wipe_progress = clampf(wipeout_progress, 0.0, 1.0)
+
+func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: float, surface_normal: Vector3, steer: float) -> void:
+	if not _skeleton:
+		return
+	var dt := clampf(delta, 0, 0.1)
+	var blend := 1.0 if _first else 1.0-exp(-8.2*dt)
+	_first = false
+	_walk = lerpf(_walk, float(state == &"walk"), blend)
+	_prone = lerpf(_prone, float(state == &"swim" or state == &"paddle"), blend)
+	_air = lerpf(_air, float(state == &"air"), blend)
+	_wipe = lerpf(_wipe, float(state == &"wipeout"), 1.0-exp(-12.0*dt))
+	_charge = lerpf(_charge, clampf(charge,0,1), 1.0-exp(-12.0*dt))
+	_turn = lerpf(_turn, clampf(steer,-1,1), 1.0-exp(-8.0*dt))
+	var speed := Vector2(velocity.x,velocity.z).length()
+	var step := smoothstep(0.06,2.4,speed)
+	var frequency := lerpf(3.35 + minf(speed,3.8)*1.30, 2.8 + minf(speed,3.0)*.89,_prone)
+	_phase = fmod(_phase+dt*frequency,TAU)
+	_breath = fmod(_breath+dt*1.72,TAU)
+	var surf := clampf(1.0-_walk-_prone,0,1)
+	var compression := clampf(.13*smoothstep(3,12,speed) + .05*absf(_turn) + .48*_landing + .80*_charge, 0, 1.18)
+	# A grounded weight shift and slightly asymmetrical stance, not a held A-pose.
+	var body_roll := -.21*_turn + .12*clampf(surface_normal.x,-.75,.75)
+	var world_up_local := (global_basis.orthonormalized().transposed()*Vector3.UP).normalized()
+	var slope := acos(clampf(world_up_local.y,-1.0,1.0))
+	# Keep the torso in the hollow while the rail follows a steep face. The soles still bind to the deck.
+	var balance := smoothstep(.08,.72,slope)*surf*(1.0-_air)*(1.0-_wipe)
+	var righting := Quaternion(Vector3.UP,world_up_local) if world_up_local.y > -.93 else Quaternion.IDENTITY
+	var righting_hips := Quaternion.IDENTITY.slerp(righting,.60*balance)
+	compression += .22*balance
+	var hips := Vector3(.045*_turn, .803 - .283*compression + .008*sin(_breath), .008+.030*compression)
+	hips = righting_hips*hips
+	var hips_walk := Vector3(.024*cos(_phase)*step, .865+.023*absf(cos(_phase))*step, .012)
+	hips = hips.lerp(hips_walk,_walk)
+	hips = hips.lerp(Vector3(.010*cos(_phase),.192+.008*cos(_phase*2),.12),_prone)
+	hips += Vector3(.020,-.102,-.024)*_air
+	var spill := smoothstep(.02,.78,_wipe_progress)
+	hips = hips.lerp(Vector3(.11+.58*spill,.77-.89*spill,.23*spill),_wipe)
+	_skeleton.set_bone_pose_position(_bones.Hips,hips)
+
+	var hiprot := _rot(-.12-.15*compression,-1.27,body_roll*.68)
+	var chestrot := _rot(-.20-.38*compression,-.85-.13*_turn,body_roll)
+	var headrot := _rot(-.06+.10*compression,-.22-.26*_turn,body_roll*.34)
+	hiprot = hiprot.slerp(_rot(-.035+.016*cos(_phase*2)*step,.09*cos(_phase)*step,.023*sin(_phase)*step),_walk)
+	chestrot = chestrot.slerp(_rot(-.058-.025*step,-.08*cos(_phase)*step,0),_walk)
+	headrot = headrot.slerp(_rot(-.02+.015*sin(_breath),-.08+.047*sin(_breath*.8),0),_walk)
+	hiprot = hiprot.slerp(_rot(-1.39,0,.055*cos(_phase)),_prone)
+	chestrot = chestrot.slerp(_rot(-1.18,0,.16*cos(_phase)),_prone)
+	headrot = headrot.slerp(_rot(-.56,.19*sin(_phase),.06*cos(_phase)),_prone)
+	hiprot = hiprot.slerp(_rot(-.42-.73*spill,-.93, .35+1.00*spill),_wipe)
+	chestrot = chestrot.slerp(_rot(-.54-.68*spill,-.63,.40+1.03*spill),_wipe)
+	headrot = headrot.slerp(_rot(-.37-.50*spill,-.24,.48+.83*spill),_wipe)
+	hiprot = righting_hips*hiprot
+	chestrot = Quaternion.IDENTITY.slerp(righting,.86*balance)*chestrot
+	headrot = Quaternion.IDENTITY.slerp(righting,.91*balance)*headrot
+	_joint("Hips",hiprot)
+	_joint("Spine",hiprot.slerp(chestrot,.50))
+	_joint("Chest",chestrot)
+	_joint("Neck",chestrot.slerp(headrot,.52))
+	_joint("Head",headrot)
+
+	# Board lies under the feet only at sea. In the sand it rests under the right arm.
+	var board_pos := Vector3.ZERO.lerp(Vector3(.281,.825,.015),_walk)
+	var board_q := Quaternion.IDENTITY.slerp(_rot(-.05,-.10,1.43),_walk)
+	var wind_pitch := .105 + clampf(velocity.y*.013,-.064,.050)
+	var aerial_q := Quaternion.IDENTITY.slerp(_rot(wind_pitch,.043*_turn,-.055*_turn),_air)
+	board_q = aerial_q*board_q
+	if not _paddling:
+		board_pos += Vector3(.66,0,.98)*_prone
+		board_q = board_q.slerp(_rot(.035,.18,.04),_prone*.75)
+	board_pos = board_pos.lerp(Vector3(-.14*spill,.012,-.30*spill),_wipe)
+	board_q = board_q.slerp(_rot(-.05+.31*spill,.13*spill,-.12-.50*spill),_wipe)
+	_board.position = board_pos
+	_board.quaternion = board_q
+
+	for side in [-1,1]:
+		var suffix := "L" if side < 0 else "R"
+		var sg := float(side)
+		var cyc := _phase + (0.0 if side < 0 else PI)
+		var stride := sin(cyc)
+		# A real two-link solution keeps both soles on their fixed marks, including full load.
+		var foot := Vector3(.025 + .052*sg,.112,.370*sg)
+		var foot_q := _rot(.025,-.72 if side<0 else -1.31, .035*sg)
+		var walkfoot := Vector3(.110*sg,.091+maxf(0.0,cos(cyc))*.145*step,.018-.302*stride*step)
+		foot = foot.lerp(walkfoot,_walk)
+		foot_q = foot_q.slerp(_rot(.37*sin(cyc+.47)*step, -.032*sg, .025*sg),_walk)
+		foot = foot.lerp(Vector3(sg*.118,.112+.055*sin(cyc),.87+.04*cos(cyc)),_prone)
+		foot_q = foot_q.slerp(_rot(-1.36+.17*sin(cyc),0,0),_prone)
+		foot = aerial_q*foot
+		foot_q = aerial_q*foot_q
+		foot = foot.lerp(hips+Vector3(-.36-.10*sg,-.28+.18*sg,.24*sg),_wipe)
+		var knee := Vector3(.78,0,-.17+sg*.21).lerp(Vector3(sg*.08,.05,-1),_walk)
+		knee = knee.lerp(Vector3(.18*sg,-1,.12),_prone)
+		knee = knee.lerp(Vector3(.6,.4,-1),_wipe)
+		_two_link("UpperLeg"+suffix,"Shin"+suffix,"Foot"+suffix,foot,knee)
+		_joint("Foot"+suffix,foot_q)
+		if side>0:
+			_rear_ankle = _skeleton.get_bone_global_pose(_bones.FootR).origin
+
+		# The shoulders twist independently. Stroke reaches, catches, pulls and recovers.
+		var shrug := .05*surf + .15*_prone*cos(cyc)
+		_joint("Collar"+suffix, chestrot*_rot(-.04*_charge,0,sg*shrug))
+		var shoulder := _skeleton.get_bone_global_pose(_bones["UpperArm"+suffix]).origin
+		var rhythm := .016*sin(_breath+sg*1.3)
+		var reach := Vector3(.10 if side<0 else -.055,(-.145 if side<0 else -.267)+rhythm+sg*_turn*.115,(.415-.040*compression)*sg)
+		reach.x += .13*_turn
+		var wrist := shoulder + Quaternion.IDENTITY.slerp(righting,.70*balance)*reach
+		var elbow := Vector3(-.57,.14,-.27) if side<0 else Vector3(-.22,-.52,.62)
+		var walkw := Vector3(.205*sg,.905-.033*step, .028+.226*stride*step)
+		if side>0:
+			walkw = Vector3(.279,.650,.073+.022*stride*step)
+		wrist = wrist.lerp(walkw,_walk)
+		elbow = elbow.lerp(Vector3(.40*sg,-.20,.95),_walk)
+		var p := cyc
+		var recover := maxf(0.0,sin(p))
+		var stroke_amp := 1.0 if _paddling else .88
+		var paddlew := Vector3(sg*(.265+.139*recover),.102+.342*recover,-.33-.405*cos(p)*stroke_amp)
+		wrist = wrist.lerp(paddlew,_prone)
+		elbow = elbow.lerp(Vector3(.56*sg,.22+.95*recover,.03),_prone)
+		wrist += Vector3(-.15*sg, -.105, -.08*sg)*_air
+		wrist = wrist.lerp(hips+Vector3(.32*sg,.25+.2*sg,-.43*sg),_wipe)
+		elbow = elbow.lerp(Vector3(.75*sg,.4,-.14),_wipe)
+		_two_link("UpperArm"+suffix,"ForeArm"+suffix,"Hand"+suffix,wrist,elbow)
+		var parent_q := _rotation_of(_bones["ForeArm"+suffix])
+		_joint("Hand"+suffix,parent_q*_rot(.16-.25*_prone,-.12*sg,.07*sg))
+	_update_leash()
+
+func _two_link(a: String, b: String, c: String, requested: Vector3, pole_direction: Vector3) -> void:
+	var ai: int = _bones[a]
+	var bi: int = _bones[b]
+	var ci: int = _bones[c]
+	var start := _skeleton.get_bone_global_pose(ai).origin
+	var av := _bind[bi]-_bind[ai]
+	var bv := _bind[ci]-_bind[bi]
+	var l1 := av.length()
+	var l2 := bv.length()
+	var ray := requested-start
+	if ray.length_squared()<.00001:
+		return
+	var aim := ray.normalized()
+	var d := clampf(ray.length(),absf(l1-l2)+.001,l1+l2-.0004)
+	var cp := (l1*l1-l2*l2+d*d)/(2.0*d)
+	var pole := pole_direction-aim*pole_direction.dot(aim)
+	if pole.length_squared()<.0001:
+		pole = aim.cross(Vector3.RIGHT if absf(aim.x)<.8 else Vector3.FORWARD)
+	var mid := start+aim*cp+pole.normalized()*sqrt(maxf(0.0,l1*l1-cp*cp))
+	var p := _rotation_of(_skeleton.get_bone_parent(ai))
+	var upper := Quaternion((p*av).normalized(),(mid-start).normalized())*p
+	_joint_index(ai,upper)
+	var lower := Quaternion((upper*bv).normalized(),(start+aim*d-mid).normalized())*upper
+	_joint_index(bi,lower)
+
+func _joint(n: String, q: Quaternion) -> void:
+	_joint_index(_bones[n],q)
+
+func _joint_index(idx: int, q: Quaternion) -> void:
+	var parent := _skeleton.get_bone_parent(idx)
+	_skeleton.set_bone_pose_rotation(idx, (_rotation_of(parent).inverse()*q).normalized())
+
+func _rotation_of(idx: int) -> Quaternion:
+	return _skeleton.get_bone_global_pose(idx).basis.get_rotation_quaternion() if idx>=0 else Quaternion.IDENTITY
+
+static func _rot(pitch: float, yaw: float, roll: float) -> Quaternion:
+	return Basis.from_euler(Vector3(pitch,yaw,roll)).get_rotation_quaternion()
+
+func _make_leash() -> void:
+	var segment := CylinderMesh.new()
+	segment.radial_segments = 5
+	segment.rings = 0
+	segment.top_radius = .004
+	segment.bottom_radius = .004
+	segment.height = 1.0
+	var rubber := StandardMaterial3D.new()
+	rubber.albedo_color = Color("#3d4036")
+	rubber.roughness = .85
+	segment.material = rubber
+	_leash = MultiMesh.new()
+	_leash.transform_format = MultiMesh.TRANSFORM_3D
+	_leash.mesh = segment
+	_leash.instance_count = 8
+	var leash_instance := MultiMeshInstance3D.new()
+	leash_instance.name = "Rail leash"
+	leash_instance.multimesh = _leash
+	leash_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(leash_instance)
+
+func _update_leash() -> void:
+	var start := _board.transform*Vector3(.087,.057,.839)
+	var finish := _rear_ankle+Vector3(.023,.024,.016)
+	finish = finish.lerp(_board.transform*Vector3(.14,.059,.40),_walk)
+	var bow := Vector3(.19, -.04, .20).lerp(_board.basis*Vector3(.09,.022,.13),_walk)
+	var prev := start
+	for i in 8:
+		var t := float(i+1)/8.0
+		var next := start.lerp(finish,t)+bow*sin(PI*t)
+		var d := next-prev
+		if d.length_squared()<.0000001:
+			d = Vector3.UP*.0005
+		var y := d.normalized()
+		var right := y.cross(Vector3.FORWARD if absf(y.z)<.88 else Vector3.RIGHT).normalized()
+		var basis_segment := Basis(right,y*d.length(),right.cross(y))
+		_leash.set_instance_transform(i,Transform3D(basis_segment,(prev+next)*.5))
+		prev = next
