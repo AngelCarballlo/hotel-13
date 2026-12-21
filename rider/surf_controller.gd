@@ -72,6 +72,7 @@ var _lip_speed := 0.0
 var _physical_impact_speed := 0.0
 var _physical_ground_relative := Vector3.ZERO
 var _ground: Callable
+var _pump_load := 0.0
 var _gesture := Gesture.new()
 var _enabled := true
 var _camera_forward := Vector3.FORWARD
@@ -564,7 +565,16 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			turn *= 1.0 + 0.45 * cutback
 			turn = clampf(turn,-2.75,2.75)
 			force += across*(HULL_MASS*body_speed*turn*bite*wave_energy)
-		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy)
+		var slope_strength := smoothstep(0.08,0.40,_flat(bulk_normal).length())
+		var downhill_axis := _flat(bulk_normal).normalized()
+		var descent := smoothstep(0.05,0.75,heading.dot(downhill_axis))
+		var ascent := smoothstep(0.05,0.65,-heading.dot(downhill_axis))
+		var active_carve := smoothstep(0.12,0.65,_gesture.steering.length())
+		var pump_contact := physical_planing * slope_strength * smoothstep(0.10,0.55,wave_energy)
+		_pump_load = clampf(_pump_load + dt * (descent * active_carve * pump_contact * 2.4 - 0.65),0.0,1.0)
+		var release := minf(_pump_load,dt * 2.8 * ascent * active_carve * pump_contact)
+		_pump_load -= release
+		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy) + 360.0 * release / maxf(dt,0.001)
 		force += heading * (pump_power / maxf(2.4,body_speed))
 		if _extension > 0.0:
 			# Push against the loaded face over a finite extension stroke.
