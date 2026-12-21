@@ -2,22 +2,30 @@ name: Web startup investigation
 on: [pull_request]
 permissions:
   contents: read
-  actions: read
 jobs:
   diagnose:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/cache@v4
+        id: godot
         with:
-          name: mar-de-fondo-web-904d86bbd21cfeec083e0b72a8894df26272396c
-          path: .build/web
-          run-id: 50859042485
-          github-token: ${{ github.token }}
-      - run: |
+          path: |
+            ~/.local/share/godot/export_templates/4.8.stable/
+            ~/.local/bin/godot
+          key: godot-standard-linux-4.8-stable-vanilla-web-v1
+      - name: Require cached Godot
+        run: test -x ~/.local/bin/godot
+      - name: Build web
+        run: |
+          mkdir -p .build/web
+          ~/.local/bin/godot --headless --import
+          ~/.local/bin/godot --headless --export-release Web .build/web/index.html
+      - name: Diagnose web
+        run: |
           python3 -m pip install --break-system-packages playwright==1.62.0 Pillow==13.0.0
           python3 tests/qa_web.py .build/web .build/evidence --chromium "$(command -v google-chrome)" --software-gl
       - uses: actions/upload-artifact@v4
