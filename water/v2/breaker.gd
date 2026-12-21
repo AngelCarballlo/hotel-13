@@ -66,6 +66,10 @@ var _period := 8.0
 var _spacing := 1.0
 var _time := 0.0
 var _sections: Array[Section] = []
+var defer_draw := false
+var _first_draw_row := 0
+var _last_draw_row := -1
+var _mesh_pending := false
 var _crest_mesh := ArrayMesh.new()
 var _renderer := MeshInstance3D.new()
 var _v := PackedVector3Array()
@@ -173,11 +177,19 @@ func advance(dt:float, t:float) -> void:
 			var lost:=loss_per_metre*_spacing*dt
 			if lost>.015: breaking_sample.emit(s.outer[PARTS],s.velocities[PARTS],lost)
 
-	_renderer.visible=high_row>=0
-	if high_row>=0:
+	_first_draw_row=low_row
+	_last_draw_row=high_row
+	_mesh_pending=true
+	if not defer_draw: present_mesh()
+
+func present_mesh() -> void:
+	if not _mesh_pending: return
+	_mesh_pending=false
+	_renderer.visible=_last_draw_row>=0
+	if _last_draw_row>=0:
 		# Keep one collapsing neighbour per side. Inactive rows elsewhere carry
 		# no triangles and are neither uploaded nor shaded.
-		_write_mesh(maxi(0,low_row-1),mini(_sections.size()-1,high_row+1))
+		_write_mesh(maxi(0,_first_draw_row-1),mini(_sections.size()-1,_last_draw_row+1))
 	elif _crest_mesh.get_surface_count()>0:
 		_crest_mesh.clear_surfaces()
 

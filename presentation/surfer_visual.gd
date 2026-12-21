@@ -74,7 +74,8 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var world_up_local := (global_basis.orthonormalized().transposed()*Vector3.UP).normalized()
 	var slope := acos(clampf(world_up_local.y,-1.0,1.0))
 	# Keep the torso in the hollow while the rail follows a steep face. The soles still bind to the deck.
-	var balance := smoothstep(.08,.72,slope)*surf*(1.0-_air)*(1.0-_wipe)
+	var rail_stance := surf * (1.0-_air) * (1.0-_wipe)
+	var balance := smoothstep(.08,.72,slope)*rail_stance
 	var righting := Quaternion(Vector3.UP,world_up_local) if world_up_local.y > -.93 else Quaternion.IDENTITY
 	var righting_hips := Quaternion.IDENTITY.slerp(righting,.60*balance)
 	compression += .22*balance
@@ -139,7 +140,11 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		foot = aerial_q*foot
 		foot_q = aerial_q*foot_q
 		foot = foot.lerp(hips+Vector3(-.36-.10*sg,-.28+.18*sg,.24*sg),_wipe)
-		var knee := Vector3(.78,0,-.17+sg*.21).lerp(Vector3(sg*.08,.05,-1),_walk)
+		var old_knee := Vector3(.78,0,-.17+sg*.21)
+		# Lead knee follows the nose; rear knee opens towards the tail. Turning
+		# the legs in exactly one plane made both shins read as one at chase distance.
+		var carving_knee := Vector3(1.0,.03,-.64) if side<0 else Vector3(.33,.06,.85)
+		var knee := old_knee.lerp(carving_knee,rail_stance).lerp(Vector3(sg*.08,.05,-1),_walk)
 		knee = knee.lerp(Vector3(.18*sg,-1,.12),_prone)
 		knee = knee.lerp(Vector3(.6,.4,-1),_wipe)
 		_two_link("UpperLeg"+suffix,"Shin"+suffix,"Foot"+suffix,foot,knee)
@@ -153,9 +158,17 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var shoulder := _skeleton.get_bone_global_pose(_bones["UpperArm"+suffix]).origin
 		var rhythm := .016*sin(_breath+sg*1.3)
 		var reach := Vector3(.10 if side<0 else -.055,(-.145 if side<0 else -.267)+rhythm+sg*_turn*.115,(.415-.040*compression)*sg)
+		# Point the forward hand down the line; the trailing hand counterweights
+		# across the rail. Wrists receive the lean slightly before elbows lock.
+		var carving_reach := Vector3(.28,-.078+rhythm,-.34) if side<0 else Vector3(-.25,-.23+rhythm,.30)
+		carving_reach += Vector3(.08,-.09,.025*sg)*_charge
+		carving_reach.y += sg*_turn*.13
+		reach = reach.lerp(carving_reach,rail_stance)
 		reach.x += .13*_turn
 		var wrist := shoulder + Quaternion.IDENTITY.slerp(righting,.70*balance)*reach
 		var elbow := Vector3(-.57,.14,-.27) if side<0 else Vector3(-.22,-.52,.62)
+		var surf_elbow := Vector3(-.43,-.29,-.47) if side<0 else Vector3(-.43,-.08,.72)
+		elbow = elbow.lerp(surf_elbow,rail_stance)
 		var walkw := Vector3(.205*sg,.905-.033*step, .028+.226*stride*step)
 		if side>0:
 			walkw = Vector3(.279,.650,.073+.022*stride*step)
