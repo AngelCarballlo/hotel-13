@@ -9,6 +9,7 @@ const PREFS := "user://surf_settings.cfg"
 const PEARL := Color("ebf2e7")
 const FOAM := Color("bad3c5")
 const INK := Color("123239")
+const SEA_LOCK_REASON := "Cambia el oleaje desde la arena seca."
 
 class PauseButton extends Button:
 	func _draw() -> void:
@@ -26,9 +27,16 @@ var panel := PanelContainer.new()
 var home := VBoxContainer.new()
 var settings := VBoxContainer.new()
 var heading := Label.new()
+var _eyebrow := Label.new()
+var _panel_style: StyleBoxFlat
 var mute_button: Button
 var graphics_button: Button
 var fps_button: Button
+var sea_button: Button
+var sea_hint := Label.new()
+var read_sea: Callable
+var can_change_sea: Callable
+var request_sea: Callable
 var touch_owner: Button
 var touch_id := -1
 var muted := false
@@ -64,24 +72,20 @@ func _ready() -> void:
 	var center := CenterContainer.new()
 	shade.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var paper := box(Color(0.055, 0.143, 0.155, 0.95), 14)
-	paper.set_border_width_all(1)
-	paper.border_color = Color(0.72, 0.85, 0.80, 0.24)
-	paper.content_margin_left = 20
-	paper.content_margin_right = 20
-	paper.content_margin_top = 15
-	paper.content_margin_bottom = 15
-	panel.add_theme_stylebox_override("panel", paper)
+	_panel_style = box(Color(0.055, 0.143, 0.155, 0.95), 14)
+	_panel_style.set_border_width_all(1)
+	_panel_style.border_color = Color(0.72, 0.85, 0.80, 0.24)
+	_panel_style.content_margin_left = 20
+	_panel_style.content_margin_right = 20
+	panel.add_theme_stylebox_override("panel", _panel_style)
 	center.add_child(panel)
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 4)
 	panel.add_child(stack)
-	var eyebrow := Label.new()
-	eyebrow.text = "GHERKIN GAMES     /     SESIÓN LIBRE"
-	eyebrow.add_theme_color_override("font_color", FOAM)
-	eyebrow.add_theme_font_size_override("font_size", 10)
-	stack.add_child(eyebrow)
-	heading.add_theme_font_size_override("font_size", 27)
+	_eyebrow.text = "GHERKIN GAMES     /     SESIÓN LIBRE"
+	_eyebrow.add_theme_color_override("font_color", FOAM)
+	_eyebrow.add_theme_font_size_override("font_size", 10)
+	stack.add_child(_eyebrow)
 	heading.add_theme_color_override("font_color", PEARL)
 	stack.add_child(heading)
 	stack.add_child(home)
@@ -92,6 +96,16 @@ func _ready() -> void:
 	mute_button = add_action(settings, "Mute", "", _toggle_audio)
 	fps_button = add_action(settings, "Cap", "", _toggle_cap)
 	graphics_button = add_action(settings, "Resolution", "", _toggle_graphics)
+	sea_button = add_action(settings, "SeaConditions", "", _toggle_sea)
+	sea_button.add_theme_stylebox_override("disabled", box(Color("1d363b"), 6))
+	sea_button.add_theme_color_override("font_disabled_color", FOAM)
+	sea_hint.name = "DrySandNotice"
+	sea_hint.text = SEA_LOCK_REASON
+	sea_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sea_hint.add_theme_color_override("font_color", FOAM)
+	sea_hint.add_theme_font_size_override("font_size", 12)
+	sea_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	settings.add_child(sea_hint)
 	add_action(settings, "Back", "Volver", func(): show_settings(false), true)
 	var prefs := ConfigFile.new()
 	if prefs.load(preference_file) == OK:
@@ -159,8 +173,44 @@ func _layout() -> void:
 	pause_button.size = Vector2(48, 48)
 	pause_button.position = Vector2(host.size.x - safe.x - 56, safe.y + 6)
 	panel.custom_minimum_size.x = minf(305.0, maxf(180, host.size.x - 28))
+	# Short landscape: save decoration and gaps rather than reducing the 44px touch targets.
+	var compact := host.size.y < 360.0
+	_eyebrow.visible = not compact
+	heading.add_theme_font_size_override("font_size", 23 if compact else 27)
+	settings.add_theme_constant_override("separation", 2 if compact else 4)
+	_panel_style.content_margin_top = 8 if compact else 15
+	_panel_style.content_margin_bottom = _panel_style.content_margin_top
+
+func set_sea_controls(current: Callable, available: Callable, apply: Callable) -> void:
+	read_sea = current
+	can_change_sea = available
+	request_sea = apply
+	_refresh_sea()
+
+func _toggle_sea() -> void:
+	request_sea.call(_other_sea(read_sea.call()))
+	_refresh_sea()
+
+func _refresh_sea() -> void:
+	if not is_instance_valid(sea_button): return
+	var connected := read_sea.is_valid() and can_change_sea.is_valid() and request_sea.is_valid()
+	sea_button.visible = connected
+	sea_hint.hide()
+	if not connected: return
+	var current: StringName = read_sea.call()
+	sea_button.text = "Oleaje: %s" % _sea_label(current)
+	sea_button.disabled = not bool(can_change_sea.call())
+	sea_hint.visible = sea_button.disabled
+	sea_button.accessibility_description = SEA_LOCK_REASON if sea_button.disabled else "Cambia a %s." % _sea_label(_other_sea(current))
+
+static func _sea_label(preset: StringName) -> String:
+	return "Mar suave" if preset == &"calm" else "Serie viva"
+
+static func _other_sea(preset: StringName) -> StringName:
+	return &"live" if preset == &"calm" else &"calm"
 
 func show_settings(value: bool) -> void:
+	_refresh_sea()
 	home.visible = not value
 	settings.visible = value
 	heading.text = "Ajustes" if value else "Mar de Fondo"
