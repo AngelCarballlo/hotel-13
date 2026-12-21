@@ -333,13 +333,13 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	var flow: Vector3 = _field.sample_velocity(position.x, position.z, t)
 	var effort := intent.length()
 	paddling = effort > 0.12
-	_turn(intent, 3.0, 7.0, dt)
+	_turn(intent, 4.5, 10.0, dt)
 	# A thumb moving about half its travel already establishes a useful
 	# paddle cadence. Keep the centre dead zone, light trim and full reach;
 	# a small deliberate shoulder turn should not brake the swimmer to zero.
 	var stroke := intent * (2.12 - 1.12 * effort) if _physical_sampler.is_valid() else intent
 	var target := stroke * 3.30 + _flat(flow).limit_length(2.5) * 0.24
-	var horizontal := _flat(velocity).move_toward(target, (3.4 if paddling else 1.0) * dt)
+	var horizontal := _flat(velocity).move_toward(target, (5.2 if paddling else 1.0) * dt)
 	if _physical_sampler.is_valid():
 		# The board still floats while prone. A collapsing sheet can shove
 		# the paddler back without forcing them to stand on the foam.
@@ -355,7 +355,7 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	# Sets on this beach travel towards +Z. Paddling nose-first through a
 	# set is not a request to stand up. Wait for a turn towards the shoulder;
 	# use the actual board heading, not a single new drag sample.
-	var lining_up := not _physical_sampler.is_valid() or heading.z > -0.70
+	var lining_up := not _physical_sampler.is_valid() or (heading.z > 0.30 and horizontal.z > 0.65 and intent.z > 0.12)
 	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
 		if _physical_sampler.is_valid() and not _standing_clear(t): return
 		_state(&"surf")
