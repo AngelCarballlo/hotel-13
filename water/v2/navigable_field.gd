@@ -9,10 +9,27 @@ const N_EPS := 0.35
 var coastal := Coast.new()
 var breaker: Object
 var _carry := 0.0
+var _face_cache: Dictionary = {}
+var _cache_epoch := -1
+
+# Exact-coordinate cache, valid only for the committed hydraulic epoch.
+func _face(x: float, z: float) -> Vector4:
+	if _cache_epoch != coastal.tick:
+		_face_cache.clear()
+		_cache_epoch = coastal.tick
+	var key := Vector2(x,z)
+	if _face_cache.has(key):
+		return _face_cache[key]
+	var value := coastal.face_at(x,z)
+	if _face_cache.size() < 2048:
+		_face_cache[key] = value
+	return value
 
 
 func reset(compact := false) -> bool:
 	_carry = 0.0
+	_face_cache.clear()
+	_cache_epoch = -1
 	return coastal.reset(compact)
 
 
@@ -41,7 +58,7 @@ func time() -> float:
 
 
 func sample_height(x: float, z: float, _t: float) -> float:
-	return coastal.face_at(x,z).x
+	return _face(x,z).x
 
 
 func sample_normal(x: float, z: float, t: float) -> Vector3:
@@ -51,17 +68,17 @@ func sample_normal(x: float, z: float, t: float) -> Vector3:
 
 
 func sample_velocity(x: float, z: float, _t: float) -> Vector3:
-	var face := coastal.face_at(x,z)
+	var face := _face(x,z)
 	if face.z < 0.03:
 		return Vector3.ZERO
 	var previous := coastal.previous_face(x,z)
-	var spatial := (coastal.face_at(x,z+N_EPS).x-coastal.face_at(x,z-N_EPS).x)/(2.0*N_EPS)
+	var spatial := (_face(x,z+N_EPS).x-_face(x,z-N_EPS).x)/(2.0*N_EPS)
 	var vertical := (face.x-previous.x)/coastal.step_seconds + face.y*spatial
 	return Vector3(0.0,clampf(vertical,-12.0,12.0),face.y)
 
 
 func wave_energy(x: float, z: float, t: float) -> float:
-	var face := coastal.face_at(x,z)
+	var face := _face(x,z)
 	if face.z < 0.30:
 		return 0.0
 	var slope := sample_normal(x,z,t).z
@@ -82,7 +99,7 @@ func shell_contact(p: Vector3, t: float, radius: float) -> bool:
 func fluid_segments(p: Vector3, t: float) -> Array:
 	if is_instance_valid(breaker):
 		return breaker.fluid_segments(p,t)
-	var bulk := coastal.face_at(p.x,p.z)
+	var bulk := _face(p.x,p.z)
 	if bulk.z <= 0.00005:
 		return []
 	return [{"is_bulk":true,"bottom_y":bulk.w,"top_y":bulk.x,"normal":sample_normal(p.x,p.z,t),
