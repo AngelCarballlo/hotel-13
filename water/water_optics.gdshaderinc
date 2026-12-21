@@ -223,6 +223,15 @@ void fragment() {
 		+vec3(1.,.79,.50)*glitter*.79;
 	EMISSION*=1.-shelter*.54;
 
+#ifdef CURL_RIM
+	// The free tip sits in front of the wave face. Let light through only its thin
+	// last arc; depth prepass keeps the opaque remainder occluding the terrain.
+	// Cap its projected width so a grazing view never makes the whole sheet clear.
+	float rim_span=clamp(7.5*fwidth(break_data.b),.000085,.135);
+	float rim=1.-smoothstep(0.,rim_span,1.-break_data.b);
+	ALPHA=1.-rim*(.76+.145*long_ripples.a)*(1.-.20*white);
+#endif
+
 #ifdef TRANSLUCENT_SHOAL
 	// Only the shoal is in the transparent queue. Real seabed and submerged
 	// objects are visible through it; foam remains nearly opaque.
