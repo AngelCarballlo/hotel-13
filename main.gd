@@ -44,7 +44,7 @@ func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
 	# Optional art prototype, never enabled implicitly on mobile.
-	var pixel_art: bool = "--pixel-art" in OS.get_cmdline_user_args() or (OS.has_feature("web") and JavaScriptBridge.eval("new URLSearchParams(location.search).get('pixel') === '1'",true) == true)
+	var pixel_art: bool = false if OS.has_feature("web") else "--pixel-art" in OS.get_cmdline_user_args()
 	print("WORLD_READY_FEATURES compact=",compact)
 	if pixel_art:
 		var window := get_tree().root
