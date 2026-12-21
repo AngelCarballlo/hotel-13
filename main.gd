@@ -32,6 +32,7 @@ var _water_materials: Array[ShaderMaterial] = []
 var _continuity := 0
 var _compact_clock := false
 var _water_draw_pending := false
+var _world_ready := false
 
 
 func get_water_v2() -> RefCounted:
@@ -132,9 +133,13 @@ func _ready() -> void:
 	pause_menu.muted_toggled.connect(sound.set_muted)
 	pause_menu.paused_toggled.connect(func(value:bool) -> void: rider.set_controls_enabled(not value))
 	_apply_world(0.0)
+	_world_ready = true
+	print("WORLD_READY_DONE")
 
 
 func _physics_process(delta:float) -> void:
+	if not _world_ready:
+		return
 	if not step_simulation(delta,_compact_clock):
 		push_error("Coastal solver refused an unsafe step; freezing at the last committed epoch")
 
