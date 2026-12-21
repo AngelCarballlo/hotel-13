@@ -35,6 +35,7 @@ func reset(compact := false) -> bool:
 
 func advance(delta: float) -> bool:
 	if not is_finite(delta) or delta < 0.0:
+		print("INVALID_DELTA: ", delta)
 		return false
 	_carry += minf(delta,0.12)
 	var before := epoch()
