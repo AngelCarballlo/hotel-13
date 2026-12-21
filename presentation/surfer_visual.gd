@@ -116,9 +116,6 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var wind_pitch := .105 + clampf(velocity.y*.013,-.064,.050)
 	var aerial_q := Quaternion.IDENTITY.slerp(_rot(wind_pitch,.043*_turn,-.055*_turn),_air)
 	board_q = aerial_q*board_q
-	if not _paddling:
-		board_pos += Vector3(.66,0,.98)*_prone
-		board_q = board_q.slerp(_rot(.035,.18,.04),_prone*.75)
 	board_pos = board_pos.lerp(Vector3(-.14*spill,.012,-.30*spill),_wipe)
 	board_q = board_q.slerp(_rot(-.05+.31*spill,.13*spill,-.12-.50*spill),_wipe)
 	_board.position = board_pos

@@ -72,6 +72,8 @@ var _lip_speed := 0.0
 var _physical_impact_speed := 0.0
 var _physical_ground_relative := Vector3.ZERO
 var _ground: Callable
+var _pump_load := 0.0
+var _speed_trim := 0.0
 var _gesture := Gesture.new()
 var _enabled := true
 var _camera_forward := Vector3.FORWARD
@@ -215,6 +217,13 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	var continuous_ride := (previous == &"surf" and next == &"air") or (previous == &"air" and next == &"surf")
+	if not continuous_ride:
+		_speed_trim = 0.0
+		_pump_load = 0.0
+	else:
+		_speed_trim *= 0.5
+		_pump_load *= 0.5
 	_extension = 0.0
 	_pearling_exposure = 0.0
 	if next != &"surf" and next != &"air":
@@ -333,13 +342,13 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	var flow: Vector3 = _field.sample_velocity(position.x, position.z, t)
 	var effort := intent.length()
 	paddling = effort > 0.12
-	_turn(intent, 3.0, 7.0, dt)
+	_turn(intent, 4.5, 10.0, dt)
 	# A thumb moving about half its travel already establishes a useful
 	# paddle cadence. Keep the centre dead zone, light trim and full reach;
 	# a small deliberate shoulder turn should not brake the swimmer to zero.
 	var stroke := intent * (2.12 - 1.12 * effort) if _physical_sampler.is_valid() else intent
 	var target := stroke * 3.30 + _flat(flow).limit_length(2.5) * 0.24
-	var horizontal := _flat(velocity).move_toward(target, (3.4 if paddling else 1.0) * dt)
+	var horizontal := _flat(velocity).move_toward(target, (5.2 if paddling else 1.0) * dt)
 	if _physical_sampler.is_valid():
 		# The board still floats while prone. A collapsing sheet can shove
 		# the paddler back without forcing them to stand on the foam.
@@ -355,7 +364,7 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	# Sets on this beach travel towards +Z. Paddling nose-first through a
 	# set is not a request to stand up. Wait for a turn towards the shoulder;
 	# use the actual board heading, not a single new drag sample.
-	var lining_up := not _physical_sampler.is_valid() or heading.z > -0.70
+	var lining_up := not _physical_sampler.is_valid() or (heading.z > 0.30 and horizontal.z > 0.65 and intent.z > 0.12)
 	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
 		if _physical_sampler.is_valid() and not _standing_clear(t): return
 		_state(&"surf")
@@ -547,9 +556,42 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			var across := _right(_physical_ground_relative/body_speed)
 			var bite := smoothstep(1.4,3.8,body_speed)*smoothstep(.05,.4,wet_bulk)
 			var turn := clampf(heading.dot(across)*3.2,-1.65,1.65)
+			# Loaded bottom turn: redirect existing momentum uphill, without throttle.
+			var downhill := _flat(bulk_normal).normalized()
+			var uphill_request := smoothstep(0.05,0.65,-heading.dot(downhill))
+			var descending := smoothstep(0.05,0.75,_physical_ground_relative.normalized().dot(downhill))
+			var carve := uphill_request * descending * smoothstep(0.12,0.42,_flat(bulk_normal).length())
+			turn *= 1.0 + 0.65 * carve
+			# Cutback: a deliberate reversal across the shoulder loads the rail.
+			# Use the lateral component of the face tangent, not a scripted path.
+			var along_face := _right(downhill)
+			var travel_along := _physical_ground_relative.normalized().dot(along_face)
+			var requested_along := heading.dot(along_face)
+			var reversal := smoothstep(0.10,0.65,-travel_along*requested_along)
+			var shoulder := smoothstep(0.08,0.28,_flat(bulk_normal).length())
+			var cutback := reversal * shoulder * smoothstep(2.5,5.0,body_speed)
+			turn *= 1.0 + 0.45 * cutback
+			turn = clampf(turn,-2.75,2.75)
 			force += across*(HULL_MASS*body_speed*turn*bite*wave_energy)
-		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy)
+		var slope_strength := smoothstep(0.08,0.40,_flat(bulk_normal).length())
+		var downhill_axis := _flat(bulk_normal).normalized()
+		var descent := smoothstep(0.05,0.75,heading.dot(downhill_axis))
+		var ascent := smoothstep(0.05,0.65,-heading.dot(downhill_axis))
+		var active_carve := smoothstep(0.12,0.65,_gesture.steering.length())
+		var pump_contact := physical_planing * slope_strength * smoothstep(0.10,0.55,wave_energy)
+		_pump_load = clampf(_pump_load + dt * (descent * active_carve * pump_contact * 2.4 - 0.65),0.0,1.0)
+		var release := minf(_pump_load,dt * 2.8 * ascent * active_carve * pump_contact)
+		_pump_load -= release
+		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy) + 360.0 * release / maxf(dt,0.001)
 		force += heading * (pump_power / maxf(2.4,body_speed))
+		if state == &"surf" and body_speed > 0.5:
+			var trim_contact := smoothstep(0.04,0.30,wet_bulk)
+			var brake := smoothstep(0.15,0.85,-_speed_trim) * (1.0 - 0.65 * landing_compression)
+			# Fine speed adjustment in the barrel avoids stalling under the lip.
+			brake *= lerpf(1.0,0.55,smoothstep(0.10,0.75,tube_amount))
+			force -= _physical_ground_relative * (HULL_MASS * 1.35 * brake * trim_contact)
+			var drive := smoothstep(0.15,0.85,_speed_trim) * physical_planing * smoothstep(0.12,0.60,wave_energy)
+			force += heading * (260.0 * drive / maxf(2.4,body_speed))
 		if _extension > 0.0:
 			# Push against the loaded face over a finite extension stroke.
 			# No flat-water thrust, no extra lift, no steering assistance.
@@ -613,7 +655,16 @@ func _begin_pearling(t: float) -> void:
 
 func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var speed := _flat(velocity).length()
-	_turn(intent, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)), 5.3, dt)
+	var travel_dir := _flat(velocity).normalized() if speed > 1.0 else heading
+	var trim := intent.dot(travel_dir)
+	_speed_trim = lerpf(_speed_trim,trim,1.0-exp(-8.0*dt))
+	# A straight reverse gesture brakes; a diagonal reverse gesture still carves.
+	var steer := intent
+	# Blend steering response inside the barrel, without locking the rider to a lane.
+	var barrel := smoothstep(0.10,0.75,tube_amount)
+	if trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
+		steer = Vector3.ZERO
+	_turn(steer, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel), dt)
 	_integrate_physical_water(dt, t, false)
 	if _resolve_shore(t): return
 	# Only the underlying bulk counts as contact. Hysteresis avoids repeatedly
@@ -632,7 +683,9 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var body_up := Vector3.UP.lerp(surface_normal, 0.22).normalized()
 	var roof_hit: bool = _has_shell and (tube_amount > 0.06 or wave_energy > 0.42) and _field.shell_contact(position + body_up * (1.04 - charge * 0.34), t, 0.14)
 	var lateral := absf(_physical_ground_relative.dot(_right(heading)))
-	var rail_stall := speed > 5.4 and lateral > 4.65 and _flat(surface_normal).length() > 0.51
+	var uphill := -_flat(surface_normal).normalized()
+	var carving := smoothstep(0.1,0.7,heading.dot(uphill)) * smoothstep(0.1,0.6,intent.dot(uphill))
+	var rail_stall := speed > 5.4 and lateral > lerpf(4.65,5.8,carving) and _flat(surface_normal).length() > 0.51
 	_unbalanced_for = _unbalanced_for + dt if (roof_hit or rail_stall) else maxf(0.0, _unbalanced_for - dt * 2.0)
 	if _lip_speed > 3.8 or _unbalanced_for > (0.11 if roof_hit else 0.34):
 		_begin_fall(t, maxf(_lip_speed,maxf(3.0,lateral)),0.0,"lip" if roof_hit or _lip_speed > 3.8 else "rail")
@@ -646,6 +699,8 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 
 func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	_air_for += dt
+	_pump_load = move_toward(_pump_load,0.0,dt*0.8)
+	_speed_trim = move_toward(_speed_trim,0.0,dt*2.0)
 	_turn(intent, 3.65, 8.0, dt)
 	var incident := velocity
 	_integrate_physical_water(dt, t, true)
@@ -666,11 +721,17 @@ func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 		water_entry.emit(point,incident,HULL_MASS*impact,_air_for)
 	var travel := _physical_ground_relative.length()
 	var alignment := 1.0 if travel < 1.5 else _physical_ground_relative.normalized().dot(heading)
-	if impact >= 10.3 or (travel > 2.0 and absf(alignment) < 0.55):
+	var deck_alignment := clampf(_physical_basis().y.dot(surface_normal),0.0,1.0)
+	var clean_angle := smoothstep(0.55,0.95,absf(alignment)) * smoothstep(0.65,0.98,deck_alignment)
+	var impact_limit := lerpf(9.0,11.8,clean_angle)
+	if impact >= impact_limit or (travel > 2.0 and absf(alignment) < 0.45):
 		_begin_fall(t, impact, alignment, "landing")
 		return
-	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "reason": "landing"}
+	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "quality": clean_angle, "reason": "landing"}
 	landing_compression = clampf(impact / 6.0, 0.25, 1.0)
+	# Dissipate residual board rotation on contact, not forward momentum.
+	_pitch_rate *= lerpf(0.65,0.28,clean_angle)
+	_bank_rate *= lerpf(0.65,0.28,clean_angle)
 	_physical_dry_for = 0.0
 	_state(&"surf")
 	landed.emit(impact,true)
@@ -755,10 +816,12 @@ func _take_off(t: float) -> void:
 	var speed := _flat(velocity).length()
 	var up_face := maxf(0.0, -heading.dot(_flat(surface_normal)))
 	var lip := wave_energy * clampf(0.24 + 2.65 * _convexity + 0.85 * up_face, 0.0, 1.18)
-	var upward := 0.95 + _requested_jump * (1.68 + minf(speed * 0.095, 0.90) + lip * 3.35)
-	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * 0.62
+	var approach := smoothstep(0.08,0.65,-_flat(velocity).normalized().dot(_flat(surface_normal).normalized()))
+	var aerial := smoothstep(2.5,7.0,speed) * smoothstep(0.15,0.65,lip) * approach
+	var upward := 0.95 + _requested_jump * (1.68 + minf(speed * 0.095, 0.90) + lip * 3.35 + aerial * 1.65)
+	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * (0.62 + aerial * 0.45)
 	velocity.y = upward + clampf(_support_rate, -1.0, 2.4) * 0.50
-	last_takeoff = {"time": t, "position": position, "speed": speed, "lip": lip, "vertical": velocity.y}
+	last_takeoff = {"time": t, "position": position, "speed": speed, "lip": lip, "aerial": aerial, "vertical": velocity.y}
 	_air_for = 0.0
 	_state(&"air")
 

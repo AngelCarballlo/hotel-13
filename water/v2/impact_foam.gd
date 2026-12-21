@@ -12,6 +12,8 @@ var impacts:Array[Vector3]=[]
 var pixels := PackedByteArray()
 var atlas := Image.new()
 var texture:ImageTexture
+var _pending_dt := 0.0
+var _compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 
 func _init() -> void:
 	pixels.resize(WIDTH*HEIGHT)
@@ -25,7 +27,16 @@ func deposit(p:Vector3,incident:Vector3,spread:float,impulse:float,_flight:float
 		impacts.append(Vector3(horizontal.x,horizontal.y,clampf(spread,.32,1.30)))
 
 func step(dt:float,sea) -> void:
-	if parcels.is_empty(): return
+	if parcels.is_empty():
+		_pending_dt = 0.0
+		return
+	_pending_dt += dt
+	# Foam is cosmetic: keep physics at its original rate, but rasterize
+	# the atlas at 15 Hz on compact devices rather than every physics tick.
+	if _compact and _pending_dt < 1.0 / 15.0 - 0.00001:
+		return
+	dt = _pending_dt
+	_pending_dt = 0.0
 	pixels.fill(0)
 	for i in range(parcels.size()-1,-1,-1):
 		var p := parcels[i]

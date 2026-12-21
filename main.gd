@@ -41,6 +41,15 @@ func get_water_v2() -> RefCounted:
 func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
+	# Optional art prototype, never enabled implicitly on mobile.
+	var pixel_art: bool = "--pixel-art" in OS.get_cmdline_user_args() or (OS.has_feature("web") and JavaScriptBridge.eval("new URLSearchParams(location.search).get('pixel') === '1'",true) == true)
+	if pixel_art:
+		var window := get_tree().root
+		window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		window.content_scale_size = Vector2i(640,360)
+		window.content_scale_factor = 1.0
+		window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_INTEGER
+		window.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	if compact:
 		Engine.physics_ticks_per_second = 30
 		# One step per draw makes a 20 FPS device run the whole game at 2/3 speed.
@@ -60,10 +69,12 @@ func _ready() -> void:
 	sound = AUDIO.new()
 	pause_menu = PAUSE.new()
 	spray = SPRAY.new()
+	spray.pixel_art = pixel_art
 	for kind in [&"surface",&"shore",&"lip"]:
 		_water_materials.append(WATER_MATERIALS.create(kind))
 	for mat in _water_materials:
 		mat.set_shader_parameter("impact_foam",impact_foam.texture)
+		mat.set_shader_parameter("pixel_art",pixel_art)
 	coast.set_bed_sampler(BED.height)
 	water_v2.coastal.plunge = preload("res://water/v2/plunging_wave.gd").new()
 	water_v2.coastal.plunge.origin = sim_time

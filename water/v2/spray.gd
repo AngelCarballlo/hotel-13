@@ -51,6 +51,7 @@ class WetContact:
 	var local_contact := false
 	var weight := 0.0
 
+var pixel_art := false
 var _height_fn: Callable
 var _flow_fn: Callable
 var _particles: Array[Fleck] = []
@@ -121,6 +122,7 @@ func _initialise() -> void:
 func _batch(mesh: PrimitiveMesh, shader: Shader, label: String, count: int) -> MultiMesh:
 	var material := ShaderMaterial.new()
 	material.shader = shader
+	material.set_shader_parameter("pixel_art",pixel_art)
 	mesh.material = material
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D

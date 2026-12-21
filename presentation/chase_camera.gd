@@ -115,7 +115,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 			tangent=-tangent
 		if _avoid_mix<.10 or tangent.dot(_contour)>0.0:
 			_contour=tangent
-		side_eye = pivot - _contour*1.85 - Vector3.UP*.26 + Vector3.BACK*.65
+		side_eye = pivot - _contour*3.05 + Vector3.UP*.65 + Vector3.BACK*1.05
 		var horizon := .86
 		var look_shift := velocity*horizon
 		look_shift.y=clampf(look_shift.y,-.18,.85)
@@ -139,7 +139,8 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	# spring alone accumulates metres of lag in a fast, narrow barrel.
 	var shift := target_position-_last_target
 	_last_target = target_position
-	var carried := Vector3(shift.x*.84,shift.y*.23,shift.z*.84)
+	var carry_horizontal := lerpf(.84,.98,_tube)
+	var carried := Vector3(shift.x*carry_horizontal,shift.y*.23,shift.z*carry_horizontal)
 	var baseline := _free_eye+carried
 	_focus += Vector3(shift.x*.90,shift.y*.38,shift.z*.90)
 	var hp := _step_spring(baseline,_spring_speed,p,6.8,dt)
@@ -158,7 +159,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 		if ratio<.999:
 			var diff := global_position-pivot
 			var possible := pivot.lerp(global_position,ratio)
-			if possible.distance_to(pivot)<1.50:
+			if possible.distance_to(pivot)<1.85:
 				# Prefer a side view that keeps the board legible. Test low/mid alternatives before retracting.
 				var best := possible
 				var score := 19.0
@@ -168,12 +169,12 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 					var choice := pivot.lerp(v,rr)
 					var room := choice.distance_to(pivot)
 					var cost := choice.distance_to(global_position)+5.0*maxf(0,1.85-room)
-					if room>1.0 and cost<score:
+					if room>1.85 and cost<score:
 						score=cost
 						best=choice
 				# When all rays start in water there is no clear boom. Keep a
 				# third-person shot through the splash, never retract into the body.
-				possible = best if best.distance_to(pivot) >= 1.0 else side_eye
+				possible = best if best.distance_to(pivot) >= 1.85 else side_eye
 			global_position = possible
 		# Slow release is handled by the spring; correct the eye only, never roll the horizon.
 	# A lip passing through the chest can obstruct every candidate. A short
@@ -238,11 +239,11 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		focus_height = 0.33
 		angle = 50.0
 	if state == &"surf" or state == &"air":
-		rear = lerpf(rear,2.38,_tube)
-		height = lerpf(height,1.20,_tube)
+		rear = lerpf(rear,3.05,_tube)
+		height = lerpf(height,1.48,_tube)
 		focus_height = lerpf(focus_height,0.78,_tube)
 		lead = lerpf(lead,0.83,_tube)
-		angle = lerpf(angle,51.5,_tube)
+		angle = lerpf(angle,62.0,_tube)
 		side = lerpf(side,_bank_side*.31,_tube)
 	var right := forward.cross(Vector3.UP)
 	var camera_pos := target - forward*rear + Vector3.UP*height + right*side

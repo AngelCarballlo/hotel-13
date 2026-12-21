@@ -27,8 +27,8 @@ func begin(id: int, point: Vector2, viewport_size: Vector2) -> bool:
 	charge = 0.0
 	steering = Vector2.ZERO
 	var short_edge := minf(viewport_size.x, viewport_size.y)
-	_slop = clampf(short_edge * 0.027, 8.0, 24.0)
-	_radius = maxf(short_edge * 0.14, _slop * 4.0)
+	_slop = clampf(short_edge * 0.016, 5.0, 14.0)
+	_radius = maxf(short_edge * 0.095, _slop * 4.0)
 	mode = Mode.PENDING
 	return true
 
@@ -39,7 +39,8 @@ func drag(id: int, point: Vector2) -> void:
 	if mode == Mode.PENDING and pixels > _slop:
 		mode = Mode.STEER
 	if mode == Mode.STEER:
-		steering = _offset.normalized() * clampf(inverse_lerp(_slop, _radius, pixels), 0.0, 1.0)
+		var amount := clampf(inverse_lerp(_slop, _radius, pixels), 0.0, 1.0)
+		steering = _offset.normalized() * sqrt(amount)
 
 func advance(dt: float, may_charge: bool) -> void:
 	if not active(): return
