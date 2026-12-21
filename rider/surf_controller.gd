@@ -364,7 +364,7 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	# Sets on this beach travel towards +Z. Paddling nose-first through a
 	# set is not a request to stand up. Wait for a turn towards the shoulder;
 	# use the actual board heading, not a single new drag sample.
-	var lining_up := not _physical_sampler.is_valid() or (heading.z > 0.30 and horizontal.z > 0.65 and intent.z > 0.12)
+	var lining_up := not _physical_sampler.is_valid() or (heading.z > -0.15 and horizontal.z > -0.35 and intent.z > -0.15)
 	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
 		if _physical_sampler.is_valid() and not _standing_clear(t): return
 		_state(&"surf")
@@ -895,12 +895,20 @@ func _fall(dt: float, t: float) -> void:
 		var candidate: Vector3 = position + offset
 		candidate.y = _field.sample_height(candidate.x, candidate.z, t)
 		if candidate.y - _ground_y(candidate.x, candidate.z) > 0.6 and _field.tube_amount(candidate + Vector3.UP * 0.7, t) < 0.27:
-			if early and _has_shell and _field.shell_contact(candidate + Vector3.UP*0.7,t,0.32): continue
+			if _has_shell and _field.shell_contact(candidate + Vector3.UP*0.7,t,0.32): continue
 			safe = candidate
 			found_clear = true
 			break
 		if _has_safe and position.distance_to(_last_safe) < 8.0: safe = _last_safe
-	if early and not found_clear: return
+	if not found_clear:
+		if early: return
+		if _has_safe:
+			safe = _last_safe
+			safe.y = _field.sample_height(safe.x, safe.z, t)
+		else:
+			_attach_water(dt, t)
+			_state(&"swim")
+			return
 	_regrip = false
 	var drift := _flat(velocity)
 	var recovery_heading := drift.normalized() if drift.length() > 1.0 else heading
