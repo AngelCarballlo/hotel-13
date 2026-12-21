@@ -41,6 +41,14 @@ func get_water_v2() -> RefCounted:
 func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
+	# Optional art prototype, never enabled implicitly on mobile.
+	if "--pixel-art" in OS.get_cmdline_user_args() or (OS.has_feature("web") and JavaScriptBridge.eval("new URLSearchParams(location.search).get('pixel') === '1'",true) == true):
+		var window := get_tree().root
+		window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		window.content_scale_size = Vector2i(640,360)
+		window.content_scale_factor = 1.0
+		window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_INTEGER
+		window.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	if compact:
 		Engine.physics_ticks_per_second = 30
 		# One step per draw makes a 20 FPS device run the whole game at 2/3 speed.
