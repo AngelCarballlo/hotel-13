@@ -38,7 +38,7 @@ var surface_normal := Vector3.UP
 var heading := Vector3.FORWARD
 var charge := 0.0
 var jump_armed: bool:
-	get: return state == &"surf" and _gesture.jump_armed()
+	get: return state == &"surf" and _gesture.jump_armed() and _can_launch()
 var lean := 0.0                 # Positive = rider leans right.
 var steer: float:
 	get: return lean
@@ -94,6 +94,7 @@ var _fall_elapsed := 0.0
 var _regrip := false
 var _extension := 0.0 # Remaining leg extension, never a motor in flat water.
 var _air_for := 0.0
+var _intentional_flight := false
 var _support_y := 0.0
 var _support_rate := 0.0
 var _convexity := 0.0
@@ -240,6 +241,7 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	if next!=&"air": _intentional_flight = false
 	deck_submergence = 0.0
 	_last_step_direction = Vector3.ZERO
 	var continuous_ride := (previous == &"surf" and next == &"air") or (previous == &"air" and next == &"surf")
@@ -475,6 +477,7 @@ func _surf(intent: Vector3, dt: float, t: float) -> void:
 	if _slow_for > 0.75: _state(&"swim")
 
 func _reset_physical_pose() -> void:
+	_intentional_flight = false
 	_physical_pitch = 0.0
 	_physical_bank = 0.0
 	_pitch_rate = 0.0
@@ -542,6 +545,7 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 	_physical_ground_relative = _flat(relative)
 	var body_speed := _physical_ground_relative.length()
 	var wet_bulk := _bulk.depth_weight * 0.25
+
 	# Dynamic lift and fin side force are separate from the solver's real
 	# current-relative drag. Neither adds throttle or a centreline constraint.
 	physical_planing = 0.0
@@ -724,10 +728,28 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 		_state(&"swim")
 
 func _air_physical(intent: Vector3, dt: float, t: float) -> void:
-	_air_for += dt
 	_pump_load = move_toward(_pump_load,0.0,dt*0.8)
 	_speed_trim = move_toward(_speed_trim,0.0,dt*2.0)
 	_turn(intent, 3.65, 8.0, dt)
+	# Only spend extra probe queries approaching the bulk after a deliberate
+	# high aerial. Initial launch and ordinary trim run at their usual step.
+	var steps := 1
+	if _intentional_flight and _air_for>.10 and velocity.y<1.0:
+		var bulk_y:float = _field.sample_height(position.x,position.z,t)
+		if position.y-bulk_y < .64+maxf(0.0,-velocity.y)*dt:
+			steps = 3
+	var sub_dt := dt/steps
+	for i in steps:
+		_air_contact_step(sub_dt,t-dt+sub_dt*(i+1))
+		if state!=&"air":
+			# Spend the rest of the tick under real water forces, not at a
+			# projected surface position. Normal surf resumes the next tick.
+			for j in range(i+1,steps):
+				if state==&"surf": _integrate_physical_water(sub_dt,t-dt+sub_dt*(j+1),false)
+			return
+
+func _air_contact_step(dt:float,t:float) -> void:
+	_air_for += dt
 	var incident := velocity
 	_integrate_physical_water(dt, t, true)
 	if _resolve_shore(t): return
@@ -738,23 +760,41 @@ func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 		_begin_fall(t, maxf(_lip_speed,maxf(2.8,velocity.length() * 0.38)),0.0,"lip")
 		return
 	# A single contact at the nose or a wetted sheet is not a clean landing.
-	if _air_for < 0.085 or _bulk.hit < 2 or _bulk.depth_weight < 0.32: return
+	# Wait for the deeper cap overlap of the actual deck touch on a high jump.
+	var min_bulk := 1.12 if _intentional_flight else .32
+	if _air_for < 0.085 or _bulk.hit < 2 or _bulk.depth_weight < min_bulk: return
 	if _physical_impact_speed < 0.11 and _bulk.depth_weight < 0.92: return
 	var impact := _physical_impact_speed
-	if impact > 0.65:
+	var flow := _bulk.flow_sum/_bulk.depth_weight
+	var tangent := (incident-flow).slide(_raw_normal) if _intentional_flight else _physical_ground_relative
+	var deck := _physical_basis()
+	var forward := -deck.z.slide(_raw_normal).normalized() if _intentional_flight else heading
+	var travel := tangent.length()
+	var alignment := 1.0 if travel < 1.5 else tangent.dot(forward)/travel
+	var deck_alignment := clampf(deck.y.dot(_raw_normal if _intentional_flight else surface_normal),0.0,1.0)
+	var tracking := alignment if _intentional_flight else absf(alignment)
+	var clean_angle := smoothstep(0.55,0.95,tracking) * smoothstep(0.65,0.98,deck_alignment)
+
+	# The supported underside displaces water abruptly on contact. Its
+	# effective added mass takes *inward normal* momentum only. Continue
+	# with the remaining normal speed; no positive bounce or height snap.
+	var water_impulse := HULL_MASS*impact
+	if _intentional_flight:
+		var inward := maxf(0.0,-(velocity-flow).dot(_raw_normal))
+		var absorbed := inward*lerpf(.18,.66,clean_angle)
+		velocity += _raw_normal*absorbed
+		water_impulse = HULL_MASS*absorbed
+	if impact > .65 and water_impulse > 0.0:
 		var point := position
 		point.y = _field.sample_height(point.x,point.z,t)
-		water_entry.emit(point,incident,HULL_MASS*impact,_air_for)
-	var travel := _physical_ground_relative.length()
-	var alignment := 1.0 if travel < 1.5 else _physical_ground_relative.normalized().dot(heading)
-	var deck_alignment := clampf(_physical_basis().y.dot(surface_normal),0.0,1.0)
-	var clean_angle := smoothstep(0.55,0.95,absf(alignment)) * smoothstep(0.65,0.98,deck_alignment)
+		water_entry.emit(point,incident,water_impulse,_air_for)
 	var impact_limit := lerpf(9.0,11.8,clean_angle)
-	if impact >= impact_limit or (travel > 2.0 and absf(alignment) < 0.45):
+	if impact >= impact_limit or (travel > 2.0 and tracking < 0.45) or (_intentional_flight and impact > 3.9 and deck_alignment<.68):
 		_begin_fall(t, impact, alignment, "landing")
 		return
 	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "quality": clean_angle, "reason": "landing"}
 	landing_compression = clampf(impact / 6.0, 0.25, 1.0)
+	_intentional_flight = false
 	# Dissipate residual board rotation on contact, not forward momentum.
 	_pitch_rate *= lerpf(0.65,0.28,clean_angle)
 	_bank_rate *= lerpf(0.65,0.28,clean_angle)
@@ -839,7 +879,12 @@ func _attach_water(dt: float, t: float) -> void:
 	_support_rate = rate
 	surface_normal = surface_normal.lerp(_raw_normal, 1.0 - exp(-19.0 * dt)).normalized()
 
+func _can_launch() -> bool:
+	return not _physical_sampler.is_valid() or (_bulk.hit>=2 and _bulk.depth_weight>.18 and deck_submergence<.26 and _physical_ground_relative.length()>1.35)
+
 func _take_off(t: float) -> void:
+	if not _can_launch(): return
+	_intentional_flight = _physical_sampler.is_valid()
 	if _physical_sampler.is_valid():
 		_sample_support(t) # Curvature only. Do not write to the board height.
 		_support_rate = velocity.y
@@ -849,6 +894,10 @@ func _take_off(t: float) -> void:
 	var approach := smoothstep(0.08,0.65,-_flat(velocity).normalized().dot(_flat(surface_normal).normalized()))
 	var aerial := smoothstep(2.5,7.0,speed) * smoothstep(0.15,0.65,lip) * approach
 	var upward := 0.95 + _requested_jump * (1.68 + minf(speed * 0.095, 0.90) + lip * 3.35 + aerial * 1.65)
+	if _intentional_flight:
+		var packed := _requested_jump*_requested_jump*_requested_jump
+		var push := smoothstep(1.35,5.0,speed)
+		upward += packed*push*(1.34 + .85*lip + 1.05*aerial)
 	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * (0.62 + aerial * 0.45)
 	velocity.y = upward + clampf(_support_rate, -1.0, 2.4) * 0.50
 	last_takeoff = {"time": t, "position": position, "speed": speed, "lip": lip, "aerial": aerial, "vertical": velocity.y}
@@ -893,6 +942,7 @@ func _remember_clear() -> void:
 	_has_safe = true
 
 func _begin_fall(t: float, impact: float, alignment: float, reason: String) -> void:
+	_intentional_flight = false
 	# A held carve survives a fall. Never carry a charged launch across it.
 	if _gesture.mode != Gesture.Mode.STEER: cancel_input()
 	_fall_elapsed = 0.0
