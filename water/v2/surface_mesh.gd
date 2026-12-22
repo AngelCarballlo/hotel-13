@@ -171,14 +171,19 @@ func _train_layout(fronts: Vector2, x: float, t: float, focus_z: float) -> void:
 	arc.resize(BANK_END-FAR+1)
 	var wave = _source.plunge
 	var opening: bool = wave.packet_id(x, t) <= 0
-	var face_width := 7.0 if opening else clampf(6.0 + wave.crest_scale(x,t)*1.5, 8.0, 14.0)
-	var next_width := clampf(6.5 + wave.crest_scale(x,t,1)*1.5, 8.0, 14.0)
+	var scale: float = wave.crest_scale(x,t)
+	var next_scale: float = wave.crest_scale(x,t,1)
+	# Taller crests turn more sharply in section; borrow rows from flatter water.
+	var face_weight := .45 + .38 * maxf(0.0,scale-2.5)
+	var next_weight := .25 + .22 * maxf(0.0,next_scale-2.5) * smoothstep(-98.0,-60.0,fronts.y)
+	var face_width := 7.0 if opening else clampf(6.0 + scale*1.5, 8.0, 14.0)
+	var next_width := clampf(6.5 + next_scale*1.5, 8.0, 14.0)
 	var period := maxf(fronts.x-fronts.y, 1.0)
 	for i in range(1, arc.size()):
 		var z := float(FAR+i)-0.5
 		var face := (z-fronts.x-2.0)/face_width
 		var next := (z-fronts.y-1.0)/next_width
-		var density := 0.50 + .45*exp(-face*face) + .25*exp(-next*next)
+		var density := 0.50 + face_weight*exp(-face*face) + next_weight*exp(-next*next)
 		if z >= -65.0: density += 0.08
 		if not opening:
 			# The broad face of a giant has a short taper where two packets meet.
