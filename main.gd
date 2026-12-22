@@ -138,6 +138,7 @@ func _ready() -> void:
 	chase.set_shell_probe(func(p:Vector3,radius:float,lead:float) -> bool:
 		return water_v2.shell_contact(p,sim_time+lead,radius)
 	)
+	pause_menu.host.draw.connect(_draw_gesture)
 	chase.set_zoom_factor(pause_menu.zoom_factor)
 	pause_menu.zoom_changed.connect(chase.set_zoom_factor)
 	rider.set_board_profile(pause_menu.board)
@@ -146,6 +147,7 @@ func _ready() -> void:
 	pause_menu.muted_toggled.connect(sound.set_muted)
 	pause_menu.paused_toggled.connect(func(value:bool) -> void:
 		rider.set_controls_enabled(not value)
+		pause_menu.host.queue_redraw()
 	)
 	_apply_world(0.0)
 	_world_ready = true
@@ -211,6 +213,31 @@ func _perf_record(stage: int, started: int) -> void:
 		_perf.record(stage,Time.get_ticks_usec()-started)
 
 
+var _guide_visible := false
+
+# Draw behind the menu without adding a touch target. The dot marks neutral
+# even when a long swipe has moved it away from the original press.
+func _draw_gesture() -> void:
+	var gesture := rider._gesture
+	if not gesture.active() or get_tree().paused or rider.state != &"surf":
+		return
+	var canvas := pause_menu.host
+	var center := gesture.origin
+	var direction := gesture.guide_vector()
+	var radius := gesture.radius
+	var ink := Color(0.03, 0.13, 0.16, 0.4)
+	var foam := Color(0.94, 1.0, 0.96, 0.75)
+	var accent := Color("79ffdc") if rider.jump_armed else foam
+	canvas.draw_circle(center, radius, ink, false, 3.0, true)
+	canvas.draw_circle(center, radius, foam, false, 1.0, true)
+	canvas.draw_circle(center, 5.0, ink, true, -1.0, true)
+	canvas.draw_circle(center, 3.0, accent, true, -1.0, true)
+	if direction.length_squared() > .01:
+		var tip := center + direction * radius
+		canvas.draw_line(center, tip, ink, 5.0, true)
+		canvas.draw_line(center, tip, accent, 2.0, true)
+		canvas.draw_circle(tip, 5.0, accent, true, -1.0, true)
+
 func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	var p: Vector3 = rider.global_position
 	var heading: Vector3 = -rider.global_transform.basis.z
@@ -219,6 +246,10 @@ func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	var v: Vector3 = rider.velocity
 	var state: StringName = rider.state
 	if delta > 0.0:
+		var guiding := state == &"surf" and rider._gesture.active()
+		if guiding or _guide_visible:
+			pause_menu.host.queue_redraw()
+		_guide_visible = guiding
 		pause_menu.first_ride.observe(delta,state,rider.jump_armed)
 	if hold_water_uploads:
 		_water_draw_pending = true

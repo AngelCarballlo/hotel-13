@@ -82,5 +82,24 @@ func _initialize() -> void:
 	g.drag(10,HOME+Vector2.RIGHT*45.0)
 	var corrected:float=g.steering.x
 	check(corrected>.8 and g.release(10,HOME+Vector2.RIGHT*45.0).is_empty(),"A charged player can recenter deliberately, cancel the jump and steer without lifting")
+	# A long swipe keeps the neutral point in reach. A circular sweep should
+	# still aim radially, even when sampled as many small motion events.
+	for size in [Vector2(360, 800), SIZE, Vector2(1920, 1080)]:
+		g.begin(11, HOME, size)
+		var reach: float = g.radius * 4.0
+		for i in range(31):
+			var arc := Vector2.UP.rotated(PI * i / 60.0)
+			g.drag(11, HOME + arc * reach, true)
+			check(g.steering.distance_to(arc) < .001, "Wide sweeps preserve direction")
+		var center: Vector2 = g.origin
+		g.drag(11, center - Vector2.RIGHT * g.radius, true)
+		check(g.steering.x < -.99, "Countersteer within two radii without crossing the initial press")
+		g.drag(11, center, true)
+		g.advance(.15, true)
+		check(not g.jump_armed(), "Crossing neutral briefly does not arm a jump")
+		g.advance(.60, true)
+		check(g.jump_armed(), "A deliberate return to neutral chains a carve into compression")
+		var launch: Dictionary = g.release(11, center + Vector2.UP * g.radius)
+		check(launch.get("direction") == Vector2.UP, "Jump uses the new centre")
 	if failures.is_empty(): print("PASS gesture: direction, intent separation, primary ownership, interruption, context")
 	quit(failures.size())
