@@ -394,7 +394,7 @@ func _turn(intent: Vector3, rate: float, response: float, dt: float) -> void:
 	if intent.length_squared() > 0.0001:
 		var error := heading.signed_angle_to(intent.normalized(), Vector3.UP)
 		target = clampf(error * 3.6, -rate, rate) * minf(intent.length() * 1.35, 1.0)
-	if state == &"surf" and not arcade_mode and _rail_response > 0.0:
+	if state == &"surf" and _physical_sampler.is_valid() and not arcade_mode and _rail_response > 0.0:
 		# Unload the previous rail quickly on release or countersteer. Keep
 		# board-specific turn limits and the water-relative fin constraint.
 		var attack := smoothstep(0.0, .15, _rail_response)
