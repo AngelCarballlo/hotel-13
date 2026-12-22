@@ -59,3 +59,8 @@ La escena de prueba ejecuta la escena real y su cámara habitual. Desde la arena
 - Dentro de una serie: comprobar espacio bajo el labio, desplazamiento continuo, salida por el hombro, mayor altura de salto con velocidad/pendiente y recuperación tras caída. Guardar capturas de la cámara jugable, no solo diagramas o distancias de tests.
 - Audio: probar en el navegador de entrega, desde el primer toque; contrastar playa, tabla, tubo y caída con auriculares y altavoz físico. Un RMS distinto de cero verifica que hay señal, no que la mezcla resulte agradable.
 - iPhone y Android físicos: comparar resolución completa/reducida y límites de 30/60, frío/caliente, carga, p50/p95 y tirón máximo en recorridos repetidos. Verificar zonas seguras, rotación, entradas, interrupción y audio en el altavoz. Anotar dispositivo, SO, navegador o build, resolución y SHA. Sin esos datos no hay objetivo de rendimiento certificado.
+
+## Ejecutar todas las suites como el CI
+
+`tests/run_suites.sh /ruta/a/godot [filtro]` lanza cada suite con los mismos argumentos que `.github/workflows/surf-web.yml` (`--compact`, `--free-surf`, la huella de `hydro_trace_v2`…). Las suites heredadas del arranque en playa solo avisan (`WARN`), igual que en el CI; el resto debe pasar. Tarda unos 4 minutos. Lanzar las suites sin esos argumentos da fallos falsos.
+
