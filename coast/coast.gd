@@ -2,13 +2,14 @@ extends Node3D
 ## Playa de la Aguja. The same height function builds the visible strip and grounds the walker.
 
 const STRAND := preload("res://coast/assets/strand.glb")
-const SKY_TEXTURE := preload("res://coast/assets/horizon.jpg")
+const SKY_TEXTURE := "res://coast/assets/horizon.jpg"
 const SAND_TEXTURE := preload("res://coast/assets/grain.png")
 const SKY_SHADER := preload("res://coast/sky.gdshader")
 const SAND_SHADER := preload("res://coast/sand.gdshader")
 const FOLIAGE_SHADER := preload("res://coast/foliage.gdshader")
 const PRINT_SHADER := preload("res://coast/footprint.gdshader")
 const SUN_VECTOR := Vector3(-0.47, 0.24, -0.85)
+var linea := false
 var _leaves: ShaderMaterial
 var _sand_plane: MeshInstance3D
 var _sand_pigment: ShaderMaterial
@@ -49,9 +50,9 @@ func sample_ground(x: float, z: float) -> float:
 func _light() -> void:
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = SKY_SHADER
-	sky_mat.set_shader_parameter("horizon", SKY_TEXTURE)
+	sky_mat.set_shader_parameter("horizon", load("res://coast/linea/atlantic.svg" if linea else SKY_TEXTURE))
 	var sky := Sky.new()
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.radiance_size = Sky.RADIANCE_SIZE_256 if linea else Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	sky.sky_material = sky_mat
 	var env := Environment.new()
@@ -76,15 +77,21 @@ func _light() -> void:
 	sun.light_energy = 1.08
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 39.0
+	# Fit the atlas to the near rider instead of blurring both feet together.
+	var compact_shadows := int(ProjectSettings.get_setting_with_override("rendering/lights_and_shadows/directional_shadow/size")) <= 1024
+	sun.directional_shadow_max_distance = 25.0 if compact_shadows else 39.0
+	sun.shadow_blur = .65 if compact_shadows else 1.0
 	sun.shadow_bias = 0.055
-	sun.shadow_normal_bias = 1.0
+	sun.shadow_normal_bias = .70 if compact_shadows else 1.0
 	add_child(sun)
 	sun.look_at_from_position(SUN_VECTOR.normalized()*12.,Vector3.ZERO,Vector3.UP)
 
+	if linea:
+		sun.look_at_from_position(Vector3(-.257,.161,-.953).normalized()*12.,Vector3.ZERO,Vector3.UP)
+
 func _sand() -> void:
 	var mat := ShaderMaterial.new()
-	mat.shader = SAND_SHADER
+	mat.shader = preload("res://coast/linea/sand.gdshader") if linea else SAND_SHADER
 	mat.set_shader_parameter("grain_map",SAND_TEXTURE)
 	# Exact z=0 vertices keep the sloping seabed from swallowing the waterline.
 	var rows := PackedFloat32Array([-210., -70.])

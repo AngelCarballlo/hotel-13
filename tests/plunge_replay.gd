@@ -20,6 +20,8 @@ var peak_height := 0.0
 var first_height := 0.0
 var clear_span := 0.0
 var peeling := false
+var framed_ticks := 0
+var framed_samples := 0
 var first_hit := INF
 var last_hit := -INF
 
@@ -71,7 +73,8 @@ func run() -> void:
 	var hz := Engine.physics_ticks_per_second
 	var hit := "hit" in args
 	# Different run-up on the cold native sea and pre-warmed compact sea.
-	var turn := 8.42 if hz==30 else 8.14
+	var turn := 8.42 if hz==30 else 7.82
+	var late_turn := 8.94 if hz==30 else 8.10
 	for tick in range(1,15*hz+1):
 		var t:=float(tick)/hz
 		var drag:=InputEventScreenDrag.new()
@@ -79,7 +82,7 @@ func run() -> void:
 		var dir:=Vector2(-.18,-1) if t<turn else Vector2(1,.1)
 		if t>12.4:dir=Vector2(1,-.28)
 		if t>13.25:dir=Vector2(1,.55)
-		if hit: dir=Vector2(-.18,-1) if t<8.68 else Vector2(1,1.1)
+		if hit: dir=Vector2(-.18,-1) if t<late_turn else Vector2(1,1.1)
 		drag.position=first+dir.normalized()*minf(180,first.y*.9)
 		root.push_input(drag,true)
 		if not w.step_simulation(1.0/hz):
@@ -123,6 +126,16 @@ func run() -> void:
 				has_continuous_ride=true
 		else:
 			current_ticks=0
+		# Once the lens has settled, the *real* roof and both longitudinal ends
+		# of the board must be in shot together; mere cover in the state is not enough.
+		if not hit and current_ticks>=ceili(.65*hz):
+			var roof:float=w.breaker.roof_at(r.position.x,r.position.z)
+			if is_finite(roof) and roof>r.position.y+2.0:
+				framed_samples+=1
+				var board:Node3D=w.surfer.get_node("Salitre")
+				var roof_p:=Vector3(r.position.x,roof,r.position.z)
+				if on_screen(w.chase,roof_p) and on_screen(w.chase,board.to_global(Vector3(0,0,-1.095))) and on_screen(w.chase,board.to_global(Vector3(0,0,.968))):
+					framed_ticks+=1
 		if r.state==&"surf":
 			if coverage>0:
 				fastest=maxf(fastest,Vector2(r.velocity.x,r.velocity.z).length())
@@ -145,11 +158,14 @@ func run() -> void:
 		var path:="%s/%04d.png"%[folder,tick]
 		if root.get_texture().get_image().save_png(path)!=OK: failed=true
 	print("rise ",first_height," -> ",peak_height," clear width ",clear_span," peeling ",peeling," touchdown spread ",last_hit-first_hit," max triangle deviation ",max_surface_error)
-	if peak_height-first_height<1.0 or clear_span<1.5 or not peeling or last_hit-first_hit<1.0 or max_surface_error>.10:
+	if not hit and (peak_height<4.5 or peak_height-first_height<1.0 or clear_span<3.2 or not peeling or last_hit-first_hit<1.0 or max_surface_error>.10):
 		failed=true
+	if not hit and (framed_samples<ceili(hz*.25) or framed_ticks<.80*framed_samples):
+		failed=true
+	print("settled frames with physical roof + whole board: ",framed_ticks,"/",framed_samples)
 	var passed:bool=not failed and has_continuous_ride and fastest>5.0 and climb>.18 and impacts>0 and r.tube_amount<.05 and r.state==&"surf"
 	if hit:
-		passed = r.state==&"wipeout" and r.last_landing.reason=="lip" and r.last_landing.impact>0.0
+		passed = not failed and r.state==&"wipeout" and r.last_landing.reason=="lip" and r.last_landing.impact>2.8
 		print("late turn ",r.last_landing)
 	print("longest continuous ride ",float(best_ticks)/hz," s / ",best_run_m," m; total tube ticks ",coverage," speed ",fastest," ascent ",climb," impacts ",impacts," pass ",passed)
 	touch.pressed=false
@@ -160,6 +176,11 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	quit(0 if passed else 1)
+
+func on_screen(camera:Camera3D, p:Vector3)->bool:
+	if camera.is_position_behind(p): return false
+	var uv:=camera.unproject_position(p)/camera.get_viewport().get_visible_rect().size
+	return uv.x>.01 and uv.x<.99 and uv.y>=0.0 and uv.y<.99
 
 # Fill only the cut at x=0. No interpolated control points or independent
 # curve: the two edges come straight from the rendered section's buffers.

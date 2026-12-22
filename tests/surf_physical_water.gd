@@ -85,6 +85,22 @@ func run() -> void:
 	for i in 30: r.advance(DT,(float(i)+1.0)*DT)
 	check(absf(r.basis.y.z)>0.025 and r.basis.y.y>0.43,"Asymmetric immersed probes bank the dynamic board without flipping it")
 	r.free()
+	# Trimming across a sustained face must load the downhill rail, not leave the
+	# hull permanently on its ±60° guard. Check both shoulders, using world-space
+	# deck orientation rather than animation or an internal controller variable.
+	for incline in [-0.38,0.38]:
+		pond=Pond.new();pond.face=incline;r=make(pond,true,5.0)
+		var max_trim := 0.0
+		for i in 120:
+			r.advance(DT,(float(i)+1.0)*DT)
+			if i>=30: max_trim=maxf(max_trim,absf(r.basis.y.z))
+		check(r.state==&"surf" and r.basis.y.z*signf(incline)<-0.15 and max_trim<sin(deg_to_rad(42.0)),"Trim across either shoulder should load a rail without jamming on its side")
+		# Flatten at the actual position so releasing the edge is not a water-level teleport.
+		pond.level=pond.sample_height(r.position.x,r.position.z,2.0)
+		pond.face=0.0
+		for i in 120: r.advance(DT,2.0+(float(i)+1.0)*DT)
+		check(r.state==&"surf" and absf(r.basis.y.z)<max_trim*0.55,"A loaded rail releases on the flat after leaving the shoulder")
+		r.free()
 	for incline in [-0.42,0.42]:
 		pond=Pond.new();pond.face=incline;r=make(pond,true)
 		var beginning: Vector3 = r.position

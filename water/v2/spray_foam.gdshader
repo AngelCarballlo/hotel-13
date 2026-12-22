@@ -22,8 +22,23 @@ float grain(vec2 p) {
 }
 
 uniform bool pixel_art = false;
+uniform bool linea = false;
 
 void fragment() {
+	if(linea) {
+		// The first rail contact writes a tapered crescent. Older floating
+		// parcels stretch apart; no alpha card or high-frequency noise.
+		vec2 p=2.*UV-1.;
+		float y=p.y+.06;
+		float arc=p.x+.30*y*y+(foam_data.g-.5)*.25;
+		float w=.30+.18*(1.-p.y)+.08*sin(4.5*y+foam_data.g*3.);
+		float skin=1.-smoothstep(.17,.95,abs(arc)/w+.84*y*y);
+		float gap=smoothstep(.10,.30,abs(arc+.13*y-.19*sin(3.*y)));
+		float tail=1.-smoothstep(.42,.93,p.y);
+		float mark=skin*mix(.45,1.,gap)*tail;
+		ALBEDO=mix(vec3(.44,.77,.76),vec3(.92,.97,.86),smoothstep(.12,.75,mark));
+		ALPHA=foam_data.r*clamp(mark*1.25,0.,.85);
+	} else {
 	vec2 uv = pixel_art ? (floor(UV*8.0)+0.5)/8.0 : UV;
 	vec2 p = uv*2.0-1.0;
 	vec2 salt = vec2(foam_data.g*27.3,foam_data.g*17.9);
@@ -42,4 +57,5 @@ void fragment() {
 	ALBEDO = mix(vec3(0.51,0.75,0.74),vec3(0.89,0.95,0.88),0.21+0.66*lace);
 	ALPHA = foam_data.r*deposit*(0.25+0.66*lace)*mix(1.0,0.78,foam_data.b);
 	if (pixel_art) { ALPHA = floor(ALPHA*5.0+0.5)/5.0; }
+	}
 }

@@ -94,7 +94,8 @@ func _remount() -> Dictionary:
 	_drag(p+Vector2(-0.18,-1).normalized()*span)
 	for k in 18*hz:
 		t += dt
-		if fell < 0 and t >= (8.68 if hz == 30 else 8.8):
+		# Enter the lip on the warmed compact sea or the cold native set, as in plunge_replay.
+		if fell < 0 and float(k + 1) / hz >= (8.94 if hz == 30 else 8.10):
 			release = p+Vector2(1,1.1).normalized()*span
 			_drag(release)
 		elif fell >= 0 and not retry and t-fell > 0.22:

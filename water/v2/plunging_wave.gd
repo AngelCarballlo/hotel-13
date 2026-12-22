@@ -36,25 +36,71 @@ func age(x:float,z0:float) -> float:
 	var reef := -23.3+8.2*tanh(x*.078)+.32*sin(.19*x)
 	return (z0-reef)/SPEED
 
+class Column:
+	var stamp:=INF
+	var origin_stamp:=INF
+	var pocket:=0.0
+	var crest_z:=0.0
+	var speed:=0.0
+	var centre:=INF
+	var age:=0.0
+	var growth:=0.0
+	var pitch:=0.0
+	var height:=0.0
+	var width:=0.0
+
+# Retain fixed mesh and sheet columns; a moving board cannot grow the
+# dictionary indefinitely. New keys after the cap reuse a scratch record.
+const MAX_COLUMNS := 512
+var _columns:Dictionary[float,Column]={}
+var _last_x:=INF
+var _scratch:=Column.new()
+var _last:=_scratch
+
 func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 	var weight := smoothstep(-65.0,-52.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
 	if weight<=0.0: return Vector2(background,current)
-	var pocket := _pocket(x)
-	var centre := _crest(x,t,pocket)
-	var d := z-centre
-	# Local coordinate on the closest travelling set, including wraparound.
-	d -= roundf(d/LENGTH)*LENGTH
-	centre = z-d
-	var a := age(x,centre)
-	var growth := smoothstep(-48.0,-28.0,centre)
-	# Only the shoaling pocket pitches into a deep face. Beyond the peel the
-	# same set keeps travelling as a broader, lower unbroken shoulder.
-	growth *= pocket
-	var set_strength := smoothstep(0.48,0.88,_height_scale(t,centre))
-	var pitch := smoothstep(-1.9,.45,a)*pocket*set_strength
-	var spent := smoothstep(2.18,3.75,a)*pocket
-	var height := (1.05+2.55*growth)*(1.0-.76*spent)*_height_scale(t,centre)
-	var width := lerpf(11.0,6.1,pitch)+spent*4.0
+	if x!=_last_x:
+		_last_x=x
+		_last=_columns.get(x)
+		if _last==null:
+			if _columns.size()<MAX_COLUMNS:
+				_last=Column.new()
+				_columns[x]=_last
+			else:
+				_last=_scratch
+				_last.stamp=INF
+	var col:=_last
+	if t!=col.stamp or origin!=col.origin_stamp:
+		col.stamp=t
+		col.origin_stamp=origin
+		col.pocket=_pocket(x)
+		col.crest_z=_crest(x,t,col.pocket)
+		col.speed=_speed(t)
+		col.centre=INF
+	var pocket:=col.pocket
+	var d:=z-col.crest_z
+	d-=roundf(d/LENGTH)*LENGTH
+	var centre:=z-d
+	# Keep the original operation order, even when the centre for two
+	# neighbouring samples differs by only one rounding unit.
+	if centre!=col.centre:
+		col.centre=centre
+		col.age=age(x,centre)
+		col.growth=smoothstep(-48.0,-28.0,centre)*pocket
+		var scale:=_height_scale(t,centre)
+		var set_strength:=smoothstep(0.48,0.88,scale)
+		col.pitch=smoothstep(-1.9,.45,col.age)*pocket*set_strength
+		var spent:=smoothstep(2.18,3.75,col.age)*pocket
+		# More swell stacks on the shallow bank; outside it the catch remains forgiving.
+		var shoulder_swell := 0.95 * (1.0-pocket) * smoothstep(-38.0,-20.0,centre)
+		col.height= (1.05+3.95*col.growth+shoulder_swell)*(1.0-.76*spent)*scale
+		col.width= lerpf(11.0,6.6,col.pitch)+spent*4.0
+	var a:=col.age
+	var growth:=col.growth
+	var pitch:=col.pitch
+	var height:=col.height
+	var width:=col.width
 	# A broad back, rounded shoulder, accelerating drop and tangent toe.
 	var h := 0.0
 	if d<0.0:
@@ -63,7 +109,7 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 		var u := clampf(d/width,0.0,1.0)
 		# Cosine shoulder has zero slope at crest and toe. Warp the phase
 		# to steepen the upper face without introducing a sharp wall.
-		var phase := u + 0.42*pitch*u*(1.0-u)
+		var phase := u + 0.82*pitch*u*(1.0-u)
 		h = 0.5+0.5*cos(PI*phase)
 	var level := height*h - .46*growth*exp(-pow((d-3.0)/6.0,2))
 	# When the lip catches the trough it pushes up a broad travelling
@@ -75,7 +121,7 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 		var r := (d-run)/(.82+.55*after)
 		var pulse := .53*pocket*smoothstep(.0,.42,after)*(1.0-smoothstep(.64,2.68,after))
 		level+=pulse*exp(-r*r)
-	var drift := _speed(t)*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
+	var drift := col.speed*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
 	return Vector2(lerpf(background,level,.94*weight),lerpf(current,drift,.94*weight))
 
 func roll(sheet,s,dt:float,t:float) -> void:
@@ -95,7 +141,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	var decay := smoothstep(2.18,3.55,a)
 	var open:float = rise*s.edge_weight
 	s.strength = open*(1.0-decay)
-	s.height = 3.6*open*_height_scale(t,s.z)
+	s.height = 5.0*open*_height_scale(t,s.z)
 	if open<=sheet.ACTIVE or a>3.9:
 		s.foam = 0.0
 		sheet._curve(s,dt)
@@ -106,8 +152,8 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	# beyond vertical. Do not wait until touchdown to form the hollow.
 	var curl := smoothstep(-0.12,1.85,a)*bank
 	var angle := lerpf(.20,3.81,curl)
-	var barrel_width := lerpf(1.65,2.65,curl)
-	var barrel_height := lerpf(1.45,2.10,curl)*_height_scale(t,s.z)
+	var barrel_width := lerpf(1.65,2.95,curl)
+	var barrel_height := lerpf(1.45,2.55,curl)*_height_scale(t,s.z)
 	var fall := maxf(0.0,a-lerpf(1.95,1.58,bank))*bank
 	var drop := 4.905*fall*fall
 	s.low_z = INF
@@ -164,7 +210,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 			var u := clampf((outer_b+.91)/(.91+PI*.5),0.0,1.0)
 			var back_z:float = s.z+open*lerpf(-1.85,barrel_width+0.94,u)
 			var back_y:float = sheet._elevation(s.x,back_z)
-			var crown:float = s.y+open*(.68+.53-.36*q)
+			var crown:float = s.y+open*(barrel_height-1.16+.53-.36*q)
 			var top := lerpf(s.y-.48,crown,smoothstep(.0,1.0,u))-drop*arc_u*arc_u*arc_u
 			outer.z = back_z
 			outer.y = lerpf(back_y-.09,top,(1.0-decay)*detached_fraction*smoothstep(.0,.32,u)*smoothstep(.0,.72,open))
