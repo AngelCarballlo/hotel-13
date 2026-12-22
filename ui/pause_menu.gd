@@ -197,7 +197,6 @@ func add_action(parent: Control, id: String, caption: String, action: Callable, 
 
 func _layout() -> void:
 	_apply_3d_scale()
-	var span := get_viewport().get_visible_rect().size
 	var physical_width := float(get_window().size.x)
 	var dp := 1.0
 	var safe := Vector2.ZERO
@@ -213,6 +212,10 @@ func _layout() -> void:
 			safe = Vector2(str(style.getPropertyValue("--surf-safe-right")).to_float(), str(style.getPropertyValue("--surf-safe-top")).to_float())
 	elif OS.has_feature("mobile"):
 		dp = clampf(DisplayServer.screen_get_dpi() / 160.0, 1.0, 4.0)
+	# Rasterise the HUD at its final size. Scaling `host` instead stretches
+	# already-rendered glyphs (about 3x on a phone held upright) and blurs them.
+	_fit_ui_scale(physical_width, dp)
+	var span := get_viewport().get_visible_rect().size
 	var scale_factor := span.x / maxf(physical_width, 1.0) * dp
 	# The headless display has no physical window; native / browser coordinate units do.
 	if DisplayServer.get_name() == "headless": scale_factor = 1.0
@@ -322,6 +325,26 @@ func set_board(kind: StringName) -> void:
 func set_stats_text(text: String) -> void:
 	stats_label.text = text
 	stats_label.visible = not text.is_empty()
+
+
+## Window content-scale factor that makes one canvas unit equal `unit_px` device
+## pixels under canvas_items stretch with the expand aspect. Returns 0 if undefined.
+static func ui_scale_factor(window_px: Vector2, base: Vector2, unit_px: float) -> float:
+	if base.x <= 0.0 or base.y <= 0.0 or window_px.x <= 0.0 or window_px.y <= 0.0 or unit_px <= 0.0:
+		return 0.0
+	var stretch := minf(window_px.x / base.x, window_px.y / base.y)
+	return clampf(unit_px / stretch, 0.25, 8.0)
+
+
+func _fit_ui_scale(physical_width: float, dp: float) -> void:
+	var window := get_window()
+	# Headless has no real window; the pixel-art prototype owns its own viewport scaling.
+	if DisplayServer.get_name() == "headless" or window.content_scale_mode != Window.CONTENT_SCALE_MODE_CANVAS_ITEMS:
+		return
+	var unit_px := float(window.size.x) / maxf(physical_width, 1.0) * dp
+	var wanted := ui_scale_factor(Vector2(window.size), Vector2(window.content_scale_size), unit_px)
+	if wanted > 0.0 and not is_equal_approx(window.content_scale_factor, wanted):
+		window.content_scale_factor = wanted
 
 
 ## Limit the 3D short edge on high-DPI compact outputs, not the HUD/canvas.
