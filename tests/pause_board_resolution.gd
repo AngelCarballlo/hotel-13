@@ -1,5 +1,5 @@
 extends SceneTree
-## Board selector, automatic resolution mode and the records label in the real pause menu.
+## Board selector, automatic resolution mode without records in the real pause menu.
 
 var failures: PackedStringArray = []
 var boards: Array[StringName] = []
@@ -20,12 +20,7 @@ func run() -> void:
 	await process_frame
 
 	check(hud.board == &"shortboard", "default board is the shortboard")
-	var stats_label: Label = hud.find_child("Stats", true, false)
-	check(stats_label != null and not stats_label.visible, "records label hidden before the first ride")
-	hud.set_stats_text("Mejor ola: 12.0 s · 80 m · 7.0 m/s")
-	check(stats_label.visible and stats_label.text.begins_with("Mejor"), "records text appears")
-	hud.set_stats_text("")
-	check(not stats_label.visible, "empty text hides the label")
+	check(hud.find_child("Stats", true, false) == null, "sandbox has no records label")
 
 	var board_button: Button = hud.find_child("Board", true, false)
 	check(board_button.text == "Tabla: Shortboard", "button names the current board")

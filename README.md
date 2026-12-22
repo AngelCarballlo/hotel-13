@@ -1,6 +1,6 @@
 # Mar de Fondo
 
-Simulador de surf 3D de Gherkin Games. Primer corte jugable en Godot 4.8.
+Simulador de surf 3D de Gherkin Games. Sandbox de surf en Godot 4.8: sin puntuación, cronómetro ni objetivos obligatorios. Empieza caminando en la arena, entra en el agua y rema para coger las olas a tu ritmo.
 
 Arrastra con un dedo o con el ratón para dirigir al surfista. Sobre la tabla, mantén pulsado un instante, arrastra y suelta para saltar. No hay un medidor de carga: mira la postura del surfista. Pulsa pausa arriba a la derecha para ajustar el sonido o volver a la playa.
 
@@ -14,6 +14,6 @@ El modelo resuelve el flujo hacia la costa por secciones y calcula por separado 
 
 Para ensayar el perfil web en el editor, ejecuta `godot --path . -- --compact`. Usa 7 secciones a 90 Hz, con actualizaciones del mundo a 30 Hz y subpasos del surfista a 60 Hz. El perfil de escritorio nativo usa 17 secciones a 120 Hz. Si cambia el fondo o la entrada de oleaje, regenera el estado inicial con `godot --headless -s water/v2/authoring/bake_swell.gd` y verifica `godot --headless -s tests/surf_compact.gd`.
 
-## Tabla, récords y resolución
+## Tabla y resolución
 
-En Ajustes eliges tabla (shortboard, longboard, fish o gun) y se recuerda entre sesiones. La pausa muestra tu última ola y tu mejor ola (duración, distancia y velocidad punta); se guardan en `user://surf_records.cfg`. La resolución 3D tiene tres modos: completa, reducida (0,72) y automática. La automática parte de 0,85 y ajusta entre 0,6 y 1,0 según el tiempo de fotograma medido; tras un periodo estable prueba subir un escalón y, si falla, espera el doble antes de reintentarlo. **Está probada con tiempos simulados, no medida en dispositivos reales**: contrástala en iPhone y Android antes de hacerla el valor por defecto.
+En Ajustes eliges tabla (shortboard, longboard, fish o gun) y se recuerda entre sesiones. La sesión no guarda récords ni puntuaciones. La resolución 3D tiene tres modos: completa, reducida (0,72) y automática. La automática parte de 0,85 y ajusta entre 0,6 y 1,0 según el tiempo de fotograma medido; tras un periodo estable prueba subir un escalón y, si falla, espera el doble antes de reintentarlo. **Está probada con tiempos simulados, no medida en dispositivos reales**: contrástala en iPhone y Android antes de hacerla el valor por defecto.

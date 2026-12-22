@@ -61,10 +61,11 @@ jobs:
               if [[ "$test" == tests/hydro_trace_v2.gd ]]; then
                 # The editor and runner are pinned to the Linux x86_64 build used to record this trace.
                 timeout 120s godot --headless --path . --script "res://$test" -- 32f20ebac3fce6acdafb5a808bac534b041d3eb0df874d72bdad8ae00e586e72 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-              elif [[ "$test" == tests/arcade_play.gd ]]; then
-                XDG_DATA_HOME="$RUNNER_TEMP/arcade-play-data" timeout 180s godot --headless --path . --script "res://$test" -- --compact 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-              elif [[ "$test" == tests/arcade_*.gd || "$test" == tests/camera_arcade_framing.gd || "$test" == tests/surf_contact_audio.gd || "$test" == tests/adaptive_scale.gd || "$test" == tests/qa_pause.gd ]]; then
-                # Arcade is the public default. Its entry/score/control tests must pass.
+              elif [[ "$test" == tests/sandbox_play.gd ]]; then
+                XDG_DATA_HOME="$RUNNER_TEMP/sandbox-play-data" timeout 180s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
+                XDG_DATA_HOME="$RUNNER_TEMP/sandbox-play-data" timeout 180s godot --headless --path . --script "res://$test" -- --compact 2>&1 | tee -a "$RUNNER_TEMP/surf-suite.log"
+              elif [[ "$test" == tests/camera_arcade_framing.gd || "$test" == tests/surf_contact_audio.gd || "$test" == tests/adaptive_scale.gd || "$test" == tests/qa_pause.gd || "$test" == tests/pause_board_resolution.gd ]]; then
+                # Presentation, controls and settings must pass.
                 timeout 120s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
               elif [[ "$test" == tests/surf_calm_reversal.gd || "$test" == tests/surf_flat_cruise.gd || "$test" == tests/swell_train.gd || "$test" == tests/giant_cuff.gd || "$test" == tests/camera_large_set.gd || "$test" == tests/surf_giant_face_entry.gd || "$test" == tests/surf_local_remount.gd || "$test" == tests/plunging_impact_scale.gd || "$test" == tests/rider_golden_trace.gd ]]; then
                 timeout 120s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
