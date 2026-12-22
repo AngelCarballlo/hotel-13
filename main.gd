@@ -13,6 +13,8 @@ const SURFER := preload("res://presentation/surfer_visual.gd")
 const CAMERA := preload("res://presentation/chase_camera.gd")
 const AUDIO := preload("res://coast/surf_audio.gd")
 const PAUSE := preload("res://ui/pause_menu.gd")
+const STATS := preload("res://ui/session_stats.gd")
+const RECORDS := "user://surf_records.cfg"
 
 const BEACH_START := Vector3(0.0,0.42,6.0)
 
@@ -28,6 +30,7 @@ var pause_menu
 var spray
 var impact_foam := preload("res://water/v2/impact_foam.gd").new()
 var water_v2 := FIELD.new()
+var stats := STATS.new()
 var _water_materials: Array[ShaderMaterial] = []
 var _continuity := 0
 var _compact_clock := false
@@ -114,6 +117,11 @@ func _ready() -> void:
 	chase.set_shell_probe(func(p:Vector3,radius:float,lead:float) -> bool:
 		return water_v2.shell_contact(p,sim_time+lead,radius)
 	)
+	stats.load_from(RECORDS)
+	pause_menu.set_stats_text(stats.summary())
+	rider.set_board_profile(pause_menu.board)
+	pause_menu.board_selected.connect(rider.set_board_profile)
+	rider.state_changed.connect(_track_ride)
 	pause_menu.restart_requested.connect(_restart)
 	pause_menu.muted_toggled.connect(sound.set_muted)
 	pause_menu.paused_toggled.connect(func(value:bool) -> void: rider.set_controls_enabled(not value))
@@ -158,6 +166,7 @@ func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	heading = Vector3.FORWARD if heading.length_squared() < 0.01 else heading.normalized()
 	var v: Vector3 = rider.velocity
 	var state: StringName = rider.state
+	stats.advance(delta,p,v.length())
 	if hold_water_uploads:
 		_water_draw_pending = true
 	else:
@@ -186,6 +195,19 @@ func _input(event:InputEvent) -> void:
 	var touch: bool = event is InputEventScreenTouch and event.pressed
 	if mouse or touch:
 		sound.start()
+
+
+## A ride lasts from the first surf state until the rider falls or walks off;
+## a jump (air) is part of the ride.
+func _track_ride(before:StringName,after:StringName) -> void:
+	var riding_before := before == &"surf" or before == &"air"
+	var riding_after := after == &"surf" or after == &"air"
+	if riding_after and not riding_before:
+		stats.begin_ride()
+	elif riding_before and not riding_after:
+		if not stats.end_ride().is_empty():
+			stats.save(RECORDS)
+			pause_menu.set_stats_text(stats.summary())
 
 
 func _restart() -> void:
