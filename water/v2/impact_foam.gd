@@ -24,7 +24,11 @@ func deposit(p:Vector3,incident:Vector3,spread:float,impulse:float,_flight:float
 	if impulse>0.0 and parcels.size()<64:
 		parcels.append(Vector4(p.x,p.z,0.0,smoothstep(.0,12.0,impulse)))
 		var horizontal := Vector2(incident.x,incident.z).limit_length(7.5)
-		impacts.append(Vector3(horizontal.x,horizontal.y,clampf(spread,.32,1.30)))
+		# The broad plunging jet entrains a wider cloud at the same station.
+		# Scale the footprint, not its whiteness, spawn count or atlas size.
+		var plunge := smoothstep(7.,11.,-incident.y)*smoothstep(8.,40.,impulse)
+		var radius := clampf(spread,.32,1.30)*(1.0+.68*plunge)
+		impacts.append(Vector3(horizontal.x,horizontal.y,radius))
 
 func step(dt:float,sea) -> void:
 	if parcels.is_empty():

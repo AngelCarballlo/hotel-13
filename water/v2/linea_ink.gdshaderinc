@@ -70,10 +70,33 @@ void fragment() {
 	float shore=smoothstep(.012,.047,depth)*(1.-smoothstep(.067,.20,depth));
 	float shore_surge=smoothstep(.24,1.65,abs(beach_flow));
 	float breaking=max(smoothstep(.012,.42,impact),smoothstep(.015,.39,aeration)*(1.-.78*roof));
+	#ifdef V2_LIP
+	// Entrainment travels along the curling lip. Keep the falling curtain
+	// translucent in colour: broad white bands flatten the entire aperture.
+	float fold=breaker_data.b;
+	float wisps=.50+.24*sin(.37*world_p.x-.16*world_p.z+ocean_time*.48)
+		+.16*sin(.77*world_p.x+.13*world_p.y-ocean_time*.29)+.10*crosswave;
+	// Light crosses a short path at the free edge and a longer path through
+	// the heavy fold. Use real sheet thickness and viewing angle, not a stripe.
+	float path_m=max(0.,hydro_length)/max(.25,eye);
+	float transmitted=exp(-1.6*path_m);
+	float skylight=clamp(.53+.47*normal.y,0.,1.);
+	vec3 deep_fold=mix(abyss.rgb,blue.rgb,.17+.43*skylight);
+	vec3 edge_light=mix(jade.rgb,mist.rgb,.12+.48*skylight);
+	vec3 lit_sheet=mix(deep_fold,edge_light,transmitted);
+	ink=mix(ink,lit_sheet,free_lip*(.55+.28*smoothstep(.15,.83,fold)));
+	float fine_edge=smoothstep(.86+.055*wisps,1.,fold);
+	float film=smoothstep(.03,.63,aeration)*free_lip;
+	float mist_edge=film*(.06+.55*fine_edge)*(.57+.43*wisps);
+	ink=mix(ink,mix(jade.rgb,mist.rgb,.43+.28*light),mist_edge);
+	float knot=smoothstep(.49,.84,wisps)*smoothstep(.96,1.,fold);
+	ink=mix(ink,spume.rgb,film*(.06*fine_edge+.36*knot));
+#else
 	float fillet=clamp(breaking*.83+tip*.60+shore*(.59+.34*shore_surge),0.,1.);
 	float cut=.05*stroke+.055*crosswave;
 	ink=mix(ink,mist.rgb,smoothstep(.15,.55,fillet+cut)*.83);
 	ink=mix(ink,spume.rgb,smoothstep(.46,.79,fillet+cut));
+#endif
 	ALBEDO=ink;
 #ifdef V2_SHOAL
 	float w=mapped_hydro?smoothstep(-6.,-2.5,world_p.z):1.;

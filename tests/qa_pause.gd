@@ -13,6 +13,7 @@ class PlayProbe extends Node:
 var failures: PackedStringArray = []
 var transitions: Array[bool] = []
 var mutes: Array[bool] = []
+var zoom_changes: Array[float] = []
 var restarts := 0
 
 func check(condition: bool, detail: String) -> void:
@@ -52,6 +53,27 @@ func run() -> void:
 	check(paused and resume.is_visible_in_tree(), "single finger opens pause while riding")
 	check(play.touch_begins == 1, "pause touch did not start a surf gesture")
 	await process_frame
+	var closer: Button = hud.find_child("CameraCloser", true, false)
+	var farther: Button = hud.find_child("CameraFarther", true, false)
+	if closer == null or farther == null:
+		printerr("FAIL: missing distance controls on pause")
+		quit(1)
+		return
+	hud.zoom_changed.connect(func(value: float): zoom_changes.append(value))
+	check(closer.size.y >= 44 and farther.size.y >= 44, "camera controls have usable touch targets")
+	tap(center(farther))
+	check(zoom_changes.size() == 1 and is_equal_approx(hud.zoom_factor, 1.15), "a complete tap changes one distance step")
+	touch(center(closer),true)
+	touch(center(farther),false)
+	check(zoom_changes.size() == 1, "sliding across buttons does not change distance")
+	mouse_click(center(closer))
+	check(is_equal_approx(hud.zoom_factor,1.0), "opposite mouse click undoes one touch step")
+	for i in 32: tap(center(farther))
+	check(is_equal_approx(hud.zoom_factor,3.0) and farther.disabled, "distance stops at the playable far limit")
+	for i in 32: tap(center(closer))
+	check(is_equal_approx(hud.zoom_factor,0.55) and closer.disabled, "distance stops at the safe close limit")
+	tap(center(farther))
+	check(is_equal_approx(hud.zoom_factor,0.70), "can leave either limit")
 	tap(center(settings))
 	await process_frame
 	check(mute_button.is_visible_in_tree(), "settings opens while physics is stopped")
@@ -63,6 +85,10 @@ func run() -> void:
 	check(Engine.max_fps == 30 and is_equal_approx(root.scaling_3d_scale, 0.72), "settings change the engine frame cap and render scale")
 	var saved := ConfigFile.new()
 	check(saved.load(prefs_path) == OK and saved.get_value("surf", "fps_cap", 0) == 30 and saved.get_value("surf", "low_resolution", false), "settings persist in the active profile")
+	var restored: CanvasLayer = load("res://ui/pause_menu.gd").new(prefs_path)
+	root.add_child(restored)
+	check(is_equal_approx(restored.zoom_factor,0.70), "next launch restores distance alongside other settings")
+	restored.free()
 	escape()
 	await process_frame
 	check(paused and resume.is_visible_in_tree(), "Escape from settings goes back to pause")

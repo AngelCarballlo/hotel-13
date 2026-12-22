@@ -26,7 +26,7 @@ func _initialize() -> void:
 
 func metrics(w: Plunge, x: float, z: float = -25.0) -> Vector2:
 	var crest_at_zero := w.crest(x,0.)
-	var t := fposmod(z - crest_at_zero, w.LENGTH)/w.SPEED
+	var t := fposmod(z - crest_at_zero, w.OPENING_SPACING)/w.SPEED
 	var peak := w.face(x,z,t,0,0).x
 	var prev := peak
 	var steepest := 0.0

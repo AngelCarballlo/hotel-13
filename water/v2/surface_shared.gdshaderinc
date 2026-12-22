@@ -13,6 +13,7 @@ uniform bool vertex_hydro = true;
 uniform bool mapped_hydro = false;
 uniform sampler2D hydro_map : repeat_disable, filter_nearest;
 uniform vec2 hydro_texel;
+uniform vec2 hydro_height_range; // (minimum, span) in metres, shared with the CPU encoder.
 #endif
 #endif
 uniform sampler2D coast_sky : source_color, repeat_enable, filter_linear_mipmap;
@@ -58,7 +59,7 @@ vec2 hydro_point(vec2 cell) {
 	vec4 packed_state=textureLod(hydro_map,cell,0.);
 	vec2 scales=vec2(65280.,255.);
 	vec2 code=vec2(dot(packed_state.rg,scales),dot(packed_state.ba,scales))*(1./65535.);
-	return code*vec2(32.,96.)-vec2(16.,0.);
+	return vec2(hydro_height_range.x + hydro_height_range.y * code.x, 96. * code.y);
 }
 
 float hydro_gradient(float prev,float here,float next,vec2 span) {

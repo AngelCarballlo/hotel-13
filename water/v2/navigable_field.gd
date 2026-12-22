@@ -80,7 +80,10 @@ func sample_velocity(x: float, z: float, _t: float) -> Vector3:
 	var previous := coastal.previous_face(x,z)
 	var spatial := (_face(x,z+N_EPS).x-_face(x,z-N_EPS).x)/(2.0*N_EPS)
 	var vertical := (face.x-previous.x)/coastal.step_seconds + face.y*spatial
-	return Vector3(0.0,clampf(vertical,-12.0,12.0),face.y)
+	# The moving giant face reaches ~19 m/s locally. Keep a finite guard
+	# while preserving actual fluid motion used by the board and spray.
+	var bound := 28.0 if coastal.plunge else 12.0
+	return Vector3(0.0,clampf(vertical,-bound,bound),face.y)
 
 
 func wave_energy(x: float, z: float, t: float) -> float:

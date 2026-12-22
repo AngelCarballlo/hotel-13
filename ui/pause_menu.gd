@@ -2,6 +2,7 @@ extends CanvasLayer
 ## UI owns only touches which began on the HUD. The controller reads _unhandled_input.
 
 signal paused_toggled(value: bool)
+signal zoom_changed(factor: float)
 signal restart_requested
 signal muted_toggled(value: bool)
 signal board_selected(kind: StringName)
@@ -15,6 +16,9 @@ const BOARD_NAMES := {
 	&"fish": "Fish",
 	&"gun": "Gun"
 }
+# Indexed detents make reversing a tap exact, even at the shortened last step.
+const ZOOM_DEFAULT := 3
+const ZOOM_LAST := 17
 const PEARL := Color("ebf2e7")
 const FOAM := Color("bad3c5")
 const INK := Color("123239")
@@ -35,6 +39,12 @@ var panel := PanelContainer.new()
 var home := VBoxContainer.new()
 var settings := VBoxContainer.new()
 var heading := Label.new()
+var closer_button: Button
+var farther_button: Button
+var zoom_label := Label.new()
+var zoom_index := ZOOM_DEFAULT
+var zoom_factor: float:
+	get: return minf(3.0, (55 + zoom_index * 15) / 100.0)
 var mute_button: Button
 var graphics_button: Button
 var board_button: Button
@@ -110,6 +120,19 @@ func _ready() -> void:
 	stack.add_child(home)
 	stack.add_child(settings)
 	add_action(home, "Resume", "Continuar", func(): set_paused(false), true)
+	var camera_row := HBoxContainer.new()
+	home.add_child(camera_row)
+	closer_button = add_action(camera_row, "CameraCloser", "Acercar", _step_zoom.bind(-1))
+	closer_button.accessibility_name = "Acercar cámara"
+	closer_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	zoom_label.add_theme_color_override("font_color", FOAM)
+	zoom_label.add_theme_font_size_override("font_size", 13)
+	zoom_label.custom_minimum_size.x = 62
+	zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	camera_row.add_child(zoom_label)
+	farther_button = add_action(camera_row, "CameraFarther", "Alejar", _step_zoom.bind(1))
+	farther_button.accessibility_name = "Alejar cámara"
+	farther_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_action(home, "Settings", "Ajustes", func(): show_settings(true))
 	add_action(home, "Restart", "Volver a la playa", _restart)
 	add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
@@ -120,6 +143,8 @@ func _ready() -> void:
 	add_action(settings, "Back", "Volver", func(): show_settings(false), true)
 	var prefs := ConfigFile.new()
 	if prefs.load(preference_file) == OK:
+		var saved_zoom: Variant = prefs.get_value("surf", "camera_distance_step", ZOOM_DEFAULT)
+		if saved_zoom is int: zoom_index = clampi(saved_zoom, 0, ZOOM_LAST)
 		muted = prefs.get_value("surf", "muted", false) == true
 		cap = 30 if prefs.get_value("surf", "fps_cap", 60) == 30 else 60
 		modest = prefs.get_value("surf", "low_resolution", modest) == true
@@ -215,6 +240,13 @@ func _restart() -> void:
 	set_paused(false)
 	restart_requested.emit()
 
+func _step_zoom(direction: int) -> void:
+	var next := clampi(zoom_index + direction, 0, ZOOM_LAST)
+	if next == zoom_index: return
+	zoom_index = next
+	update_preferences()
+	zoom_changed.emit(zoom_factor)
+
 func _toggle_audio() -> void:
 	muted = not muted
 	update_preferences()
@@ -284,6 +316,7 @@ func update_preferences() -> void:
 	apply_settings()
 	var prefs := ConfigFile.new()
 	prefs.load(preference_file)
+	prefs.set_value("surf", "camera_distance_step", zoom_index)
 	prefs.set_value("surf", "muted", muted)
 	prefs.set_value("surf", "fps_cap", cap)
 	prefs.set_value("surf", "low_resolution", modest)
@@ -292,6 +325,9 @@ func update_preferences() -> void:
 	prefs.save(preference_file)
 
 func apply_settings() -> void:
+	closer_button.disabled = zoom_index <= 0
+	farther_button.disabled = zoom_index >= ZOOM_LAST
+	zoom_label.text = "Cámara\n%s×" % ("%.2f" % zoom_factor).replace(".", ",")
 	AudioServer.set_bus_mute(0, muted)
 	Engine.max_fps = cap
 	adaptive.set_frame_cap(cap)
