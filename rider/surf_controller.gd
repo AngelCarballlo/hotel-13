@@ -701,7 +701,16 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var steer := intent
 	# Blend steering response inside the barrel, without locking the rider to a lane.
 	var barrel := smoothstep(0.10,0.75,tube_amount)
-	if trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
+	# Below planing speed on calm water the thumb can finish a U-turn
+	# without dropping to swim. On a face or at speed, reverse still brakes.
+	var calm_pivot := speed < 2.4 and wave_energy < 0.12 and tube_amount < 0.06 and _bulk.hit >= 2 and intent.length_squared() > .36
+	if calm_pivot:
+		# Sets travel shoreward (+Z). Don't start the flat-water pivot in
+		# the flat-looking trough immediately ahead of a rising wave.
+		var crest_ahead: float = maxf(_field.sample_height(position.x,position.z-8.0,t),
+			_field.sample_height(position.x,position.z-16.0,t))
+		calm_pivot = crest_ahead < position.y + 0.45
+	if not calm_pivot and trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
 		steer = Vector3.ZERO
 	# A rail can only bite a short angle ahead of its water-relative path.
 	# Let the hull progressively take the cutback with its fins rather than
@@ -717,7 +726,10 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 		if reversal>0.0:
 			var lead_limit := lerpf(absf(requested),deg_to_rad(29.0),fin_load*reversal)
 			steer = course.rotated(Vector3.UP,clampf(requested,-lead_limit,lead_limit)) * steer.length()
-	_turn(steer, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel), dt)
+	# A slow pivot turns on the spot, rather than loading the rails. Heavier
+	# boards still carve differently once planing.
+	var slew := maxf(_profile.x, 2.45) if calm_pivot else _profile.x
+	_turn(steer, slew * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel), dt)
 	# A loaded trailing fin yaws a coasting hull toward its water-relative
 	# course. Without this, releasing the gesture freezes the nose while the
 	# swell pushes the board broadside. Do not weathercock a drifting, airborne
