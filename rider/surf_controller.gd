@@ -32,6 +32,14 @@ const BOARDS := {
 	&"gun": Vector4(1.48, 4.8, 0.81, 0.38)
 }
 
+## Used by the run timer; an idle spawn or gentle touch cannot start a run.
+var arcade_input_active: bool:
+	get:
+		return arcade_mode and (_gesture.steering.length_squared() > .0225 or _requested_jump > 0.0 or _intentional_flight)
+var arcade_mode := false:
+	set(value):
+		arcade_mode = value
+		_gesture.arcade = value
 var state: StringName = &"walk"
 var velocity := Vector3.ZERO
 var surface_normal := Vector3.UP
@@ -86,6 +94,7 @@ var _enabled := true
 var _camera_forward := Vector3.FORWARD
 var _gesture_forward := Vector3.FORWARD
 var _requested_jump := 0.0
+var _arcade_jump_window := 0.0
 var _jump_direction := Vector3.ZERO
 var _profile: Vector4 = BOARDS[&"shortboard"]
 var _yaw_speed := 0.0
@@ -154,6 +163,7 @@ func cancel_input() -> void:
 	_regrip = false
 	_extension = 0.0
 	_requested_jump = 0.0
+	_arcade_jump_window = 0.0
 	_jump_direction = Vector3.ZERO
 	charge = 0.0
 	_haptic_sent = false
@@ -209,9 +219,10 @@ func end_pointer(id: int, point: Vector2, cancelled := false) -> void:
 	var depth: float = _gesture.charge
 	var command: Dictionary = _gesture.release(id, point)
 	_regrip = false
-	if state == &"surf" and not command.is_empty():
+	if _jump_charge_contact() and not command.is_empty():
 		_requested_jump = float(command.strength)
-		_jump_direction = _to_world(command.direction)
+		_arcade_jump_window = 0.22 if arcade_mode else 0.0
+		_jump_direction = heading if arcade_mode and command.direction == Vector2.UP else _to_world(command.direction)
 	elif state == &"surf" and can_pump and depth > 0.16 and physical_planing > 0.1:
 		# Extend out of the crouch to pump; flicking instead is still an ollie.
 		_extension = depth
@@ -326,8 +337,14 @@ func advance(delta: float, t: float) -> void:
 	var dt := frame / float(count)
 	for i in count: _step(dt, t - float(count - i - 1) * dt)
 
+# Momentary gaps over chop do not cancel a deliberate hold. Actual takeoff
+# still needs physical contact; a release in the gap is buffered briefly.
+func _jump_charge_contact() -> bool:
+	return state == &"surf" or (arcade_mode and state == &"air" and not _intentional_flight and _air_for < 0.18)
+
+
 func _step(dt: float, t: float) -> void:
-	_gesture.advance(dt, state == &"surf")
+	_gesture.advance(dt,_jump_charge_contact())
 	# Preserve world direction throughout each steady drag. A deliberate hold
 	# back at neutral lets the next correction use the view the player now sees.
 	if state != &"wipeout" and _gesture.neutral_time >= Gesture.RECENTER_SECONDS:
@@ -341,8 +358,12 @@ func _step(dt: float, t: float) -> void:
 	var intent := _to_world(_gesture.steering)
 	if state != &"walk": _read_water(t)
 	if _requested_jump > 0.0:
-		if state == &"surf": _take_off(t)
-		_requested_jump = 0.0
+		if state == &"surf" and (not arcade_mode or _can_launch()):
+			_take_off(t)
+			_requested_jump = 0.0
+		elif not _jump_charge_contact() or _arcade_jump_window <= 0.0:
+			_requested_jump = 0.0
+		_arcade_jump_window -= dt
 	match state:
 		&"walk": _walk(intent, dt, t)
 		&"swim": _swim(intent, dt, t)
@@ -432,6 +453,9 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	var catch_wave := lining_up and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold
 	_glide_window = maxf(0.0,_glide_window-dt)
 	var open_glide := _glide_window>0.0 and open_water > .65 and effort > .60 and horizontal.dot(intent.normalized()) > 3.4
+	# Arcade remounts from an ordinary stroke instead of a second grip.
+	if arcade_mode and effort > 0.18 and horizontal.length_squared() > 5.29:
+		open_glide = true
 	if position.z < -4.5 and (catch_wave or open_glide):
 		_glide_window = 0.0
 		if _physical_sampler.is_valid() and not _standing_clear(t): return
@@ -628,7 +652,23 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			var calm := 1.0 - smoothstep(0.12,0.48,wave_energy)
 			var engaged := smoothstep(.12,.75,input) * smoothstep(-.4,.15,_speed_trim)
 			var shortfall := maxf(0.0,6.8*engaged-body_speed)
-			force += heading * (HULL_MASS * minf(6.7,shortfall*3.0) * calm * smoothstep(.015,.13,wet_bulk))
+			if arcade_mode:
+				# Keep velocity between sets, but let a reverse press brake.
+				# This force is tangent to the bulk; it never edits hull height.
+				var target_speed := lerpf(6.8,10.5,engaged)
+				var drive_force := clampf((target_speed - body_speed)*2.5,0.0,7.3)
+				var brake_cut := smoothstep(-.52,-.13,_speed_trim)
+				var board_drive := heading.slide(bulk_normal)
+				force += board_drive * (HULL_MASS * drive_force * brake_cut *
+					smoothstep(.015,.13,wet_bulk) * lerpf(.55,1.0,calm))
+				var outgoing := maxf(0.0,velocity.z) * smoothstep(-21.0,-9.0,position.z)
+				outgoing += minf(0.0,velocity.z) * (1.0-smoothstep(-130.0,-116.0,position.z))
+				force -= Vector3.BACK * (HULL_MASS * outgoing * 1.25)
+				var side_drift := maxf(0.0,velocity.x) * smoothstep(25.0,43.0,position.x)
+				side_drift += minf(0.0,velocity.x) * (1.0-smoothstep(-49.0,-31.0,position.x))
+				force -= Vector3.RIGHT * (HULL_MASS * side_drift * 1.35)
+			else:
+				force += heading * (HULL_MASS * minf(6.7,shortfall*3.0) * calm * smoothstep(.015,.13,wet_bulk))
 		if state == &"surf" and body_speed > 0.5:
 			var trim_contact := smoothstep(0.04,0.30,wet_bulk)
 			var brake := smoothstep(0.15,0.85,-_speed_trim) * (1.0 - 0.65 * landing_compression)
@@ -645,7 +685,7 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			var power := 1400.0 * _extension * bite * forward * smoothstep(0.10,0.46,wave_energy)
 			force += heading * (power / maxf(2.4,body_speed))
 			_extension = move_toward(_extension,0.0,dt/0.34)
-		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53) * physical_planing)
+		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53 + (1.05 if arcade_mode else 0.0)) * physical_planing)
 		# When both feet load the deck, the rider shifts weight back over the
 		# supported rail. An unbalanced rigid mass at a fixed COM otherwise
 		# rolls all the way to the safety stop and stays there through the ride.
@@ -701,7 +741,16 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var steer := intent
 	# Blend steering response inside the barrel, without locking the rider to a lane.
 	var barrel := smoothstep(0.10,0.75,tube_amount)
-	if trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
+	# Below planing speed on calm water the thumb can finish a U-turn
+	# without dropping to swim. On a face or at speed, reverse still brakes.
+	var calm_pivot := speed < 2.4 and wave_energy < 0.12 and tube_amount < 0.06 and _bulk.hit >= 2 and intent.length_squared() > .36
+	if calm_pivot:
+		# Sets travel shoreward (+Z). Don't start the flat-water pivot in
+		# the flat-looking trough immediately ahead of a rising wave.
+		var crest_ahead: float = maxf(_field.sample_height(position.x,position.z-8.0,t),
+			_field.sample_height(position.x,position.z-16.0,t))
+		calm_pivot = crest_ahead < position.y + 0.45
+	if not calm_pivot and trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
 		steer = Vector3.ZERO
 	# A rail can only bite a short angle ahead of its water-relative path.
 	# Let the hull progressively take the cutback with its fins rather than
@@ -717,7 +766,28 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 		if reversal>0.0:
 			var lead_limit := lerpf(absf(requested),deg_to_rad(29.0),fin_load*reversal)
 			steer = course.rotated(Vector3.UP,clampf(requested,-lead_limit,lead_limit)) * steer.length()
-	_turn(steer, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel), dt)
+	# A slow pivot turns on the spot, rather than loading the rails. Heavier
+	# boards still carve differently once planing.
+	var slew := maxf(_profile.x, 2.45) if calm_pivot else _profile.x
+	if arcade_mode:
+		# Guide an outgoing line into the next rideable face. The arcade
+		# course bends back before the shore, not through an invisible wall.
+		var shore := smoothstep(-24.0,-11.0,position.z)
+		var offshore := 1.0-smoothstep(-128.0,-114.0,position.z)
+		var bearing := steer.normalized() if steer.length_squared() > .01 else heading
+		var edge := shore if bearing.z >= 0.0 else offshore
+		if edge > 0.0:
+			var side_sign := signf(bearing.x) if absf(bearing.x) > .14 else signf(heading.x)
+			var return_dir := Vector3(side_sign*.84,0.0,-.55 if bearing.z >= 0.0 else .55)
+			steer = bearing.lerp(return_dir,edge).normalized()*maxf(0.75,steer.length())
+		bearing = steer.normalized() if steer.length_squared() > .01 else heading
+		var lateral_edge := smoothstep(19.0,43.0,position.x) if bearing.x >= 0.0 else 1.0-smoothstep(-49.0,-25.0,position.x)
+		if lateral_edge > 0.0:
+			var return_z := -.85 if position.z > -53.0 else .85
+			var return_dir := Vector3(-signf(bearing.x)*.53,0.0,return_z)
+			steer = bearing.lerp(return_dir,lateral_edge).normalized()*maxf(0.75,steer.length())
+	var turn_gain := lerpf(1.34,1.05,barrel) if arcade_mode else 1.0
+	_turn(steer, turn_gain * slew * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel)*turn_gain, dt)
 	# A loaded trailing fin yaws a coasting hull toward its water-relative
 	# course. Without this, releasing the gesture freezes the nose while the
 	# swell pushes the board broadside. Do not weathercock a drifting, airborne
@@ -755,7 +825,7 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var lateral := absf(_physical_ground_relative.dot(_right(heading)))
 	var uphill := -_flat(surface_normal).normalized()
 	var carving := smoothstep(0.1,0.7,heading.dot(uphill)) * smoothstep(0.1,0.6,intent.dot(uphill))
-	var rail_stall := speed > 5.4 and lateral > lerpf(4.65,5.8,carving) and _flat(surface_normal).length() > 0.51
+	var rail_stall := speed > 5.4 and lateral > lerpf(4.65,5.8,carving) + (1.0 if arcade_mode else 0.0) and _flat(surface_normal).length() > 0.51
 	_unbalanced_for = _unbalanced_for + dt if (roof_hit or rail_stall) else maxf(0.0, _unbalanced_for - dt * 2.0)
 	if _lip_speed > 3.8 or _unbalanced_for > (0.11 if roof_hit else 0.34):
 		_begin_fall(t, maxf(_lip_speed,maxf(3.0,lateral)),0.0,"lip" if roof_hit or _lip_speed > 3.8 else "rail")
@@ -771,6 +841,12 @@ func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	_pump_load = move_toward(_pump_load,0.0,dt*0.8)
 	_speed_trim = move_toward(_speed_trim,0.0,dt*2.0)
 	_turn(intent, 3.65, 8.0, dt)
+	if arcade_mode and _intentional_flight:
+		# Lúa brings the board back under her feet for landing. Correct tilt
+		# progressively, but do not change her air path or thumb yaw.
+		var settle := 1.0-exp(-8.0*dt)
+		_pitch_rate = lerpf(_pitch_rate,-3.3*_physical_pitch,settle)
+		_bank_rate = lerpf(_bank_rate,-3.3*_physical_bank,settle)
 	# Only spend extra probe queries approaching the bulk after a deliberate
 	# high aerial. Initial launch and ordinary trim run at their usual step.
 	var steps := 1
@@ -806,6 +882,10 @@ func _air_contact_step(dt:float,t:float) -> void:
 	if _physical_impact_speed < 0.11 and _bulk.depth_weight < 0.92: return
 	var impact := _physical_impact_speed
 	var flow := _bulk.flow_sum/_bulk.depth_weight
+	# A rising hull leaving its launch patch may still wet two probes;
+	# count only an inward landing, not the outgoing part of the jump.
+	if arcade_mode and _intentional_flight and _air_for < 0.22 and (velocity-flow).dot(_raw_normal) > 0.25:
+		return
 	var tangent := (incident-flow).slide(_raw_normal) if _intentional_flight else _physical_ground_relative
 	var deck := _physical_basis()
 	var forward := -deck.z.slide(_raw_normal).normalized() if _intentional_flight else heading
@@ -834,8 +914,9 @@ func _air_contact_step(dt:float,t:float) -> void:
 		var point := position
 		point.y = _field.sample_height(point.x,point.z,t)
 		water_entry.emit(point,incident,water_impulse,_air_for)
-	var impact_limit := lerpf(9.0,11.8,clean_angle)
-	if impact >= impact_limit or (travel > 2.0 and tracking < 0.45) or (_intentional_flight and impact > 3.9 and deck_alignment<.68):
+	var impact_limit := lerpf(9.0,11.8,clean_angle) + (1.1 if arcade_mode else 0.0)
+	var min_tracking := 0.24 if arcade_mode else 0.45
+	if impact >= impact_limit or (travel > 2.0 and tracking < min_tracking) or (_intentional_flight and impact > 3.9 and deck_alignment<.68):
 		_begin_fall(t, impact, alignment, "landing")
 		return
 	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "quality": clean_angle, "reason": "landing"}
@@ -934,6 +1015,12 @@ func _take_off(t: float) -> void:
 	if _physical_sampler.is_valid():
 		_sample_support(t) # Curvature only. Do not write to the board height.
 		_support_rate = velocity.y
+		if arcade_mode and _bulk.depth_weight > .10:
+			# Launch against the surface's motion beneath the moving board,
+			# not its possibly lagging vertical pose on a rising shoulder.
+			var flow := _bulk.flow_sum/_bulk.depth_weight
+			var surface_rate := flow.y-_raw_normal.dot(_flat(velocity-flow))/maxf(.40,_raw_normal.y)
+			_support_rate = maxf(_support_rate,clampf(surface_rate,-2.2,6.0))
 	var speed := _flat(velocity).length()
 	var up_face := maxf(0.0, -heading.dot(_flat(surface_normal)))
 	var lip := wave_energy * clampf(0.24 + 2.65 * _convexity + 0.85 * up_face, 0.0, 1.18)
@@ -944,6 +1031,8 @@ func _take_off(t: float) -> void:
 		var packed := _requested_jump*_requested_jump*_requested_jump
 		var push := smoothstep(1.35,5.0,speed)
 		upward += packed*push*(1.34 + .85*lip + 1.05*aerial)
+	if arcade_mode and _intentional_flight:
+		upward += 1.25 + 0.65*_requested_jump
 	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * (0.62 + aerial * 0.45)
 	# The jump adds an impulse to the ridden face. Replacing hull velocity
 	# with a world-space target makes a descending giant swell launch the
@@ -1003,7 +1092,8 @@ func _begin_fall(t: float, impact: float, alignment: float, reason: String) -> v
 
 func _fall(dt: float, t: float) -> void:
 	_fall_elapsed += dt
-	wipeout_progress = minf(_fall_elapsed / FALL_TIME, 1.0)
+	var fall_time := 0.66 if arcade_mode else FALL_TIME
+	wipeout_progress = minf(_fall_elapsed / fall_time, 1.0)
 	if _physical_sampler.is_valid() and last_landing.get("reason", "") != "sand":
 		# Once back on the board, a held stroke can clear the falling lip
 		# before standing. Use the actual liquid (bulk or jet), not air.
@@ -1029,7 +1119,7 @@ func _fall(dt: float, t: float) -> void:
 		position.y = water + FOOT - 0.80 * sin(wipeout_progress * PI)
 		velocity.y = (position.y - old_y) / dt
 	lean *= exp(-3.0 * dt)
-	var early := _fall_elapsed + 0.00001 < FALL_TIME
+	var early := _fall_elapsed + 0.00001 < fall_time
 	if early and (not _regrip or _fall_elapsed < 0.70 or _gesture.steering.length_squared() < 0.09): return
 	if _physical_sampler.is_valid():
 		# A timed respawn into a saved "safe" column used to jump metres up
@@ -1041,6 +1131,11 @@ func _fall(dt: float, t: float) -> void:
 		if on_shore and _bed.contact:
 			_resolve_shore(t)
 			return
+		if arcade_mode:
+			# Raise a locally submerged deck with bounded acceleration, not a
+			# position reset. Never pull through a shell or drag down a jump.
+			if deck_gap > 0.22 and _bulk.hit >= 2 and not (_has_shell and _field.shell_contact(position+Vector3.UP*.7,t,.32)):
+				velocity.y = move_toward(velocity.y,clampf(deck_gap*4.4,1.0,4.0),dt*16.0)
 		if absf(deck_gap)>.24 or _bulk.hit<2: return
 		if _has_shell and _field.shell_contact(position+Vector3.UP*.7,t,.32): return
 		var drift := _flat(velocity)

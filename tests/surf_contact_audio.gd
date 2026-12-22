@@ -65,6 +65,35 @@ func _run() -> void:
 	sound.set_muted(false)
 	sound.advance(dt,&"wipeout",2.,0.)
 	check(not board.playing and not dunk.playing,"muted impact is never replayed")
+	check(sound.has_method("set_arcade_mode") and sound.has_method("play_reward"),
+		"arcade audio exposes controllable feedback")
+	if sound.has_method("set_arcade_mode") and sound.has_method("play_reward"):
+		sound.set_arcade_mode(true)
+		sound.advance(dt,&"surf",8.,0.)
+		sound.advance(dt,&"air",10.,0.)
+		var accent:AudioStreamPlayer = sound.get_node("ArcadeAccent")
+		check(accent.playing and not board.playing,"launch has an accent but no fake landing")
+		var launch_clip := accent.stream
+		sound.play_reward(1.)
+		check(accent.playing and accent.stream != launch_clip,"earned reward can replace a launch accent")
+		var earned_clip := accent.stream
+		var reward_db := accent.volume_db
+		sound.play_reward(0.)
+		check(accent.stream == earned_clip and accent.volume_db == reward_db,"repeated rewards cannot spam a voice")
+		sound.board_entry(point,Vector3.DOWN*4,460.,.7)
+		sound.advance(dt,&"surf",15.,.8)
+		var total := 0.
+		for voice:AudioStreamPlayer in sound.find_children("*","AudioStreamPlayer",true,false):
+			if voice.playing:
+				total+=db_to_linear(voice.volume_db)
+		check(total<.941,"arcade mix reserves headroom for a simultaneous landing and reward")
+		sound.advance(dt,&"wipeout",7.,0.)
+		check(not accent.playing and dunk.playing,"wipeout wins over accent")
+		sound.set_muted(true)
+		sound.play_reward(1.)
+		sound.set_muted(false)
+		sound.advance(dt,&"swim",1.,0.)
+		check(not accent.playing,"muted feedback does not replay")
 	for player in sound.find_children("*","AudioStreamPlayer",true,false): player.stop()
 	await create_timer(.14).timeout
 	sound.queue_free()

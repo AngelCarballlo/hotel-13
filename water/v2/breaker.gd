@@ -57,6 +57,7 @@ var plunge: Plunge
 var _face_at: Callable
 var _surface_at: Callable
 var _bed_at: Callable
+var _surface_contact: Callable
 var _bulk_velocity: Callable
 var _bulk_normal: Callable
 var _gravity := EARTH_G
@@ -99,8 +100,9 @@ func set_water_material(material:Material) -> void:
 
 ## Optional material-vertical velocity and normal from the same authoritative
 ## bulk field; useful with the full stage's previous physical snapshot.
-func set_surface_sampler(height_at:Callable) -> void:
+func set_surface_sampler(height_at:Callable, height_and_depth := Callable()) -> void:
 	_surface_at=height_at
+	_surface_contact=height_and_depth
 
 ## Optional analytic bathymetry of the same field. Helps signed contact
 ## vertices reuse an already measured surface instead of rebuilding a flow.
@@ -421,6 +423,8 @@ func _mark_dry(s:Section,dt:float)->void:
 	if s.dry_time>.14:s.touched=false
 
 func _water_distance(p:Vector3,known_surface:float=NAN)->Vector2:
+	if not is_finite(known_surface) and _surface_contact.is_valid():
+		return _surface_contact.call(p)
 	if _bed_at.is_valid():
 		var surface:=known_surface if is_finite(known_surface) else _elevation(p.x,p.z)
 		return Vector2(p.y-surface,maxf(0.0,surface-float(_bed_at.call(p.x,p.z))))

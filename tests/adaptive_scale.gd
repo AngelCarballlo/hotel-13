@@ -72,6 +72,17 @@ func _initialize() -> void:
 	feed(heavy, 1.0, 1.0 / 20.0)
 	check(is_equal_approx(heavy.scale, Adaptive.START_SCALE - 2.0 * Adaptive.STEP), "very slow window drops two steps")
 
+	# The compact controller keeps a normal quality floor unless sustained
+	# frame time is worse than 28 FPS, then permits the emergency range.
+	var compact := Adaptive.new()
+	compact.compact = true
+	feed(compact, 10.0, 1.0 / 32.0)
+	check(is_equal_approx(compact.scale, Adaptive.COMPACT_NORMAL_FLOOR), "moderately slow compact window preserves detail")
+	feed(compact, 4.0, 1.0 / 22.0)
+	check(is_equal_approx(compact.scale, Adaptive.MIN_SCALE), "truly overloaded compact device can fall further")
+	feed(compact, 4.0, 1.0 / 32.0)
+	check(is_equal_approx(compact.scale, Adaptive.MIN_SCALE), "a moderate but slow window does not increase resolution")
+
 	if failures.is_empty():
 		print("adaptive_scale: ok")
 		quit(0)
