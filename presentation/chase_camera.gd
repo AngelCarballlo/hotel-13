@@ -5,6 +5,7 @@ extends Camera3D
 const OPEN_SURF_BOOM := 1.10
 const MIN_ZOOM := .55
 const MAX_ZOOM := 3.0
+var _arcade_framing := false
 var _zoom_goal := 1.0
 var _zoom := 1.0
 var _yaw := 0.0
@@ -48,6 +49,9 @@ func _ready() -> void:
 func set_zoom_factor(value:float)->void:
 	if is_finite(value):
 		_zoom_goal=clampf(value,MIN_ZOOM,MAX_ZOOM)
+
+func set_arcade_framing(enabled: bool) -> void:
+	_arcade_framing = enabled
 
 func set_wave_context(tube: float, surface_normal: Vector3) -> void:
 	_tube = clampf(tube,0.0,1.0)
@@ -94,7 +98,7 @@ func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, s
 	_focus = shot[1]
 	fov = shot[2]
 	_initialised = true
-	_point_at_focus()
+	_point_at_focus(INF, _look_allowance(state))
 
 func advance(delta: float, target_position: Vector3, velocity: Vector3, state: StringName, heading: Vector3) -> void:
 	if not _initialised or _last_target.distance_squared_to(target_position) > 324.0:
@@ -239,7 +243,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	_roof_mix=lerpf(_roof_mix,float(wants_roof),1.0-exp(-(8.0 if wants_roof else 4.0)*dt))
 	var lens:=lerpf(float(shot[2]),maxf(float(shot[2]),_roof_fov),_roof_mix)
 	fov = lerpf(fov,lens,1.0-exp(-(6.0 if wants_roof else 2.25)*dt))
-	_point_at_focus(deg_to_rad(282.0)*dt if _remount_view_for > 0.0 else INF)
+	_point_at_focus(deg_to_rad(282.0)*dt if _remount_view_for > 0.0 else INF, _look_allowance(state))
 
 ## Fraction of the boom visible from the chest. The first sample is near the pivot; the
 ## radius expands towards the eye to protect its near plane without treating the rider as a wall.
@@ -328,22 +332,40 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		var opening:=1.0-.65*_tube
 		rear+=2.8*_set_size*opening
 		height+=.90*_set_size*opening
+	# Put the water Lúa is about to cross nearer the centre of the frame.
+	# In an aerial, the aim moves toward the landing, not up with the peak.
+	# Only the aim and lens change; the shell-protected eye and horizon stay put.
+	var look_down := 0.0
+	if _arcade_framing and (state == &"surf" or state == &"air"):
+		var open := 1.0-smoothstep(.06,.42,_tube)
+		lead += lerpf(.72,1.34,run)*open
+		angle += lerpf(.8,2.4,run)*open
+		if state == &"air":
+			lead += .34*open
+			look_down = (.27+.40*smoothstep(.15,4.0,-velocity.y))*open
 	var right := forward.cross(Vector3.UP)
 	var pivot:=target+Vector3.UP*focus_height
 	var camera_pos:=pivot+(-forward*rear+Vector3.UP*(height-focus_height)+right*side)*_zoom
 	var aim := target + forward*lead + Vector3.UP*focus_height + right*(side*0.19)
-	aim.y += clampf(velocity.y*0.037,-0.13,0.17)
+	aim.y += clampf(velocity.y*0.037,-0.13,0.17)-look_down
 	return [camera_pos,aim,angle]
 
 static func _flat_distance(a:Vector3,b:Vector3)->float:
 	return Vector2(a.x-b.x,a.z-b.z).length()
 
-func _point_at_focus(max_turn:float=INF) -> void:
+func _look_allowance(state: StringName) -> float:
+	if not _arcade_framing or (state != &"surf" and state != &"air"):
+		return .16
+	# Keep the extra look-ahead off the rim of a tube and out of emergency
+	# side shots; even the narrow portrait layout keeps the whole rider.
+	return .16+.11*(1.0-smoothstep(.06,.42,_tube))*(1.0-_avoid_mix)
+
+func _point_at_focus(max_turn:float=INF, look_allowance: float=.16) -> void:
 	var view := _focus-global_position
 	if _has_body and _shell_sampler.is_valid():
 		# As the boom closes the same metre of lead can put the rider off a phone screen.
 		var to_body := _body-global_position
-		view = to_body + (_focus-_body).limit_length(to_body.length()*.16)
+		view = to_body + (_focus-_body).limit_length(to_body.length()*look_allowance)
 	if view.length_squared()>0.01 and absf(view.normalized().y)<0.995:
 		# The body rises from the water on the same tick as the remount.
 		# Limit the resulting aiming change, even if the boom itself moved little.

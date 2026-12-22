@@ -10,6 +10,7 @@ const MIN_LAUNCH_CHARGE := .16
 const RECENTER_SECONDS := .12
 const RECENTER_RATIO := .78
 
+var arcade := false
 var steering := Vector2.ZERO
 var charge := 0.0
 var mode := Mode.IDLE
@@ -70,7 +71,9 @@ func advance(dt: float, may_charge: bool) -> void:
 		_eligible_hold += step
 	else:
 		_eligible_hold = 0.0
-	if mode == Mode.PENDING and _eligible_hold >= ARM_SECONDS:
+	var arm := 0.18 if arcade else ARM_SECONDS
+	var full := 0.54 if arcade else FULL_SECONDS
+	if mode == Mode.PENDING and _eligible_hold >= arm:
 		mode = Mode.COMPRESS
 	if mode == Mode.COMPRESS:
 		if not may_charge:
@@ -78,7 +81,7 @@ func advance(dt: float, may_charge: bool) -> void:
 			charge = 0.0
 			drag(pointer_id, _origin + _offset)
 			return
-		charge = clampf((_eligible_hold - ARM_SECONDS) / (FULL_SECONDS - ARM_SECONDS), 0.0, 1.0)
+		charge = clampf((_eligible_hold - arm) / (full - arm), 0.0, 1.0)
 		# After aiming a jump, returning to the centre is a deliberate cancel.
 		# Simply holding without ever aiming remains the normal pump gesture.
 		var back_to_centre := _jump_aimed and _offset.length_squared() <= pow(_slop*RECENTER_RATIO,2)
@@ -97,8 +100,9 @@ func release(id: int, point: Vector2) -> Dictionary:
 	if not active() or id != pointer_id: return {}
 	drag(id, point)
 	var jump := {}
-	if jump_armed() and _offset.length() >= _jump_span:
-		jump = {"strength": charge, "direction": _offset.normalized()}
+	if jump_armed() and (arcade or _offset.length() >= _jump_span):
+		var direction := _offset.normalized() if _offset.length() >= _jump_span else Vector2.UP
+		jump = {"strength": maxf(charge,0.42) if arcade else charge, "direction": direction}
 	cancel()
 	return jump
 

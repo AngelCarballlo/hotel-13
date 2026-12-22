@@ -4,9 +4,11 @@ extends CanvasLayer
 signal paused_toggled(value: bool)
 signal zoom_changed(factor: float)
 signal restart_requested
+signal mode_requested(enabled: bool)
 signal muted_toggled(value: bool)
 signal board_selected(kind: StringName)
 
+const ARCADE_RUN := preload("res://ui/arcade_run.gd")
 const FIRST_RIDE := preload("res://ui/first_ride_hints.gd")
 const PREFS := "user://surf_settings.cfg"
 const AdaptiveScale := preload("res://ui/adaptive_scale.gd")
@@ -39,6 +41,11 @@ var panel := PanelContainer.new()
 var home := VBoxContainer.new()
 var settings := VBoxContainer.new()
 var heading := Label.new()
+var _eyebrow := Label.new()
+var _restart_button: Button
+var _hints_button: Button
+var _mode_button: Button
+var _arcade: ARCADE_RUN
 var closer_button: Button
 var farther_button: Button
 var zoom_label := Label.new()
@@ -53,8 +60,8 @@ var fps_button: Button
 var touch_owner: Button
 var touch_id := -1
 var muted := false
-var modest := OS.has_feature("web") or OS.has_feature("mobile")
-var auto_resolution := false
+var modest := false
+var auto_resolution := OS.has_feature("web") or OS.has_feature("mobile")
 var board: StringName = &"shortboard"
 var cap := 60
 var adaptive := AdaptiveScale.new()
@@ -104,11 +111,10 @@ func _ready() -> void:
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 4)
 	panel.add_child(stack)
-	var eyebrow := Label.new()
-	eyebrow.text = "GHERKIN GAMES     /     SESIÓN LIBRE"
-	eyebrow.add_theme_color_override("font_color", FOAM)
-	eyebrow.add_theme_font_size_override("font_size", 10)
-	stack.add_child(eyebrow)
+	_eyebrow.text = "GHERKIN GAMES     /     SESIÓN LIBRE"
+	_eyebrow.add_theme_color_override("font_color", FOAM)
+	_eyebrow.add_theme_font_size_override("font_size", 10)
+	stack.add_child(_eyebrow)
 	heading.add_theme_font_size_override("font_size", 27)
 	heading.add_theme_color_override("font_color", PEARL)
 	stack.add_child(heading)
@@ -134,8 +140,13 @@ func _ready() -> void:
 	farther_button.accessibility_name = "Alejar cámara"
 	farther_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_action(home, "Settings", "Ajustes", func(): show_settings(true))
-	add_action(home, "Restart", "Volver a la playa", _restart)
-	add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
+	var mode_row := HBoxContainer.new()
+	home.add_child(mode_row)
+	_restart_button = add_action(mode_row, "Restart", "Volver a la playa", _restart)
+	_mode_button = add_action(mode_row, "Mode", "Reto arcade", _switch_mode)
+	_restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mode_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hints_button = add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
 	mute_button = add_action(settings, "Mute", "", _toggle_audio)
 	fps_button = add_action(settings, "Cap", "", _toggle_cap)
 	graphics_button = add_action(settings, "Resolution", "", _toggle_graphics)
@@ -147,8 +158,9 @@ func _ready() -> void:
 		if saved_zoom is int: zoom_index = clampi(saved_zoom, 0, ZOOM_LAST)
 		muted = prefs.get_value("surf", "muted", false) == true
 		cap = 30 if prefs.get_value("surf", "fps_cap", 60) == 30 else 60
-		modest = prefs.get_value("surf", "low_resolution", modest) == true
-		auto_resolution = prefs.get_value("surf", "auto_resolution", false) == true
+		if prefs.has_section_key("surf", "low_resolution") or prefs.has_section_key("surf", "auto_resolution"):
+			modest = prefs.get_value("surf", "low_resolution", false) == true
+			auto_resolution = prefs.get_value("surf", "auto_resolution", false) == true
 		var saved_board := StringName(str(prefs.get_value("surf", "board", board)))
 		if BOARD_NAMES.has(saved_board): board = saved_board
 	apply_settings()
@@ -211,6 +223,7 @@ func _layout() -> void:
 		var screen := DisplayServer.screen_get_size()
 		if rect.has_area(): safe = Vector2(maxi(0, screen.x - rect.end.x), maxi(0, rect.position.y)) / dp
 	first_ride.place(host.size.x, safe.y)
+	if _arcade != null: _arcade.place(safe.y)
 	pause_button.size = Vector2(48, 48)
 	pause_button.position = Vector2(host.size.x - safe.x - 56, safe.y + 6)
 	panel.custom_minimum_size.x = minf(305.0, maxf(180, host.size.x - 28))
@@ -228,9 +241,32 @@ func set_paused(value: bool) -> void:
 	shade.visible = value
 	pause_button.visible = not value
 	first_ride.suspend(value)
+	if _arcade != null:
+		_arcade.visible = not value
+		if value: set_stats_text(_arcade.summary())
 	get_tree().paused = value
 	show_settings(false)
 	paused_toggled.emit(value)
+
+## Put the arcade results under the pause shade and let the existing touch
+## router own the retry button just like the pause and zoom buttons.
+func mount_arcade(run: ARCADE_RUN) -> void:
+	_arcade = run
+	host.add_child(run)
+	host.move_child(run, shade.get_index())
+	buttons.append(run.retry_button)
+	_eyebrow.text = "GHERKIN GAMES     /     RETO ARCADE"
+	_restart_button.text = "Otra manga"
+	_hints_button.hide()
+	_mode_button.text = "Surf libre"
+	set_stats_text(run.summary())
+	_layout()
+
+
+func _switch_mode() -> void:
+	set_paused(false)
+	mode_requested.emit(_arcade == null)
+
 
 func _replay_hints() -> void:
 	first_ride.reset()
@@ -303,7 +339,10 @@ func _apply_3d_scale() -> void:
 	if (modest or auto_resolution) and (OS.has_feature("web") or OS.has_feature("mobile")):
 		# Integer/pixel-art layout should retain its chosen resolution.
 		if window.content_scale_mode != Window.CONTENT_SCALE_MODE_VIEWPORT:
-			scale_3d = compact_3d_scale(Vector2(window.size),scale_3d)
+			# Auto adapts the already-capped 3D raster, not the UI/output.
+			# Applying only a min() here pins all steps on a high-DPI canvas.
+			scale_3d = compact_3d_scale(Vector2(window.size), 0.85) * scale_3d if auto_resolution \
+				else compact_3d_scale(Vector2(window.size), scale_3d)
 	get_viewport().scaling_3d_scale = scale_3d
 
 
@@ -330,6 +369,7 @@ func apply_settings() -> void:
 	zoom_label.text = "Cámara\n%s×" % ("%.2f" % zoom_factor).replace(".", ",")
 	AudioServer.set_bus_mute(0, muted)
 	Engine.max_fps = cap
+	adaptive.compact = OS.has_feature("web") or OS.has_feature("mobile")
 	adaptive.set_frame_cap(cap)
 	if auto_resolution and not _adaptive_active:
 		adaptive.reset()

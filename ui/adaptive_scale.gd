@@ -7,6 +7,8 @@ extends RefCounted
 ## windows are slow we step back down and wait twice as long before probing again.
 
 const MIN_SCALE := 0.6
+const COMPACT_NORMAL_FLOOR := 0.75
+const COMPACT_EMERGENCY_FRAME := 1.0 / 28.0
 const MAX_SCALE := 1.0
 const START_SCALE := 0.85
 const STEP := 0.05
@@ -20,6 +22,7 @@ const SETTLED_WINDOWS := 2   # Good windows after a probe before it counts as ke
 
 var scale := START_SCALE
 var budget := 1.0 / 60.0
+var compact := false
 
 var _time := 0.0
 var _frames := 0
@@ -69,7 +72,10 @@ func _slow_window(average: float) -> bool:
 		_cooldown = minf(_cooldown * 2.0, MAX_COOLDOWN)
 		_probing = false
 	var drop := STEP * (2.0 if average > budget * VERY_SLOW_RATIO else 1.0)
-	return _apply(scale - drop)
+	# Render normally at >=360px of a 480px cap. Only a genuinely sluggish
+	# window can spend more image quality; a slow window must never raise scale.
+	var floor_scale := COMPACT_NORMAL_FLOOR if compact and average < COMPACT_EMERGENCY_FRAME else MIN_SCALE
+	return _apply(maxf(scale - drop, minf(scale, floor_scale)))
 
 
 func _good_window() -> bool:

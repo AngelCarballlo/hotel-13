@@ -4,6 +4,7 @@ extends Node3D
 const RIDER_MODEL := preload("res://presentation/lua.glb")
 const BOARD_MODEL := preload("res://presentation/salitre.glb")
 
+var _arcade_pose := false
 var _skeleton: Skeleton3D
 var _board: Node3D
 var _leash: MultiMesh
@@ -44,6 +45,12 @@ func _ready() -> void:
 	_make_leash()
 	apply_pose(0.0, &"walk", Vector3.ZERO, 0.0, Vector3.UP, 0.0)
 
+func set_arcade_pose(enabled: bool) -> void:
+	if _arcade_pose != enabled:
+		_arcade_pose = enabled
+		# Arcade can open already on the board, not in the ready() beach pose.
+		_first = true
+
 ## The actual torso centre is available to the camera even on a steep face.
 func camera_anchor_world() -> Vector3:
 	return _skeleton.to_global(_skeleton.get_bone_global_pose(_bones.Chest).origin) if _skeleton else global_position+Vector3.UP*.85
@@ -68,7 +75,8 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	_walk = lerpf(_walk, float(state == &"walk"), blend)
 	_prone = lerpf(_prone, float(state == &"swim" or state == &"paddle"), blend)
 	_air = lerpf(_air, float(state == &"air"), blend)
-	_wipe = lerpf(_wipe, float(state == &"wipeout"), 1.0-exp(-12.0*dt))
+	var wipe_rate := 19.0 if _arcade_pose and state != &"wipeout" else 12.0
+	_wipe = lerpf(_wipe, float(state == &"wipeout"), 1.0-exp(-wipe_rate*dt))
 	_charge = lerpf(_charge, clampf(charge,0,1), 1.0-exp(-12.0*dt))
 	_turn = lerpf(_turn, clampf(steer,-1,1), 1.0-exp(-8.0*dt))
 	var speed := Vector2(velocity.x,velocity.z).length()
@@ -92,13 +100,14 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	_tuck = lerpf(_tuck,apex if flying else 0.0,1.0-exp(-14.0*dt))
 	var tuck := _air*_tuck
 	var descent := _air*smoothstep(.35,2.7,-velocity.y) if flying else 0.0
-	var contact := _landing*_jump_dynamics if state==&"surf" else 0.0
+	var contact := _landing*maxf(_jump_dynamics,.52 if _arcade_pose else 0.0) if state==&"surf" else 0.0
 	var follow := 24.0 if contact>_landing_follow else 12.0
 	_landing_follow = lerpf(_landing_follow,contact,1.0-exp(-follow*dt))
 	var compression := clampf(.24*smoothstep(2,9,speed) + .64*tuck + .10*descent + .05*absf(_turn)
 		+ .48*_landing + .27*_landing_follow + .80*_charge, 0, 1.18)
 	# A grounded weight shift and slightly asymmetrical stance, not a held A-pose.
-	var body_roll := -.21*_turn + .12*clampf(surface_normal.x,-.75,.75)
+	var carve := smoothstep(2.0,9.0,speed)*(1.0-_air)*surf if _arcade_pose else 0.0
+	var body_roll := -(.21+.11*carve)*_turn + .12*clampf(surface_normal.x,-.75,.75)
 	var world_up_local := (global_basis.orthonormalized().transposed()*Vector3.UP).normalized()
 	var slope := acos(clampf(world_up_local.y,-1.0,1.0))
 	# Keep the torso in the hollow while the rail follows a steep face. The soles still bind to the deck.
@@ -202,7 +211,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		# across the rail. Wrists receive the lean slightly before elbows lock.
 		var carving_reach := Vector3(.28,-.078+rhythm,-.34) if side<0 else Vector3(-.25,-.23+rhythm,.30)
 		carving_reach += Vector3(.08,-.09,.025*sg)*_charge
-		carving_reach.y += sg*_turn*.13
+		carving_reach.y += sg*_turn*(.13+.045*carve)
 		reach = reach.lerp(carving_reach,rail_stance)
 		reach.x += .13*_turn
 		var wrist := shoulder + Quaternion.IDENTITY.slerp(righting,.70*balance)*reach
