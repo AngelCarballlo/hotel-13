@@ -3,12 +3,19 @@ extends Camera3D
 ## reset_chase() is for teleports. Ordinary state changes only move the spring goals.
 
 const OPEN_SURF_BOOM := 1.10
+const MIN_ZOOM := .55
+const MAX_ZOOM := 3.0
+var _zoom_goal := 1.0
+var _zoom := 1.0
 var _yaw := 0.0
 var _spring_speed := Vector3.ZERO
 var _last_target := Vector3.ZERO
 var _focus_speed := Vector3.ZERO
 var _focus := Vector3.ZERO
 var _tube := 0.0
+var _set_size := 0.0
+var _set_goal := 0.0
+var _set_probe_in := 0.0
 var _wall := Vector3.UP
 var _bank_side := 0.0
 var _initialised := false
@@ -36,6 +43,12 @@ func _ready() -> void:
 	keep_aspect = Camera3D.KEEP_HEIGHT
 	top_level = true
 
+## Distance preference from pause. Only advance() moves the live rig: changing
+## the menu while frozen never teleports the eye or rotates steering axes.
+func set_zoom_factor(value:float)->void:
+	if is_finite(value):
+		_zoom_goal=clampf(value,MIN_ZOOM,MAX_ZOOM)
+
 func set_wave_context(tube: float, surface_normal: Vector3) -> void:
 	_tube = clampf(tube,0.0,1.0)
 	_wall = surface_normal
@@ -61,6 +74,10 @@ func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, s
 		direction = Vector3.FORWARD
 	_yaw = atan2(-direction.x,-direction.z)
 	_bank_side = 0.0
+	_zoom=_zoom_goal
+	_set_size=0.0
+	_set_goal=0.0
+	_set_probe_in=0.0
 	_avoid_mix = 0.0
 	_avoid_hold=0.0
 	_roof_mix=0.0
@@ -80,7 +97,7 @@ func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, s
 	_point_at_focus()
 
 func advance(delta: float, target_position: Vector3, velocity: Vector3, state: StringName, heading: Vector3) -> void:
-	if not _initialised or global_position.distance_squared_to(target_position) > 324.0:
+	if not _initialised or _last_target.distance_squared_to(target_position) > 324.0:
 		reset_chase(target_position,heading,state)
 	if delta <= 0.0:
 		return
@@ -104,6 +121,8 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var forward := Vector3(-sin(_yaw),0,-cos(_yaw))
 	var right := forward.cross(Vector3.UP)
 	_bank_side = lerpf(_bank_side,clampf(_wall.dot(right)*1.8,-1,1),1.0-exp(-2.2*dt))
+	_zoom=move_toward(_zoom,lerpf(_zoom,_zoom_goal,1.-exp(-3.3*dt)),.95*dt)
+	_read_set(dt,target_position,state)
 	var shot := _composition(target_position,forward,velocity,state,speed)
 	var p: Vector3 = shot[0]
 	var aim: Vector3 = shot[1]
@@ -126,7 +145,8 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 			tangent=-tangent
 		if _avoid_mix<.10 or tangent.dot(_contour)>0.0:
 			_contour=tangent
-		side_eye = pivot - _contour*3.05 + Vector3.UP*.65 + Vector3.BACK*1.05
+		var side_offset:Vector3 = -_contour*(3.05+3.3*_set_size) + Vector3.UP*(.65+.80*_set_size) + Vector3.BACK*1.05
+		side_eye = pivot + side_offset*_zoom
 		var horizon := .86
 		var look_shift := velocity*horizon
 		look_shift.y=clampf(look_shift.y,-.18,.85)
@@ -151,9 +171,9 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var shift := target_position-_last_target
 	_last_target = target_position
 	var carry_horizontal := lerpf(.84,.98,_tube)
-	var carried := Vector3(shift.x*carry_horizontal,shift.y*.23,shift.z*carry_horizontal)
+	var carried := Vector3(shift.x*carry_horizontal,shift.y*lerpf(.23,.82,_set_size),shift.z*carry_horizontal)
 	var baseline := _free_eye+carried
-	_focus += Vector3(shift.x*.90,shift.y*.38,shift.z*.90)
+	_focus += Vector3(shift.x*.90,shift.y*lerpf(.38,.86,_set_size),shift.z*.90)
 	var hp := _step_spring(baseline,_spring_speed,p,6.8,dt)
 	var vp := _step_spring(baseline,_spring_speed,p,4.7,dt)
 	_free_eye = Vector3(hp[0].x,vp[0].y,hp[0].z)
@@ -195,6 +215,11 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 		var boom := carried_eye.distance_to(pivot)
 		var rate := 6.0 if state == &"wipeout" else minf(15.0, maxf(3.0, boom*4.5))
 		global_position = carried_eye.move_toward(global_position,rate*dt)
+		# A long arm may skim the back of a moving swell *during* the final
+		# blend even when both end points were safe. Correct the lens only.
+		if _zoom>1.01 and _height_sampler.is_valid():
+			var floor_after:=float(_height_sampler.call(Vector2(global_position.x,global_position.z)))
+			if global_position.y<floor_after+.09: global_position.y=floor_after+.09
 	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
 	_focus = af[0]
 	_focus_speed = af[1]
@@ -232,6 +257,27 @@ func _unobstructed(pivot: Vector3, eye: Vector3, lead: float, margin: float) -> 
 		if wet_wall or below:
 			return maxf(0,u-(1.14/count)-.045/maxf(.1,distance))
 	return 1.0
+
+# Detect a physically tall face near the rider, not altitude gained from a jump.
+# Sea level is world Y=0. Nearby face samples run at 5 Hz; no extra
+# shell intersections, wave packet lookups or camera-relative steering changes.
+func _read_set(dt:float,target:Vector3,state:StringName)->void:
+	_set_probe_in -= dt
+	if state not in [&"surf",&"swim",&"air"] or not _height_sampler.is_valid():
+		_set_goal=0.0
+		_set_probe_in=0.0
+	elif _set_probe_in<=0.0:
+		_set_probe_in=.20
+		var point:=Vector2(target.x,target.z)
+		var sampled:=float(_height_sampler.call(point))
+		var uphill:=Vector2(-_wall.x,-_wall.z)
+		if uphill.length_squared()>.014:
+			sampled=maxf(sampled,float(_height_sampler.call(point+uphill.normalized()*11.0)))
+		# The next breaker approaches this beach from negative Z. Read
+		# towards open sea as well: a flat trough has no useful uphill normal.
+		sampled=maxf(sampled,float(_height_sampler.call(point+Vector2.UP*17.0)))
+		_set_goal=smoothstep(5.5,13.0,sampled)
+	_set_size=lerpf(_set_size,_set_goal,1.0-exp(-(2.5 if _set_goal>_set_size else 1.6)*dt))
 
 func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: StringName, speed: float) -> Array:
 	var run := smoothstep(1.5,13.0,speed)
@@ -276,8 +322,15 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		lead = lerpf(lead,0.83,_tube)
 		angle = lerpf(angle,62.0,_tube)
 		side = lerpf(side,_bank_side*.31,_tube)
+	if state in [&"surf",&"swim",&"air"]:
+		# Give the pilot a little more forward water and scale, not a wide
+		# spectator shot; the tighter shell-aware composition still takes over.
+		var opening:=1.0-.65*_tube
+		rear+=2.8*_set_size*opening
+		height+=.90*_set_size*opening
 	var right := forward.cross(Vector3.UP)
-	var camera_pos := target - forward*rear + Vector3.UP*height + right*side
+	var pivot:=target+Vector3.UP*focus_height
+	var camera_pos:=pivot+(-forward*rear+Vector3.UP*(height-focus_height)+right*side)*_zoom
 	var aim := target + forward*lead + Vector3.UP*focus_height + right*(side*0.19)
 	aim.y += clampf(velocity.y*0.037,-0.13,0.17)
 	return [camera_pos,aim,angle]

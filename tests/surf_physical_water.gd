@@ -202,8 +202,10 @@ func test_sustained_pearling() -> void:
 		clock += DT; r.advance(DT,clock)
 		max_step=maxf(max_step,r.position.distance_to(before))
 	check(r.state==&"wipeout" and max_step<0.10 and not had_input and events.size()==1,"The physical reaction advances continuously, without a second event or unrequested launch")
+	var before_remount:Vector3 = r.position
 	clock += DT; r.advance(DT,clock)
-	check(r.state==&"surf" and is_equal_approx(clock-first_wipeout,1.5) and absf(r.position.y-pond.level)<0.12,"Pearling preserves exactly the existing 1.50 s recovery to clear water")
+	check(r.state==&"surf" and is_equal_approx(clock-first_wipeout,1.5) and absf(r.position.y-pond.level)<.24 and r.position.distance_to(before_remount)<.1,
+		"Pearling preserves 1.50 s clear-water recovery without snapping the deck to a chosen waterline")
 	print("pearling: reacted at %.3f s; max physical frame step %.4f m; recovered at %.3f s" % [first_wipeout,max_step,clock])
 	r.free()
 

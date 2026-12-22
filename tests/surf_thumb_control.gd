@@ -88,6 +88,8 @@ func _remount() -> Dictionary:
 	var fell := -1.0
 	var retry := false
 	var recovery := -1.0
+	var first_stroke := -1.0
+	var recovery_step := 0.0
 	var release := p
 	var reason := ""
 	_touch(p,true)
@@ -103,7 +105,11 @@ func _remount() -> Dictionary:
 			release = p+Vector2.RIGHT*span
 			_drag(release)
 			retry = true
+		var last:Vector3=w.rider.position
 		if not w.step_simulation(dt): break
+		if fell>=0:
+			recovery_step=maxf(recovery_step,w.rider.position.distance_to(last))
+			if first_stroke<0. and w.rider.paddling: first_stroke=t-fell
 		if fell < 0 and w.rider.state == &"wipeout":
 			fell = t
 			reason = w.rider.last_landing.reason
@@ -112,7 +118,7 @@ func _remount() -> Dictionary:
 			recovery = t-fell
 			break
 	_touch(release,false)
-	var stats := {"fall_s":fell,"cause":reason,"retry_s":recovery,"jump":not w.rider.last_takeoff.is_empty()}
+	var stats := {"fall_s":fell,"cause":reason,"retry_s":recovery,"stroke_s":first_stroke,"max_step":recovery_step,"jump":not w.rider.last_takeoff.is_empty()}
 	w.free()
 	return stats
 
@@ -156,7 +162,10 @@ func _run() -> void:
 			else: ok = ok and run.catch_s < 0 and run.offshore_m > 24
 	var late := _remount()
 	print("REMOUNT ",late)
-	ok = ok and late.fall_s > 0 and late.retry_s > 0.6 and late.retry_s < 1.35 and not late.jump
+	# Steering returns before one second. On the cold native set the board
+	# rides the detached lip through t+2; standing at t+.70 meant teleporting.
+	ok = ok and late.fall_s>0 and late.stroke_s>0 and late.stroke_s<.85 and late.retry_s>.6
+	ok = ok and late.retry_s<(1.45 if Engine.physics_ticks_per_second==30 else 3.0) and late.max_step*Engine.physics_ticks_per_second<15 and not late.jump
 	for face:float in [0.0,0.38]:
 		var coast := _pump_speed(face,false)
 		var pump := _pump_speed(face,true)

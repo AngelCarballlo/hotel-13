@@ -822,6 +822,12 @@ func _air_contact_step(dt:float,t:float) -> void:
 	if _intentional_flight:
 		var inward := maxf(0.0,-(velocity-flow).dot(_raw_normal))
 		var absorbed := inward*lerpf(.18,.66,clean_angle)
+		# A well aligned planing hull can dissipate the remaining entry
+		# within roughly one probe draft. Use a relative-normal impulse:
+		# a rising surface counts, tangent and height are never edited.
+		var draft_speed := sqrt(2.0*_hydro.gravity_m_s2*HULL_PROBE_RADIUS)
+		var deck_slam := maxf(0.0,inward-draft_speed)*smoothstep(.45,.80,deck_alignment)
+		absorbed = maxf(absorbed,deck_slam)
 		velocity += _raw_normal*absorbed
 		water_impulse = HULL_MASS*absorbed
 	if impact > .65 and water_impulse > 0.0:
@@ -939,7 +945,10 @@ func _take_off(t: float) -> void:
 		var push := smoothstep(1.35,5.0,speed)
 		upward += packed*push*(1.34 + .85*lip + 1.05*aerial)
 	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * (0.62 + aerial * 0.45)
-	velocity.y = upward + clampf(_support_rate, -1.0, 2.4) * 0.50
+	# The jump adds an impulse to the ridden face. Replacing hull velocity
+	# with a world-space target makes a descending giant swell launch the
+	# board through twice its intended arc, then plunge through the deck.
+	velocity.y = upward + (_support_rate if _intentional_flight else clampf(_support_rate,-1.0,2.4)*.50)
 	last_takeoff = {"time": t, "position": position, "speed": speed, "lip": lip, "aerial": aerial, "vertical": velocity.y}
 	_air_for = 0.0
 	_state(&"air")
@@ -996,6 +1005,20 @@ func _fall(dt: float, t: float) -> void:
 	_fall_elapsed += dt
 	wipeout_progress = minf(_fall_elapsed / FALL_TIME, 1.0)
 	if _physical_sampler.is_valid() and last_landing.get("reason", "") != "sand":
+		# Once back on the board, a held stroke can clear the falling lip
+		# before standing. Use the actual liquid (bulk or jet), not air.
+		var intent := _to_world(_gesture.steering)
+		paddling = false
+		if _fall_elapsed>.36 and intent.length_squared()>.04 and (_bulk.hit>0 or _lip_speed>.1):
+			paddling = true
+			var stroke := intent
+			if _has_shell and _field.shell_contact(position+Vector3.UP*.7,t,.32):
+				# This beach's broken water moves shoreward (+Z). Paddle out
+				# of the collapsing curtain instead of remounting inside it.
+				stroke = (intent + Vector3.BACK*1.35).normalized()*intent.length()
+			var horizontal := _flat(velocity)
+			var rowing := maxf(0.0,7.0*stroke.length()-horizontal.dot(stroke.normalized()))
+			velocity += stroke.normalized()*minf(8.0,rowing*3.0)*dt
 		# The submerged hull keeps its momentum. No planing while the rider
 		# is off the deck and no old height-following wipeout animation.
 		_integrate_physical_water(dt,t,true)
@@ -1008,6 +1031,25 @@ func _fall(dt: float, t: float) -> void:
 	lean *= exp(-3.0 * dt)
 	var early := _fall_elapsed + 0.00001 < FALL_TIME
 	if early and (not _regrip or _fall_elapsed < 0.70 or _gesture.steering.length_squared() < 0.09): return
+	if _physical_sampler.is_valid():
+		# A timed respawn into a saved "safe" column used to jump metres up
+		# or down as giant crests passed. Let this same hull physically reach
+		# the local surface; the fall timer is permission, not a destination.
+		var water_y:float = _field.sample_height(position.x,position.z,t)
+		var deck_gap := water_y-position.y
+		var on_shore := water_y-_ground_y(position.x,position.z)<SHALLOW_SHORE_DEPTH
+		if on_shore and _bed.contact:
+			_resolve_shore(t)
+			return
+		if absf(deck_gap)>.24 or _bulk.hit<2: return
+		if _has_shell and _field.shell_contact(position+Vector3.UP*.7,t,.32): return
+		var drift := _flat(velocity)
+		if drift.length_squared()>1.0:
+			heading = drift.normalized()
+		_regrip = false
+		_state(&"surf")
+		landing_compression = .26
+		return
 	var safe := position
 	var found_clear := false
 	# Try a nearby shoulder before the last clear patch; no lives, no menu.

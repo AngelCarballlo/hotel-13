@@ -16,6 +16,7 @@ var _entry:AudioStreamPlayer
 var _board:AudioStreamPlayer
 var _board_impulse:=0.
 var _break_wash:=0.
+var _plunge_wash:=0.
 var _listener:=Vector3.ZERO
 var _step:AudioStreamPlayer
 var _armed:=false
@@ -65,6 +66,7 @@ func set_muted(value:bool) -> void:
 	if value:
 		_board_impulse=0.
 		_break_wash=0.
+		_plunge_wash=0.
 		_board.stop()
 		_entry.stop()
 		_step.stop()
@@ -82,12 +84,15 @@ func board_entry(_point:Vector3,_velocity:Vector3,impulse:float,_flight:float) -
 
 ## The breaker sends one hit per crest section. Combine them into one wash envelope:
 ## no per-section players, and a denser mesh must not create a louder crash.
-func break_reentry(point:Vector3,_velocity:Vector3,spread:float,impulse:float,_age:float) -> void:
+func break_reentry(point:Vector3,velocity:Vector3,spread:float,impulse:float,_age:float) -> void:
 	if not _armed or _muted: return
 	var distance:=_listener.distance_to(point)
 	var near:=1.-smoothstep(3.,25.,distance)
 	var strength:=smoothstep(3.,200.,impulse/maxf(.25,spread))
-	_break_wash=maxf(_break_wash,near*strength)
+	var hit:=near*strength
+	_break_wash=maxf(_break_wash,hit)
+	# Deeper plunges leave a longer wash, not another overlapping impact clip.
+	_plunge_wash=maxf(_plunge_wash,hit*smoothstep(7.,11.,-velocity.y))
 
 func advance(delta:float,state:StringName,speed:float,near_breaker:float) -> void:
 	if not _armed or _muted:
@@ -99,8 +104,9 @@ func advance(delta:float,state:StringName,speed:float,near_breaker:float) -> voi
 	var cavity:=smoothstep(.12,.87,clampf(near_breaker,0.,1.)) if state==&"surf" else 0.
 	var shore_proximity:=clampf(1.-absf(_listener.z)/45.,.08,1.)
 	var bed:=.36 if not falling else .052
-	var wash:=(.36*shore_proximity+.07+.32*_break_wash)*(1.-.77*cavity)
+	var wash:=(.36*shore_proximity+.07+.32*maxf(_break_wash,_plunge_wash))*(1.-.77*cavity)
 	_break_wash*=exp(-delta/.64)
+	_plunge_wash*=exp(-delta/1.26)
 	var rail:=(.11+.54*zoom+_lean*.08)*(1.-.64*cavity)*(1.-.20*_charge) if state==&"surf" else 0.
 	if state==&"swim": rail=.075+.06*zoom
 	if state==&"air": rail=.039*zoom

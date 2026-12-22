@@ -2,8 +2,14 @@ extends RefCounted
 ## Local reconstruction of a plunging breaker. +Z runs shoreward. All queries
 ## use the same phase, including the previous tick for material velocity.
 const SPEED := 3.35
-const PERIOD := 16.0
-const LENGTH := SPEED*PERIOD
+# The first packet is a forgiving lesson. Outgoing Atlantic sets have both
+# longer wavelengths and faster phase speeds; they do not stack on the tutorial.
+const OPENING_SPACING := SPEED*16.0
+const TRAIN_SPEED_RATIO := 2.20
+const PERIOD := 9.5
+const LENGTH := SPEED*TRAIN_SPEED_RATIO*PERIOD
+const SHORE := -2.0
+const LARGE_EVERY := 10
 var origin := 0.0
 
 func _pocket(x:float) -> float:
@@ -16,33 +22,92 @@ func _travel(t:float) -> float:
 func _speed(t:float) -> float:
 	return SPEED + 2.4*TAU/48.0*cos((t-origin)*TAU/48.0)
 
-func _height_scale(t:float,z:float) -> float:
-	# Follow the packet rather than changing height abruptly at phase wrap.
+func _opening_scale(t:float,z:float) -> float:
 	var packet_time := t-origin-z/SPEED
-	var group := 0.5+0.5*cos(TAU*packet_time/80.0)
-	return lerpf(0.52,1.12,smoothstep(0.12,0.82,group)) * (1.0+0.12*sin(TAU*packet_time/48.0))
+	var group := .5+.5*cos(TAU*packet_time/80.0)
+	return lerpf(.52,1.12,smoothstep(.12,.82,group))*(1.0+.12*sin(TAU*packet_time/48.0))
 
-func crest(x:float,t:float) -> float:
-	return _crest(x,t,_pocket(x))
+# All reconstructed channels use the same immutable packet number, including
+# troughs, lips and instantaneous fluid velocities (no phase re-seeding).
+func _train_lead(head:float) -> float:
+	return -39.0+(head+23.3)*TRAIN_SPEED_RATIO
 
-func _crest(x:float,t:float,pocket:float) -> float:
+func _active_id(head:float) -> int:
+	if head<SHORE: return ceili((head-SHORE)/OPENING_SPACING)
+	return maxi(1,ceili((_train_lead(head)-SHORE)/LENGTH))
+
+func _centre(head:float,id:int) -> float:
+	return head-id*OPENING_SPACING if id<=0 else _train_lead(head)-id*LENGTH
+
+func _is_giant(id:int) -> bool:
+	return id>0 and id%LARGE_EVERY==3
+
+func _scale(t:float,centre:float,id:int) -> float:
+	if id<=0: return _opening_scale(t,centre)
+	if _is_giant(id): return 5.2+.22*sin(id*2.17)
+	return 2.32+.09*sin(id*2.17)
+
+func _stretch(id:int) -> float:
+	return 1.0 if id<=0 else (3.85 if _is_giant(id) else 2.25)
+
+func packet_id(x:float,t:float,offset:=0) -> int:
+	return _active_id(_lead(x,t,_pocket(x)))+offset
+
+func crest(x:float,t:float,offset:=0) -> float:
+	var head := _lead(x,t,_pocket(x))
+	return _centre(head,_active_id(head)+offset)
+
+func crest_velocity(x:float,t:float,offset:=0) -> float:
+	var id:=packet_id(x,t,offset)
+	return _speed(t)*(TRAIN_SPEED_RATIO if id>0 else 1.0)
+
+# Same nearest packet used for buoyancy, including the boundary between the
+# slower opening wave and the faster recurring train.
+static func _nearest_packet(z:float,head:float,next_z:float,divide:float) -> int:
+	return 1+maxi(0,roundi((next_z-z)/LENGTH)) if z<divide else mini(0,roundi((head-z)/OPENING_SPACING))
+
+func local_crest(x:float,z:float,t:float) -> Vector3:
+	var head:=_lead(x,t,_pocket(x))
+	var next_z:=_train_lead(head)-LENGTH
+	var id:=_nearest_packet(z,head,next_z,(head+next_z)*.5)
+	return Vector3(_centre(head,id),_speed(t)*(TRAIN_SPEED_RATIO if id>0 else 1.0),id)
+
+func crest_scale(x:float,t:float,offset:=0) -> float:
+	var head := _lead(x,t,_pocket(x))
+	var id := _active_id(head)+offset
+	return _scale(t,_centre(head,id),id)
+
+func _lead(x:float,t:float,pocket:float) -> float:
 	# Shoreward at the peak, trailing at the shoulders: a finite swell packet
 	# meets the reef at an angle instead of an unbounded line of equal phase.
-	return -LENGTH + fposmod(_travel(t)-.085*x+.45*sin(.21*x)-4.2*(1.0-pocket)-57.0,LENGTH)
+	return _travel(t)-.085*x+.45*sin(.21*x)-4.2*(1.0-pocket)-57.0
 
 # Stagger the release along the bank. Adjacent slices are in different
 # stages of the same event, even when the deep-water crest is almost straight.
-func age(x:float,z0:float) -> float:
-	var reef := -23.3+8.2*tanh(x*.078)+.32*sin(.19*x)
-	return (z0-reef)/SPEED
+func age(x:float,z0:float,id:=0) -> float:
+	var grade := tanh(x*.078)
+	if id>0:
+		# A larger swell feels the bottom earlier: launch its lip offshore
+		# so it lands in deep water, not on the beach beyond the swash.
+		var reef := -60.0 if _is_giant(id) else -39.0
+		var peel := 9.5 if _is_giant(id) else 5.0
+		return (z0-(reef+peel*grade+.45*sin(.19*x)))/(SPEED*TRAIN_SPEED_RATIO)
+	return (z0-(-23.3+8.2*grade+.32*sin(.19*x)))/SPEED
 
 class Column:
 	var stamp:=INF
 	var origin_stamp:=INF
 	var pocket:=0.0
-	var crest_z:=0.0
+	var wave_pocket:=0.0
+	var lead_z:=0.0
 	var speed:=0.0
-	var centre:=INF
+	var next_z:=0.0
+	var divide:=0.0
+	var sample_id:=2147483647
+	var centre:=0.0
+	var left:=0.0
+	var right:=0.0
+	var stretch:=1.0
 	var age:=0.0
 	var growth:=0.0
 	var pitch:=0.0
@@ -58,7 +123,7 @@ var _scratch:=Column.new()
 var _last:=_scratch
 
 static func face_weight(z: float) -> float:
-	return smoothstep(-65.0,-52.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
+	return smoothstep(-145.0,-120.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
 
 
 func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0,
@@ -81,27 +146,40 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 		col.stamp=t
 		col.origin_stamp=origin
 		col.pocket=_pocket(x)
-		col.crest_z=_crest(x,t,col.pocket)
+		col.lead_z=_lead(x,t,col.pocket)
 		col.speed=_speed(t)
-		col.centre=INF
-	var pocket:=col.pocket
-	var d:=z-col.crest_z
-	d-=roundf(d/LENGTH)*LENGTH
-	var centre:=z-d
-	# Keep the original operation order, even when the centre for two
-	# neighbouring samples differs by only one rounding unit.
-	if centre!=col.centre:
+		col.next_z=_train_lead(col.lead_z)-LENGTH
+		col.divide=(col.lead_z+col.next_z)*.5
+		col.sample_id=2147483647
+	var pocket:=col.wave_pocket
+	# Nearest of the slower initial crest and its faster successor. Once the
+	# first crest has left the coast this reduces to one regular repeat.
+	var id:=_nearest_packet(z,col.lead_z,col.next_z,col.divide)
+	if id!=col.sample_id:
+		col.sample_id=id
+		# Giant groundswells span a longer bank than the short first peak:
+		# a long shoulder feeds the moving pocket instead of forming a cone.
+		pocket = smoothstep(-66.0,-29.0,x)*(1.0-smoothstep(7.0,41.0,x)) if _is_giant(id) else col.pocket
+		col.wave_pocket=pocket
+		var centre:=_centre(col.lead_z,id)
 		col.centre=centre
-		col.age=age(x,centre)
-		col.growth=smoothstep(-48.0,-28.0,centre)*pocket
-		var scale:=_height_scale(t,centre)
-		var set_strength:=smoothstep(0.48,0.88,scale)
+		col.stretch=_stretch(id)*(lerpf(.58,1.0,pocket) if id>0 else 1.0)
+		col.left=col.divide if id==0 else centre-.5*(OPENING_SPACING if id<0 else LENGTH)
+		col.right=col.divide if id==1 else centre+.5*(OPENING_SPACING if id<=0 else LENGTH)
+		col.age=age(x,centre,id)
+		col.growth=(smoothstep(-48.0,-28.0,centre) if id<=0 else smoothstep(-108.0,-50.0,centre))*pocket
+		var scale:=_scale(t,centre,id)
+		var set_strength:=smoothstep(.48,.88,scale)
 		col.pitch=smoothstep(-1.9,.45,col.age)*pocket*set_strength
 		var spent:=smoothstep(2.18,3.75,col.age)*pocket
-		# More swell stacks on the shallow bank; outside it the catch remains forgiving.
-		var shoulder_swell := 0.95 * (1.0-pocket) * smoothstep(-38.0,-20.0,centre)
-		col.height= (1.05+3.95*col.growth+shoulder_swell)*(1.0-.76*spent)*scale
-		col.width= lerpf(11.0,6.6,col.pitch)+spent*4.0
+		var shoulder_swell:=.95*(1.0-pocket)*smoothstep(-38.0,-20.0,centre)
+		if id>0:
+			# Outside the jet the same set travels as a rounded, open shoulder.
+			shoulder_swell=(1.0-pocket)*(1.55+1.25*smoothstep(-98.0,-48.0,centre))*(.90+.10*sin(.045*x))
+			scale=lerpf(minf(2.0 if _is_giant(id) else 1.65,scale),scale,pocket)
+		col.height=(1.05+3.95*col.growth+shoulder_swell)*(1.0-.76*spent)*scale
+		col.width=lerpf(11.0,6.6,col.pitch)+spent*4.0
+	var d:=(z-col.centre)/col.stretch
 	var a:=col.age
 	var growth:=col.growth
 	var pitch:=col.pitch
@@ -117,7 +195,7 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 		# to steepen the upper face without introducing a sharp wall.
 		var phase := u + 0.82*pitch*u*(1.0-u)
 		h = 0.5+0.5*cos(PI*phase)
-	var level := height*h - .46*growth*exp(-pow((d-3.0)/6.0,2))
+	var level := height*h - .46*growth*col.stretch*exp(-pow((d-3.0)/6.0,2))
 	# When the lip catches the trough it pushes up a broad travelling
 	# roller. This is part of the same navigable surface, not a row of
 	# overlay particles. The pulse spreads, loses height and runs ashore.
@@ -126,31 +204,46 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 		var run := 5.1+1.50*after
 		var r := (d-run)/(.82+.55*after)
 		var pulse := .53*pocket*smoothstep(.0,.42,after)*(1.0-smoothstep(.64,2.68,after))
-		level+=pulse*exp(-r*r)
+		level+=pulse*col.stretch*exp(-r*r)
+	# At the divide between packets both asymmetric tails ease to flat
+	# with zero slope. This keeps normals and material velocity continuous.
+	var edge:=minf(z-col.left,col.right-z)
+	var taper:=2.0*col.stretch
+	if edge<taper: level*=smoothstep(0.0,taper,edge)
 	var y := lerpf(background,level,.94*weight)
 	if height_only:
 		return Vector2(y,0.0)
-	var drift := col.speed*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
+	var phase_speed := col.speed*(TRAIN_SPEED_RATIO if id>0 else 1.0)
+	var drift := phase_speed*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
 	return Vector2(y,lerpf(current,drift,.94*weight))
 
 func roll(sheet,s,dt:float,t:float) -> void:
-	s.z = crest(s.x,t)
+	var head:=_lead(s.x,t,_pocket(s.x))
+	var id:=_active_id(head)
+	s.z = _centre(head,id)
 	s.y = sheet._elevation(s.x,s.z)
-	s.c = _speed(t)
-	var a := age(s.x,s.z)
+	s.c = _speed(t)*(TRAIN_SPEED_RATIO if id>0 else 1.0)
+	var a := age(s.x,s.z,id)
 	# The bank ends in a spilling shoulder. Roll back the angle first,
 	# leaving a lateral exit instead of sealing it with a cross-wall.
-	var bank := smoothstep(-30.0,-17.0,s.x)*(1.0-smoothstep(7.5,14.0,s.x))
-	var set_strength := smoothstep(0.48,0.88,_height_scale(t,s.z))
+	var giant := _is_giant(id)
+	# Scale the shoulder along the crest as well as across it. A giant
+	# jet narrowing over the little-wave 2 m contact band folded several
+	# metres of airborne edge into a single lateral mesh cell.
+	var bank := (smoothstep(-35.,-15.,s.x)*(1.-smoothstep(-1.,20.,s.x))) if giant else (smoothstep(-30.,-17.,s.x)*(1.-smoothstep(7.5,14.,s.x)))
+	var scale := _scale(t,s.z,id)
+	var widen := _stretch(id)
+	var joint := 1.0 if id<=0 else scale/1.12
+	var set_strength := smoothstep(0.48,0.88,scale)
 	var rise := smoothstep(-0.25,1.15,a)*smoothstep(0.0,.90,bank)*set_strength
 	# On the shallow pocket a crest can throw a detached sheet. Across
 	# the deeper shoulder the same crest spills down the receiving face;
 	# it cannot support a thin hanging canopy in mid-air at half strength.
-	var detached_fraction := smoothstep(.43,.88,bank)
+	var detached_fraction := smoothstep(.16 if giant else .43,.88,bank)
 	var decay := smoothstep(2.18,3.55,a)
 	var open:float = rise*s.edge_weight
 	s.strength = open*(1.0-decay)
-	s.height = 5.0*open*_height_scale(t,s.z)
+	s.height = 5.0*open*scale
 	if open<=sheet.ACTIVE or a>3.9:
 		s.foam = 0.0
 		sheet._curve(s,dt)
@@ -160,9 +253,12 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	# The lip throws forward while the face is still climbing, then folds
 	# beyond vertical. Do not wait until touchdown to form the hollow.
 	var curl := smoothstep(-0.12,1.85,a)*bank
-	var angle := lerpf(.20,3.81,curl)
-	var barrel_width := lerpf(1.65,2.95,curl)
-	var barrel_height := lerpf(1.45,2.55,curl)*_height_scale(t,s.z)
+	var angle := lerpf(.20,4.14 if giant else 3.81,curl)
+	var barrel_width := lerpf(1.65,3.52 if giant else 2.95,curl)*widen
+	var barrel_height := lerpf(1.45,2.26 if giant else 2.55,curl)*scale
+	# Sink the attachment into the falling face and throw it out from below
+	# the crest. Scaling a little-wave crown above a giant made a separate dome.
+	var root_drop := (1.78 if giant else 1.16)*joint
 	var fall := maxf(0.0,a-lerpf(1.95,1.58,bank))*bank
 	var drop := 4.905*fall*fall
 	s.low_z = INF
@@ -176,13 +272,17 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		# First six segments of the inner skin travels under the face to its
 		# attachment. A single heel chord used to span four metres, exposing
 		# diagonal triangles where the rendered face crossed that chord.
-		var heel_u := clampf(q/.30,0.,1.)
-		var arc_u := maxf(0.,(q-.30)/.70)
-		var b := lerpf(-.36,angle,arc_u)
-		var z:float = s.z+open*lerpf(-1.85,(barrel_width+0.94)-barrel_width*cos(b),smoothstep(.0,1.0,heel_u))
+		var heel_fraction:=.16 if giant else .30
+		var heel_u := clampf(q/heel_fraction,0.,1.)
+		var arc_u := maxf(0.,(q-heel_fraction)/(1.-heel_fraction))
+		# Spend the existing vertices on the tighter turning collar; the
+		# remaining length is the comparatively straight falling jet.
+		var arc_param:=arc_u+.049*sin(arc_u*TAU) if giant else arc_u
+		var b := lerpf(-.36,angle,arc_param)
+		var z:float = s.z+open*lerpf(-1.85*widen,(barrel_width+0.94*widen)-barrel_width*cos(b),smoothstep(.0,1.0,heel_u))
 		var floor_y:float = sheet._elevation(s.x,z)
-		var y:float = s.y+open*(-1.16+barrel_height*sin(b))-drop*arc_u*arc_u*arc_u
-		if q<.30:
+		var y:float = s.y+open*(-root_drop+barrel_height*sin(b))-drop*arc_u*arc_u*arc_u
+		if q<heel_fraction:
 			y=lerpf(floor_y-.14,y,smoothstep(.60,1.0,heel_u))
 		var gap := y-floor_y
 		# Only the accelerating lip approaching the water entrains air.
@@ -196,31 +296,31 @@ func roll(sheet,s,dt:float,t:float) -> void:
 			entrainment=maxf(entrainment,dry_jet*load)
 		var impact := gap<=0.0 and b>2.0 and fall>.15
 		if impact and not wet and s.strength>sheet.ACTIVE:
-			var v := Vector3(0,-9.81*fall,_speed(t)+1.6*sin(b))
+			var v := Vector3(0,-9.81*fall,s.c+1.6*sin(b))
 			# Locate the actual intersection, not the first submerged mesh
 			# vertex: that used to make each splash jump by one full facet.
 			var frac := clampf(previous_gap/maxf(.0001,previous_gap-gap),.0,1.)
 			var hit_z := lerpf(previous_z,z,frac)
 			var base:Vector4 = sheet._sample(s.x,hit_z)
 			sheet._touchdown(s,Vector4(hit_z,base.x,base.x,0),v,base.z,0.0,fall,dt)
-			sheet.breaking_sample.emit(Vector3(s.x,base.x,hit_z),Vector3(0,0,_speed(t)),.5*1025.0*.07*v.y*v.y*dt)
+			sheet.breaking_sample.emit(Vector3(s.x,base.x,hit_z),Vector3(0,0,s.c),.5*1025.0*.07*v.y*v.y*dt)
 			wet = true
 		previous_gap=gap
 		previous_z=z
-		var detached := smoothstep(0.0,.38,gap)*(1.0-decay)*detached_fraction
+		var detached := smoothstep(0.0,1.55 if giant else .38,gap)*(1.0-decay)*detached_fraction
 		var p := Vector3(s.x,lerpf(floor_y-.08,y,detached),z)
 		var tangent := Vector2(barrel_width*open*sin(b),barrel_height*open*cos(b)-3.0*drop*arc_u*arc_u/(angle+.36)).normalized()
-		var thickness := (.53-.36*q)*detached*open*(1.0-.95*smoothstep(.90,1.0,q))
+		var thickness := (.53-.36*q)*sqrt(joint)*detached*open*(1.0-.95*smoothstep(.90,1.0,q))
 		var outer := p+Vector3(0,tangent.x,-tangent.y)*thickness
 		# The back feeds the jet over a rounded shoulder. Extend the outer
 		# skin into the swell so there is no second ridge behind the barrel.
 		if b<PI*.5:
-			var outer_b := lerpf(-.91,-.36,heel_u) if q<.30 else b
+			var outer_b := lerpf(-.91,-.36,heel_u) if q<heel_fraction else b
 			var u := clampf((outer_b+.91)/(.91+PI*.5),0.0,1.0)
-			var back_z:float = s.z+open*lerpf(-1.85,barrel_width+0.94,u)
+			var back_z:float = s.z+open*lerpf(-1.85*widen,barrel_width+.94*widen,u)
 			var back_y:float = sheet._elevation(s.x,back_z)
-			var crown:float = s.y+open*(barrel_height-1.16+.53-.36*q)
-			var top := lerpf(s.y-.48,crown,smoothstep(.0,1.0,u))-drop*arc_u*arc_u*arc_u
+			var crown:float = s.y+open*(barrel_height-root_drop+(.53-.36*q)*sqrt(joint))
+			var top := lerpf(s.y-.48*joint,crown,smoothstep(.0,1.0,u))-drop*arc_u*arc_u*arc_u
 			outer.z = back_z
 			outer.y = lerpf(back_y-.09,top,(1.0-decay)*detached_fraction*smoothstep(.0,.32,u)*smoothstep(.0,.72,open))
 			# Join the two faces at the free edge as the shoulder tapers.
@@ -231,7 +331,7 @@ func roll(sheet,s,dt:float,t:float) -> void:
 		s.outer[j]=outer
 		s.inner_contact[j]=Vector2(p.y-floor_y,maxf(0.0,floor_y-sheet._bed_at.call(s.x,p.z)))
 		s.outer_contact[j]=sheet._water_distance(outer)
-		s.velocities[j]=Vector3(0,2.1*cos(b)-9.81*fall*q*q,_speed(t)+2.5*sin(b))
+		s.velocities[j]=Vector3(0,2.1*cos(b)-9.81*fall*q*q,s.c+2.5*sin(b))
 		s.low_z=minf(s.low_z,minf(p.z,outer.z))
 		s.high_z=maxf(s.high_z,maxf(p.z,outer.z))
 	# Carry trapped air briefly with this sheet; deposition remains _touchdown's job.

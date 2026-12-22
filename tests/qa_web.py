@@ -13,7 +13,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageStat, ImageChops
 from playwright.sync_api import sync_playwright
 
 
@@ -65,7 +65,7 @@ def main():
                 return Image.open(io.BytesIO(raw)).convert('RGB')
             def primary_pixels(img):
                 # The primary pause button is the only broad flat foam-coloured rectangle.
-                w,h=img.size; crop=img.crop((w//2-100,h//2-62,w//2+100,h//2-2))
+                w,h=img.size; crop=img.crop((w//2-100,max(0,h//2-160),w//2+100,min(h,h//2+160)))
                 return sum(n for n, rgb in (crop.getcolors(crop.width*crop.height) or []) if rgb==(186,211,197))
             # The HTML loader disappears before Godot has initialized the world.
             # Wait for an actual rendered frame, but fail if it never arrives.
@@ -80,6 +80,19 @@ def main():
             page.touchscreen.tap(opt.width-32,30)
             page.wait_for_timeout(240); pause=snap('02-pause')
             assert primary_pixels(pause)>2000 and primary_pixels(beach)<1500,'touch did not open the panel'
+            # Locate the broad Continuar fill rather than assuming a fixed panel height.
+            # The distance row sits immediately below it; the text alone must change.
+            w,h=pause.size
+            rows=[y for y in range(h) if pause.getpixel((w//2-75,y))==(186,211,197)
+                  and pause.getpixel((w//2+75,y))==(186,211,197)]
+            assert rows, 'cannot find the resume button'
+            row_y=(rows[0]+rows[-1])//2+48
+            count_box=(w//2-29,row_y-18,w//2+29,row_y+18)
+            page.touchscreen.tap(w//2+76,row_y);page.wait_for_timeout(180)
+            farther=snap('02a-camera-farther')
+            assert ImageChops.difference(pause.crop(count_box),farther.crop(count_box)).getbbox(), 'distance label did not change'
+            page.touchscreen.tap(w//2-76,row_y);page.wait_for_timeout(180)
+            assert not ImageChops.difference(pause.crop(count_box),snap('02b-camera-closer').crop(count_box)).getbbox(), 'reverse tap did not restore distance'
             page.keyboard.press('Escape'); page.wait_for_timeout(220)
             assert primary_pixels(snap('03-resume'))<1500, 'Escape did not resume'
             if opt.mobile:

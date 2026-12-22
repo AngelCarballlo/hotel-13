@@ -143,6 +143,8 @@ func _ready() -> void:
 	)
 	stats.load_from(RECORDS)
 	pause_menu.set_stats_text(stats.summary())
+	chase.set_zoom_factor(pause_menu.zoom_factor)
+	pause_menu.zoom_changed.connect(chase.set_zoom_factor)
 	rider.set_board_profile(pause_menu.board)
 	pause_menu.board_selected.connect(rider.set_board_profile)
 	rider.state_changed.connect(_track_ride)

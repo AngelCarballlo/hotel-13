@@ -10,10 +10,11 @@ render_mode unshaded;
 uniform bool mapped_hydro;
 uniform sampler2D hydro_map : repeat_disable, filter_nearest;
 uniform vec2 hydro_texel;
+uniform vec2 hydro_height_range;
 varying float depth;
 void vertex() {
 	vec4 p=textureLod(hydro_map,UV,0.);
-	if(mapped_hydro) VERTEX.y = (dot(p.rg,vec2(65280.,255.))/65535.)*32.-16.;
+	if(mapped_hydro) VERTEX.y = (dot(p.rg,vec2(65280.,255.))/65535.)*hydro_height_range.y+hydro_height_range.x;
 	depth = dot(p.ba,vec2(65280.,255.))/65535.*96.;
 }
 void fragment() {
@@ -28,6 +29,7 @@ class FaceProbe extends RefCounted:
 	var state := State.new()
 	var count := 0
 	var poisoned := false
+	var extreme := false
 	var tick: int:
 		get: return state.tick
 
@@ -37,6 +39,8 @@ class FaceProbe extends RefCounted:
 	func render_row(xs: PackedFloat64Array, z: float, beds: PackedFloat64Array, offset: int) -> PackedVector2Array:
 		count += xs.size()
 		var row := state.render_row(xs, z, beds, offset)
+		if extreme:
+			for j in xs.size(): row[j] = Vector2(29.875 if xs[j] > 0.0 else -21.125, 45.0)
 		if poisoned and z > 0.0:
 			row[-1] = Vector2(NAN, 1.0)
 		return row
@@ -112,7 +116,7 @@ func _run() -> void:
 	_check(image.get_format() == Image.FORMAT_RGBA8 and not image.has_mipmaps(), "only ordinary uncompressed color bytes")
 	var result0 := _verify_surface(body, source, image, initial0)
 	var result1 := _verify_surface(body, source, image, initial1)
-	_check(maxf(result0.x, result1.x) < 0.00026 and maxf(result0.y, result1.y) < 0.00074,
+	_check(maxf(result0.x, result1.x) < 0.00065 and maxf(result0.y, result1.y) < 0.00074,
 		"GPU samples represent the same wet data as the CPU within encoding precision")
 	_check(result0.z > 500 and result1.w > 40, "dry land remains classified dry using the actual bed")
 	var seam := true
@@ -146,8 +150,22 @@ func _run() -> void:
 	_check(absf(world_shore.z + 6.0) < 0.00001 and absf(world_shore.x - 6.0) < 0.00001,
 		"shore boundary stays on coast after changing both anchor axes")
 	var new_result := _verify_surface(body, source, body.get("_image"), moved0)
-	_check(new_result.x < 0.00026 and new_result.y < 0.00074 and body.field_epoch() == source.tick,
+	_check(new_result.x < 0.00065 and new_result.y < 0.00074 and body.field_epoch() == source.tick,
 		"recentred texels track the real moving wave in world space")
+	# Use both real GPU decode endpoints; an oversized synthetic swell must not
+	# saturate at the legacy +16m ceiling or disappear during frustum culling.
+	var limits: Variant = deep.get_shader_parameter("hydro_height_range")
+	_check(limits is Vector2 and limits == shore.get_shader_parameter("hydro_height_range"), "both shaders use the same height decode")
+	source.extreme = true
+	_check(source.state.step() and body.sync(source.tick, Vector2(7.5,-40.0)), "publish a giant independently of the procedural opening set")
+	if limits is Vector2:
+		var encoded: Image = body.get("_image")
+		for side in [0, encoded.get_width()-1]:
+			var px := encoded.get_pixel(side, 0)
+			var value: float = limits.x + (px.r*65280.0+px.g*255.0)/65535.0*limits.y
+			_check(absf(value - (-21.125 if side == 0 else 29.875)) < .001, "giant crest and deep trough survive the actual atlas encode/decode")
+			_check(body.mesh.custom_aabb.position.y <= value and value <= body.mesh.custom_aabb.end.y, "displaced vertex stays inside engine culling bounds")
+	source.extreme = false
 	var perf := PackedFloat64Array()
 	for i in 60:
 		if not source.state.step() or not source.state.step():
@@ -201,7 +219,7 @@ func _verify_surface(body: MeshInstance3D, source: RefCounted, image: Image, arr
 			loss.x = INF
 		var actual: Vector4 = source.face_at(p.x, p.z)
 		var data := image.get_pixel(int(uv[i].x * image.get_width()), int(uv[i].y * image.get_height()))
-		var decoded_y := (data.r * 65280.0 + data.g * 255.0) * 32.0 / 65535.0 - 16.0
+		var decoded_y: float = (data.r * 65280.0 + data.g * 255.0) * body.HEIGHT_SPAN / 65535.0 + body.HEIGHT_MIN
 		var decoded_depth := (data.b * 65280.0 + data.a * 255.0) * 96.0 / 65535.0
 		loss.x = maxf(loss.x, absf(decoded_y - actual.x))
 		loss.y = maxf(loss.y, absf(decoded_depth - minf(96.0, actual.z)))
