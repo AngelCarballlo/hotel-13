@@ -223,7 +223,11 @@ func _guards() -> void:
 	_check(not core.reset(0.0, PackedFloat64Array([0.0, NAN, 0.0, 0.0])) and core.sample(-1.0) == before,
 		"non-finite initial offsets leave state unchanged")
 	_check(not core.step(INF, 0.0) and core.tick_count() == 0, "non-finite boundary rejected")
-	_check(not core.step(20.0, 150.0) and before == core.sample(-1.0) and core.tick_count() == 0,
-		"unsafe CFL rejection leaves tick and visible state untouched")
+	_check(not core.step(20.0, 15000.0) and before == core.sample(-1.0) and core.tick_count() == 0,
+		"forcing that fails even the smallest CFL substep leaves tick and visible state untouched")
 	_check(core.step() and core.tick_count() == 1, "can step safely after rejecting malformed forcing")
+	_check(core.reset(0.0) and not core._prepare_single(20.0, 150.0),
+		"recoverable forcing is unsafe at the full tick")
+	_check(core.step(20.0, 150.0) and core.tick_count() == 1,
+		"safe CFL subdivision publishes one full tick, not an intermediate state")
 	_check(is_nan(core.sample(-9.0).x), "out-of-domain request cannot silently invent a water level")

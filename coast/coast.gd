@@ -87,7 +87,7 @@ func _light() -> void:
 	sun.look_at_from_position(SUN_VECTOR.normalized()*12.,Vector3.ZERO,Vector3.UP)
 
 	if linea:
-		sun.look_at_from_position(Vector3(-.257,.161,-.953).normalized()*12.,Vector3.ZERO,Vector3.UP)
+		sun.look_at_from_position(Vector3(-.257,.285,-.953).normalized()*12.,Vector3.ZERO,Vector3.UP)
 
 func _sand() -> void:
 	var mat := ShaderMaterial.new()

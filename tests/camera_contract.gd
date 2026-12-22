@@ -22,12 +22,15 @@ func _run() -> void:
 		root3.add_child(cam)
 		root3.add_child(surfer)
 		cam.reset_chase(Vector3.ZERO, Vector3.FORWARD, &"walk")
-		check(cam.position.z > 2.0 and cam.position.y > 1.0, "walk starts behind and above")
+		check(cam.position.z > 4.0 and cam.position.y > 1.0, "walk starts behind and above with room to read the approach")
+		var swim_shot: Array = cam._composition(Vector3.ZERO,Vector3.FORWARD,Vector3.ZERO,&"swim",0.0)
+		check(swim_shot[0].z > 3.70, "paddling frame shows the upcoming water without widening the lens")
 		var fov_walk: float = cam.fov
 		for i in 150:
 			cam.set_wave_context(0.0,Vector3(0.6,0.8,0))
 			cam.advance(1.0/60,Vector3(12,1,1),Vector3(0,0,-12),&"surf",Vector3.FORWARD)
 		var open_pos: Vector3 = cam.position
+		check(open_pos.z - 1.0 > 5.55, "open surf keeps a roomier solid boom, not just a wide-angle lens")
 		check(cam.fov > fov_walk + 2.0, "fast surfing opens the lens")
 		check(abs(cam.basis.x.y) < 0.0002, "horizon does not bank with the wave")
 		for i in 160:

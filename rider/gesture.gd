@@ -3,17 +3,28 @@ extends RefCounted
 ## still first arms takeoff. Direction uses Godot screen coordinates (up is −Y).
 
 enum Mode { IDLE, PENDING, STEER, COMPRESS }
-const ARM_SECONDS := 0.30
-const FULL_SECONDS := 0.87
+
+const ARM_SECONDS := .30
+const FULL_SECONDS := .87
+const MIN_LAUNCH_CHARGE := .16
+const RECENTER_SECONDS := .12
+const RECENTER_RATIO := .78
+
 var steering := Vector2.ZERO
 var charge := 0.0
 var mode := Mode.IDLE
 var pointer_id := -99
+var neutral_time := 0.0
+
 var _origin := Vector2.ZERO
 var _offset := Vector2.ZERO
-var _elapsed := 0.0
-var _slop := 12.0
-var _radius := 70.0
+var _eligible_hold := 0.0
+var _slop := 8.0
+var _radius := 50.0
+var _jump_span := 22.0
+var _steering_engaged := false
+var _jump_aimed := false
+var _aim_neutral_time := 0.0
 
 func active() -> bool:
 	return mode != Mode.IDLE
@@ -22,13 +33,10 @@ func begin(id: int, point: Vector2, viewport_size: Vector2) -> bool:
 	if active(): return false
 	pointer_id = id
 	_origin = point
-	_offset = Vector2.ZERO
-	_elapsed = 0.0
-	charge = 0.0
-	steering = Vector2.ZERO
 	var short_edge := minf(viewport_size.x, viewport_size.y)
-	_slop = clampf(short_edge * 0.016, 5.0, 14.0)
-	_radius = maxf(short_edge * 0.095, _slop * 4.0)
+	_slop = clampf(short_edge * .012, 4.0, 13.0)
+	_radius = maxf(short_edge * .071, _slop * 4.0)
+	_jump_span = maxf(_slop*2.35, short_edge*.036)
 	mode = Mode.PENDING
 	return true
 
@@ -36,30 +44,60 @@ func drag(id: int, point: Vector2) -> void:
 	if not active() or id != pointer_id: return
 	_offset = point - _origin
 	var pixels := _offset.length()
-	if mode == Mode.PENDING and pixels > _slop:
+	# A brief hesitation, before usable compression, is still a steering drag.
+	if pixels > _slop and (mode == Mode.PENDING or (mode == Mode.COMPRESS and charge < MIN_LAUNCH_CHARGE)):
 		mode = Mode.STEER
-	if mode == Mode.STEER:
-		var amount := clampf(inverse_lerp(_slop, _radius, pixels), 0.0, 1.0)
-		steering = _offset.normalized() * sqrt(amount)
+		charge = 0.0
+	if mode == Mode.COMPRESS:
+		_jump_aimed = _jump_aimed or pixels >= _jump_span
+	elif mode == Mode.STEER:
+		var inner := _slop * RECENTER_RATIO
+		_steering_engaged = pixels > (inner if _steering_engaged else _slop)
+		if _steering_engaged:
+			var amount := clampf(inverse_lerp(inner, _radius, pixels), 0.0, 1.0)
+			steering = _offset / pixels * (amount * (1.55 - .55 * amount))
+			neutral_time = 0.0
+		else:
+			steering = Vector2.ZERO
 
 func advance(dt: float, may_charge: bool) -> void:
 	if not active(): return
-	_elapsed += maxf(dt, 0.0)
-	if mode == Mode.PENDING and _elapsed >= ARM_SECONDS and may_charge:
+	var step := maxf(dt, 0.0)
+	if mode == Mode.STEER:
+		neutral_time = neutral_time + step if not _steering_engaged else 0.0
+		return
+	if may_charge:
+		_eligible_hold += step
+	else:
+		_eligible_hold = 0.0
+	if mode == Mode.PENDING and _eligible_hold >= ARM_SECONDS:
 		mode = Mode.COMPRESS
 	if mode == Mode.COMPRESS:
-		if may_charge:
-			charge = clampf((_elapsed - ARM_SECONDS) / (FULL_SECONDS - ARM_SECONDS), 0.0, 1.0)
-		else:
+		if not may_charge:
 			mode = Mode.STEER
 			charge = 0.0
 			drag(pointer_id, _origin + _offset)
+			return
+		charge = clampf((_eligible_hold - ARM_SECONDS) / (FULL_SECONDS - ARM_SECONDS), 0.0, 1.0)
+		# After aiming a jump, returning to the centre is a deliberate cancel.
+		# Simply holding without ever aiming remains the normal pump gesture.
+		var back_to_centre := _jump_aimed and _offset.length_squared() <= pow(_slop*RECENTER_RATIO,2)
+		_aim_neutral_time = _aim_neutral_time + step if back_to_centre else 0.0
+		if _aim_neutral_time >= RECENTER_SECONDS:
+			mode = Mode.STEER
+			charge = 0.0
+
+func jump_armed() -> bool:
+	return mode == Mode.COMPRESS and charge >= MIN_LAUNCH_CHARGE
+
+func may_pump() -> bool:
+	return mode == Mode.COMPRESS and not _jump_aimed
 
 func release(id: int, point: Vector2) -> Dictionary:
 	if not active() or id != pointer_id: return {}
 	drag(id, point)
 	var jump := {}
-	if mode == Mode.COMPRESS and charge > 0.06 and _offset.length() > _slop * 1.20:
+	if jump_armed() and _offset.length() >= _jump_span:
 		jump = {"strength": charge, "direction": _offset.normalized()}
 	cancel()
 	return jump
@@ -69,5 +107,9 @@ func cancel() -> void:
 	pointer_id = -99
 	steering = Vector2.ZERO
 	charge = 0.0
-	_elapsed = 0.0
+	neutral_time = 0.0
+	_eligible_hold = 0.0
 	_offset = Vector2.ZERO
+	_steering_engaged = false
+	_jump_aimed = false
+	_aim_neutral_time = 0.0

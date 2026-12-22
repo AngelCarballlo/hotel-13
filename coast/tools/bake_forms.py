@@ -19,13 +19,28 @@ def elevation(x,z):
     return z*.07+t*(1.9+1.30*cos(.057*x+.032*z)+.80*sin(.045*x-.075*z)+.45*cos(.132*x-.052*z))
 class Batch:
     def __init__(self):self.pos=[];self.nrm=[];self.col=[];self.uv=[]
-    def tri(self,a,b,c,shade,dir=None,w=(0,0,0)):
+    def tri(self,a,b,c,shade,dir=None,w=(0,0,0), normals=None, pigments=None):
         a,b,c=np.array(a),np.array(b),np.array(c)
         n=unit(np.cross(b-a,c-a))
         if np.linalg.norm(n)<.01:return
         if dir is not None and np.dot(n,dir)<0:
             b,c=c,b;w=w[0],w[2],w[1];n=-n
-        self.pos.extend((a,b,c)); self.nrm.extend([n]*3); self.col.extend([(*shade,255)]*3);self.uv.extend((float(x),0) for x in w)
+            if normals is not None: normals=(normals[0],normals[2],normals[1])
+            if pigments is not None: pigments=(pigments[0],pigments[2],pigments[1])
+        self.pos.extend((a,b,c)); self.nrm.extend([n]*3 if normals is None else normals)
+        self.col.extend([(*shade,255)]*3 if pigments is None else [(*k,255) for k in pigments])
+        self.uv.extend((float(x),0) for x in w)
+    def patch(self, rows, normals, colors, weights, wrap=False):
+        width=len(rows[0])
+        for i in range(len(rows)-1):
+            for j in range(width if wrap else width-1):
+                k=(j+1)%width
+                for points in (((i,j),(i+1,j),(i+1,k)), ((i,j),(i+1,k),(i,k))):
+                    ps=[rows[a][b] for a,b in points]
+                    ns=[normals[a][b] for a,b in points]
+                    cs=[colors[a][b] for a,b in points]
+                    ws=[weights[a][b] for a,b in points]
+                    self.tri(*ps,cs[0],sum(ns),ws,ns,cs)
 land=Batch();foliage=Batch()
 def stone(x,z,rx,ry,rz,angle=0,base=None,green=False):
     """Undercut foot, erosion shelf, stratified brow and sloping crown."""
@@ -34,70 +49,138 @@ def stone(x,z,rx,ry,rz,angle=0,base=None,green=False):
     rr=[rng.uniform(.83,1.12) for _ in range(n)]
     radial=[v(rx*cos(a)*cos(angle)-rz*sin(a)*sin(angle),0,rx*cos(a)*sin(angle)+rz*sin(a)*cos(angle))*r for a,r in zip(angles,rr)]
     root=v(x,h-.16*ry,z)
-    rocks=['767068','938370','968570','AC997E','B6A88D','B4A88D']
+    rocks=['827667','93836D','A18E76','A6957E','B4A489','BAAD95']
     ylevels=[-.12,.17,.48,.52,.79,1.01]
     rlevels=[.78,1.06,1.00,1.07,.91,.67]
     rands=[rng.uniform(-.075,.075) for _ in range(n)]
     rings=[]
     for j,(yy,scale) in enumerate(zip(ylevels,rlevels)):
         rings.append([root+p*scale+v(.10*yy*rx,ry*(yy+rands[i]*max(yy,.2)+.09*(p[0]/rx)*yy),-.13*yy*rz) for i,p in enumerate(radial)])
+    cap=root+v(.1*rx,ry*1.04,-.10*rz)
+    old_n=n
+    if max(rx,rz)>=2.8:
+        # Keep the wet foot 1:1 (the extra points subdivide edges exactly);
+        # Laplacian-round only the visible shoulder and bevel the top lip.
+        # Crown height and the grounded footprint are unchanged.
+        max_height=max(cap[1],max(p[1] for ring in rings for p in ring))
+        cap[1]=max_height
+        adjusted=[]
+        for j,ring in enumerate(rings):
+            upper=max(0.,(j-1)/4)
+            quarter=[]
+            for i,here in enumerate(ring):
+                before,after=ring[(i-1)%n],ring[(i+1)%n]
+                crown_bias=.08+.15*upper
+                p=.18*upper*(before+after)+(1.-.36*upper)*here
+                shoulder=p*(1-crown_bias*upper)+cap*(crown_bias*upper)
+                shoulder[1]=p[1]-.12*ry*upper**2
+                quarter.append(shoulder)
+            # Do not expand any footprint; the new points are bounded by the
+            # same broad outer shoulder of the original stone.
+            refined=[]
+            for i,here in enumerate(quarter):
+                refined.append(here)
+                if i%2!=0:continue
+                after=quarter[(i+1)%n]
+                mid=(here+after)*.5
+                if j>1:
+                    mid+=.04*upper*(here+after-quarter[(i-1)%n]-quarter[(i+2)%n])
+                refined.append(mid)
+            adjusted.append(refined)
+        new_axes=[];new_angles=[]
+        for i,here in enumerate(radial):
+            new_axes.append(here)
+            new_angles.append(angles[i])
+            if i%2==0:
+                new_axes.append((here+radial[(i+1)%n])*.5)
+                new_angles.append(angles[i]+pi/n)
+        radial=new_axes
+        angles=new_angles
+        rings=adjusted
+        n=len(radial)
+    shades=[]; vectors=[]
+    for j,ring in enumerate(rings):
+        nr=[]; cs=[]
+        for i in range(n):
+            outward=radial[i]
+            across=ring[(i+1)%n]-ring[(i-1)%n]
+            vertical=rings[min(j+1,len(rings)-1)][i]-rings[max(j-1,0)][i]
+            normal=unit(np.cross(vertical,across))
+            if np.dot(normal,outward)<0:normal=-normal
+            if j==len(rings)-1:
+                normal=unit(.53*normal+.47*v(0,1,0))
+            nr.append(normal)
+            pigment='82916E' if green and j==len(rings)-1 else rocks[j]
+            cs.append(color(pigment,.98+.032*cos(angles[i]+.5)+.016*sin(angles[i]*2)))
+        vectors.append(nr); shades.append(cs)
+    # Keep the exact terrain positions and seeded random sequence used for
+    # nearby props. Soften faceted paint/normals consistently.
     for j in range(len(rings)-1):
         a,b=rings[j:j+2]
         for i in range(n):
             k=(i+1)%n; outward=radial[i]+radial[k]
-            shade=color(rocks[j],rng.uniform(.93,1.06))
-            land.tri(a[i],a[k],b[k],shade,outward)
-            land.tri(a[i],b[k],b[i],shade,outward)
-    cap=root+v(.1*rx,ry*1.04,-.10*rz)
+            if i<old_n:rng.uniform(.93,1.06)
+            shade=shades[j][i]
+            land.tri(a[i],a[k],b[k],shade,outward,normals=(vectors[j][i],vectors[j][k],vectors[j+1][k]),
+                     pigments=(shade,shades[j][k],shades[j+1][k]))
+            land.tri(a[i],b[k],b[i],shade,outward,normals=(vectors[j][i],vectors[j+1][k],vectors[j+1][i]),
+                     pigments=(shade,shades[j+1][k],shades[j+1][i]))
+    center=color('83916B' if green else rocks[-1],1.035)
     for i in range(n):
-        land.tri(rings[-1][i],cap,rings[-1][(i+1)%n],color("84946B" if green else rocks[-1],rng.uniform(.96,1.035)),v(0,1,0))
+        k=(i+1)%n
+        if i<old_n:rng.uniform(.96,1.035)
+        land.tri(rings[-1][i],cap,rings[-1][k],center,v(0,1,0),
+                 normals=(vectors[-1][i],v(0,1,0),vectors[-1][k]),pigments=(shades[-1][i],center,shades[-1][k]))
 def palm(x,z,height,tilt,heading,scale=1,about=0):
     root=v(x,elevation(x,z)-.06,z); axis=v(cos(heading),0,sin(heading)); cross=v(-sin(heading),0,cos(heading))
     L=height; lay=tilt>3.; R=.033*(min(8.5,L*tilt*.44) if lay else L)
     def path(t):return root+v(0,L*((1-np.exp(-4.2*t))/(1-np.exp(-4.2))+.037*sin(t*pi*2) if lay else t),0)+axis*L*tilt*(.13*t+.87*t**1.95)+cross*L*.040*sin(t*pi/1.2)
-    ring_count=12 if L>=4 else 8
-    n=7;last=None
+    ring_count=16 if lay else 12
+    n=10
+    rows,normals,colors,weights=[],[],[],[]
     for j in range(ring_count+1):
-        t=j/ring_count;rad=R*(1.44-.86*t+.75*np.exp(-t*16))*(1.025 if j%2==0 else .96)
-        here=[path(t)+v(cos(i*2*pi/n+heading)*rad,0,sin(i*2*pi/n+heading)*rad) for i in range(n)]
-        if last:
-            for i in range(n):
-                k=(i+1)%n;out=here[i]+here[k]-2*path(t)
-                col=color('806B50' if j%3==0 else '947E61',.96+.06*cos(i*.9))
-                land.tri(last[i],last[k],here[k],col,out);land.tri(last[i],here[k],here[i],col,out)
-        last=here
+        t=j/ring_count
+        center=path(t)
+        tangent=unit(path(min(1,t+.01))-path(max(0,t-.01)))
+        along=unit(cross-np.dot(cross,tangent)*tangent)
+        beside=unit(np.cross(tangent,along))
+        radial=[along*cos(i*2*pi/n)+beside*sin(i*2*pi/n) for i in range(n)]
+        rad=R*(1.34-.72*t+.65*np.exp(-t*16)+.09*t**11)
+        rows.append([center+rad*k for k in radial])
+        normals.append(radial)
+        colors.append([color('AE8A63',.84+.13*t+.042*cos(i*2*pi/n)+.03*cos(t*pi*8)) for i in range(n)])
+        weights.append([0.]*n)
+    land.patch(rows,normals,colors,weights,True)
     crown=path(1)
-    nf=11 if L>=5.5 else 9
+    nf=9 if L>=5.5 or lay else 7
+    # Long, rolled leaf ribbons, shaped in cross section rather than a pile of
+    # flat triangles. Interrupted edges suggest paired leaflets without noise.
     for j in range(nf):
-        a=about+heading+j*2.39996+rng.uniform(-.16,.16)
+        a=about+heading+j*2.39996+rng.uniform(-.13,.13)
         d=v(cos(a),0,sin(a));side=v(-sin(a),0,cos(a))
         upper=(j%3==0)
-        length=L*(1.72 if lay else 1.)*rng.uniform(.39,.58)*(1.02 if not upper else .84)
-        lift=rng.uniform(.24,.42) if not upper else rng.uniform(.72,.93)
-        droop=rng.uniform(.23,.48) if not upper else rng.uniform(.24,.43)
-        lateral=rng.uniform(-.18,.18)
-        hue=rng.choice(['72864C','647D4D','677E4C','7C8C50','879351','597849','5D8061'])
-        if j==nf-1 and rng.random()<.54: hue='918451';droop=.65
-        def frond(t):return crown+d*(length*t)+v(0,length*(lift*sin(t*pi*.90)-droop*t*t),0)+side*(lateral*length*t*t)
-        seg=9 if L>4.5 else 7
-        # A tapered fold-shaped rachis keeps the crown readable at medium distances.
-        for k in range(seg):
-            t=k/seg;q=(k+1)/seg;w=.047*length*(.12+max(.0,sin(pi*t))**.78);wn=.047*length*(.12+max(.0,sin(pi*q))**.78)
-            st,ed=frond(t),frond(q)
-            foliage.tri(st-side*w,ed-side*wn,st+side*w,color(hue,1.08),v(0,1,0),(t,q,t));foliage.tri(st+side*w,ed-side*wn,ed+side*wn,color(hue,1.04),v(0,1,0),(t,q,q))
-        for k in range(seg):
-            t=.055+.885*k/seg
-            width=length*(.072+.18*sin(pi*(.07+.88*t)))*(1-.48*t)
-            for s in [-1,1]:
-                tr=t+(rng.random()-.5)*.032
-                base=frond(tr)
-                tip=base+side*s*width*rng.uniform(.83,1.11)+d*length*(.11+.041*tr)+v(0,-width*(.36+.38*tr),0)
-                belly=(base+tip)*.5+v(0,.045*length*(1-tr),0)
-                blade=length*(.032+.027*sin(t*pi))*(1-.38*t)
-                e=belly-d*blade;f=belly+d*blade
-                col=color(hue,rng.uniform(.88,1.06)); col2=np.minimum(col.astype('i')+3,255).astype('B')
-                for A,B,C,co,ww in [(base,e,f,col,(tr,tr+.12,tr+.12)),(e,tip,f,col2,(tr+.12,tr+.25,tr+.12))]:
-                    foliage.tri(A,B,C,co,v(0,1,0),ww)
+        length=L*(1.52 if lay else 1.)*rng.uniform(.43,.58)*(.83 if upper else 1.)
+        lift=rng.uniform(.25,.34) if not upper else rng.uniform(.53,.67)
+        drop=rng.uniform(.29,.48) if not upper else rng.uniform(.14,.26)
+        lateral=rng.uniform(-.14,.14)
+        hue=['54855A','5F925F','6D9A61','497955','7C9C62'][j%5]
+        def leaf(t,u):
+            waist=max(.003,sin(pi*t))**.81
+            split=(.98-.20*(.5+.5*cos(t*8*pi+.8*u))**5)
+            w=length*.159*waist*(1.05-.35*t)
+            offset=w*u*split if abs(u)>.5 else w*u
+            return crown+d*(length*t+w*abs(u)*.37)+side*(lateral*length*t*t+offset)+v(
+                0,length*(lift*sin(t*pi*.89)-drop*t*t)-w*(.36+.36*t)*u*u,0)
+        rows,normals,colors,weights=[],[],[],[]
+        steps=13 if L>5 or lay else 10
+        for k in range(steps+1):
+            t=k/steps; us=(-1.,0.,1.)
+            rows.append([leaf(t,u) for u in us])
+            normals.append([unit(np.cross(leaf(t+0.001,u)-leaf(t-0.001,u),leaf(t,u+.001)-leaf(t,u-.001))) for u in us])
+            normals[-1]=[n if n[1]>=0 else -n for n in normals[-1]]
+            colors.append([color(hue,.78+.19*min(1,t*3)+.09*(1-u*u)+.07*u) for u in us])
+            weights.append([t]*len(us))
+        foliage.patch(rows,normals,colors,weights)
 def grass(x,z,radius,blades):
     base=v(x,elevation(x,z)-.04,z)
     for i in range(blades):
@@ -105,10 +188,22 @@ def grass(x,z,radius,blades):
         foot=base+d*radius*rng.uniform(.03,.38)
         middle=foot+v(0,.58*h,0)+d*.18*h;tip=foot+v(.2*h,h,0)+d*.55*h
         w=radius*rng.uniform(.027,.075)
-        shade=color(rng.choice(['708757','82915E','A4A261','A9A16B','76875D']),rng.uniform(.85,1.04))
-        foliage.tri(foot-side*w*.5,foot+side*w*.5,middle+side*w,shade,v(0,1,0),(0,0,.35))
-        foliage.tri(foot-side*w*.5,middle+side*w,middle-side*w,shade,v(0,1,0),(0,.35,.35))
-        foliage.tri(middle-side*w,middle+side*w,tip,shade,v(0,1,0),(.35,.35,1))
+        shade=rng.choice(['647852','6A7E54','7F895A','8D8E5E','6B825E'])
+        variation=rng.uniform(.85,1.04)
+        # Keep the existing dune silhouette and deterministic scatter, but
+        # skip fine central blades that collapse into visual noise at distance.
+        if i%4==3:continue
+        w*=1.24
+        low=color(shade,.87+.08*variation); mid=color(shade,.94+.08*variation); gold=color(shade,1.12)
+        nr=unit(v(0,.82,0)-d*.52)
+        nm=unit(v(0,.93,0)-d*.38)
+        nt=unit(v(0,.98,0)-d*.15)
+        foliage.tri(foot-side*w*.5,foot+side*w*.5,middle+side*w,low,v(0,1,0),(0,0,.35),
+                    (nr,nr,nm),(low,low,mid))
+        foliage.tri(foot-side*w*.5,middle+side*w,middle-side*w,low,v(0,1,0),(0,.35,.35),
+                    (nr,nm,nm),(low,mid,mid))
+        foliage.tri(middle-side*w,middle+side*w,tip,mid,v(0,1,0),(.35,.35,1),
+                    (nm,nm,nt),(mid,mid,gold))
 def cluster(cx,cz,count):
     for _ in range(count):
         radius=rng.uniform(.30,2.5)
@@ -141,7 +236,15 @@ def pack():
     data=bytearray()
     for j,(batch,name) in enumerate([(land,"Strata"),(foliage,"Windfield")]):
         attrs={}
-        for attr,seq,dt,comp,kind in [('POSITION',batch.pos,'<f4',5126,'VEC3'),('NORMAL',batch.nrm,'<f4',5126,'VEC3'),('COLOR_0',batch.col,'B',5121,'VEC4'),('TEXCOORD_0',batch.uv,'<f4',5126,'VEC2')]:
+        vertices=[]; indices=[]; seen={}
+        for i,vertex in enumerate(zip(batch.pos,batch.nrm,batch.col,batch.uv)):
+            key=tuple(tuple(a) for a in vertex)
+            if key not in seen:
+                seen[key]=len(vertices)
+                vertices.append(vertex)
+            indices.append(seen[key])
+        pos,nrm,col,uv=zip(*vertices)
+        for attr,seq,dt,comp,kind in [('POSITION',pos,'<f4',5126,'VEC3'),('NORMAL',nrm,'<f4',5126,'VEC3'),('COLOR_0',col,'B',5121,'VEC4'),('TEXCOORD_0',uv,'<f4',5126,'VEC2')]:
             a=np.asarray(seq,dtype=dt);i=len(d['bufferViews']);buf=a.tobytes()
             d['bufferViews'].append({'buffer':0,'byteOffset':len(data),'byteLength':len(buf),'target':34962})
             data.extend(buf);data.extend(b'\0'*(-len(data)%4))
@@ -149,7 +252,15 @@ def pack():
             if attr=='POSITION':ac.update(min=a.min(axis=0).tolist(),max=a.max(axis=0).tolist())
             if attr=='COLOR_0':ac['normalized']=True
             attrs[attr]=len(d['accessors']);d['accessors'].append(ac)
-        d['nodes'].append({'name':name,'mesh':j});d['meshes'].append({'name':name,'primitives':[{'attributes':attrs,'mode':4}]})
+        assert len(vertices)<65536
+        buf=np.asarray(indices,dtype='<u2').tobytes()
+        index_view=len(d['bufferViews'])
+        d['bufferViews'].append({'buffer':0,'byteOffset':len(data),'byteLength':len(buf),'target':34963})
+        data.extend(buf);data.extend(b'\0'*(-len(data)%4))
+        index_accessor=len(d['accessors'])
+        d['accessors'].append({'bufferView':index_view,'componentType':5123,'count':len(indices),'type':'SCALAR'})
+        d['nodes'].append({'name':name,'mesh':j})
+        d['meshes'].append({'name':name,'primitives':[{'attributes':attrs,'indices':index_accessor,'mode':4}]})
     d['buffers'].append({'byteLength':len(data)})
     js=json.dumps(d,separators=(',',':')).encode();js+=b' '*(-len(js)%4)
     (OUT/'strand.glb').write_bytes(struct.pack('<III',0x46546c67,2,12+8+len(js)+8+len(data))+struct.pack('<II',len(js),0x4e4f534a)+js+struct.pack('<II',len(data),0x004e4942)+data)

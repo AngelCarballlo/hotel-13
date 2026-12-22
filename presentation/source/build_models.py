@@ -13,6 +13,8 @@ def unit(a): return mul(a,1/max(1e-10,length(a)))
 def cross(a,b): return (a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
 def blend(a,b,t): return add(mul(a,1-t),mul(b,t))
 def sat(x):return max(0,min(1,x))
+def mix_hex(a,b,t):
+    return ''.join(f'{round(int(a[i:i+2],16)*(1-t)+int(b[i:i+2],16)*t):02x}' for i in (0,2,4))
 def col(name):
     h=PALETTE.get(name,name)
     a=[int(h[i:i+2],16)/255 for i in (0,2,4)]
@@ -149,33 +151,22 @@ def wing_mark(g,rings,trunk,side):
 def build_rider():
     g=Geo()
     torso=[(.0,.805,.024,.056,.073),(.0,.836,.023,.122,.103),(0,.88,.019,.157,.126),(0,.923,.017,.162,.126),(0,.977,.012,.143,.111),(0,1.043,.005,.123,.093),(0,1.103,.001,.128,.097),(0,1.174,-.001,.151,.108),(0,1.224,-.008,.163,.117),(0,1.268,-.006,.169,.123),(0,1.299,-.003,.173,.121),(0,1.334,0,.181,.116),(0,1.371,.002,.197,.106),(0,1.406,.005,.196,.091),(0,1.434,.006,.160,.073),(0,1.451,.007,.103,.057),(0,1.463,.003,.052,.044)]
-    def suit(i,j,t,y):
-        x,z=math.cos(t),math.sin(t)
-        if i>=15:return 'soot'
-        if i>=13:return 'clay'
-        if i>=11:return 'lagoon'
-        if i>=8:return 'deep'
-        if abs(x)>.90:return 'glacier' if y>1.17 else 'lagoon'
-        if abs(x)>.72:return 'kelp'
-        return 'soot' if z>.1 else 'deep'
+    def suit_tone(p,n):
+        x,y,z=p
+        # The wetsuit reads as a single sculpt, with continuous blue-black
+        # pigment and one terracotta shoulder yoke, not stacked coloured rings.
+        v=sat((y-.90)/.50)
+        edge=abs(n[0])
+        base=mix_hex('1C3B4B','507889',.14+.38*v+.23*edge)
+        hem=1.332-.094*(abs(x)/.2)**1.4+.026*(z/.13)
+        yoke=sat((y-hem)/.049)
+        collar=sat((y-1.428)/.034)
+        return mix_hex(mix_hex(base,mix_hex('C4664D','F0936D',.38+.28*edge),yoke), '305362', collar)
     trunk=lambda p:seq(p[1],[(.84,'Hips'),(.963,'Hips'),(1.09,'Spine'),(1.185,'Spine'),(1.266,'Chest')])
     def dip(i,t):
         strength=max(0,1-abs(i-11)/4)
         return -.038*strength*abs(math.sin(t))**1.5 +.008*strength*math.cos(t)
-    loft(g,torso,32,trunk,suit,lambda i,j,t,p:(p[0],p[1]+dip(i,t),p[2]))
-    # Swept bilateral cut lines join ribs to waist and hips. Detail follows torso twist.
-    for side in (-1,1):
-        for front in (-1,1):
-            angles=[(q if side>0 else PI-q)*front for q in [.29,.50,.71,.83,.88,.79,.64,.48]]
-            piped(g,torso,angles,[.89,.94,1.015,1.09,1.16,1.20,1.235,1.258],trunk,'rib',.0029)
-    # Different compression ribs on the side panels. Widen these at the lower ribs
-    # rather than sprinkling micro-stitches which alias away in the chase view.
-    for side in (-1,1):
-        for j in range(4):
-            y=1.078+j*.033; mid=0 if side>0 else PI
-            woven(g,torso,[[(mid+t,y+dy),(mid+t,y+dy+h)] for t,dy,h in
-                [(-.62,.029,.003),(-.39,.015,.008),(0,.0,.010),(.39,.014,.009),(.60,.024,.002)]],
-                  trunk,'rib' if j in (0,3) else 'lagoon')
+    loft(g,torso,32,trunk,lambda *unused:suit_tone,lambda i,j,t,p:(p[0],p[1]+dip(i,t),p[2]))
     wing_mark(g,torso,trunk,PI/2)
     wing_mark(g,torso,trunk,-PI/2)
     # A true thin back zip, following the same spine weights and the yoke contour.
@@ -232,20 +223,14 @@ def build_rider():
         arm=lambda p,s=s:seq(p[1],[(.878,'Hand'+s),(.922,'ForeArm'+s),(1.095,'ForeArm'+s),(1.167,'UpperArm'+s),(1.391,'UpperArm'+s),(1.438,'Chest')])
         ar=[(.382,.858,-.023,.031,.026),(.378,.907,-.022,.032,.029),(.363,.952,-.014,.037,.036),(.344,1.028,-.006,.043,.043),(.323,1.093,.006,.046,.045),(.302,1.142,.012,.044,.043),(.282,1.196,.012,.047,.048),(.254,1.261,.008,.055,.057),(.23,1.318,.002,.058,.061),(.205,1.373,.003,.063,.065),(.188,1.411,.004,.061,.061),(.17,1.432,.005,.040,.043)]
         arms=[(k*x,y,z,rx,rz) for x,y,z,rx,rz in ar]
-        def sleeve(i,j,t,y):
-            outer=k*math.cos(t)
-            if i==0:return 'soot'
-            if i==1:return 'glacier'
-            if i==2:return 'kelp'
-            if i in (3,4):return 'lagoon' if outer>.18 else 'soot'
-            if i==5:return 'oat' if k<0 and outer>-.3 else 'deep'
-            if i<=8:return ('clay' if k<0 else 'lagoon') if outer>-.25 else 'kelp'
-            return 'sun' if i==9 else 'clay'
-        loft(g,arms,20,arm,sleeve)
-        for t in (PI*.34,PI*.90):
-            t=t if k>0 else PI-t
-            piped(g,arms,[t,t+.12*k,t+.18*k,t+.25*k,t+.27*k],
-                  [.914,1.01,1.10,1.20,1.303],arm,'rib',.0024)
+        def arm_tone(p,n):
+            y=p[1]; outer=sat(k*n[0])
+            neoprene=mix_hex('254B5D','4B7890',.18+.31*outer+sat((y-1.06))*.6)
+            coral=mix_hex('C5735A','EF9372',.29+.54*outer)
+            cuff=1-sat((abs(y-.915)-.009)/.014)
+            shoulder=sat((y-(1.192-.094*outer))/.048)
+            return mix_hex(mix_hex(neoprene,coral,shoulder),'6C9C9C',.49*cuff)
+        loft(g,arms,24,arm,lambda *unused:arm_tone)
         # Hand with knuckles, coloured wet cuff, separate thumb and tapering digits.
         hand='Hand'+s
         loft(g,[(.402*k,.785,-.035,.030,.025),(.399*k,.806,-.03,.034,.029),(.391*k,.84,-.023,.036,.028),(.384*k,.873,-.024,.029,.024),(.378*k,.898,-.024,.031,.026)],12,hand,'skin')
@@ -262,23 +247,13 @@ def build_rider():
         leg=lambda p,s=s:seq(p[1],[(.073,'Foot'+s),(.121,'Shin'+s),(.425,'Shin'+s),(.51,'UpperLeg'+s),(.851,'UpperLeg'+s),(.93,'Hips')])
         lo=[(.111,.073,.012,.033,.040),(.111,.117,.012,.036,.041),(.111,.167,.017,.038,.045),(.112,.233,.020,.050,.056),(.111,.309,.018,.060,.071),(.11,.366,.007,.057,.063),(.108,.423,-.003,.049,.048),(.108,.465,-.012,.051,.056),(.107,.503,-.011,.052,.058),(.108,.57,.001,.065,.076),(.106,.639,.004,.075,.088),(.103,.696,.009,.082,.097),(.1,.719,.011,.084,.100),(.096,.78,.014,.09,.108),(.092,.843,.019,.092,.111),(.087,.895,.023,.091,.100),(.083,.926,.023,.070,.078)]
         legs=[(k*x,y,z,rx,rz) for x,y,z,rx,rz in lo]
-        def knees(i,j,t,y):
-            out=k*math.cos(t); front=-math.sin(t)
-            if i==0:return 'skin'
-            if i==1:return 'glacier'
-            if i<6:return ('lagoon' if out>.34 else 'kelp')
-            if i<9 and front>.2:return 'soot'
-            if i in (11,12) and out>.0:return 'clay' if i==11 else 'sun'
-            return 'kelp' if out>.35 else 'soot'
-        loft(g,legs,20,leg,knees)
-        for front in (-1,1):
-            angles=[(q if k>0 else PI-q)*front for q in [.26,.64,.70,.41,.19,.5,.75,.68]]
-            piped(g,legs,angles,[.161,.25,.355,.43,.48,.56,.67,.78],leg,'rib',.0027)
-        # Compressed reinforcement channels follow the moving knee, not rigid knee pads.
-        for ri,y in enumerate([.425,.443,.462,.481,.501]):
-            a=.68-.07*abs(2-ri)
-            pts=[chart(legs,-PI/2+t*a,y+.012*abs(t))[0] for t in [-1,-.5,0,.5,1]]
-            along(g,pts,[.0015,.0029,.0033,.0029,.0015],leg,'rib',5)
+        def leg_tone(p,n):
+            y=p[1]; outer=sat(k*n[0])
+            base=mix_hex('203B4C','53798C',.10+.44*outer+.13*sat(y))
+            knee=(1-sat(abs(y-.47)/.14))*sat(-n[2])
+            ankle=1-sat((abs(y-.135)-.010)/.016)
+            return mix_hex(mix_hex(base,'1C3342',.63*knee),'598487',.62*ankle)
+        loft(g,legs,24,leg,lambda *unused:leg_tone)
         foot='Foot'+s
         loft(g,[(.112*k,.001,-.054,.043,.103),(.113*k,.012,-.056,.047,.115),(.112*k,.031,-.052,.049,.121),(.111*k,.048,-.034,.044,.105),(.111*k,.071,.001,.037,.065),(.111*k,.099,.009,.032,.040)],16,foot,'skin')
         # Five tapered toe tips carve out the formerly oval forefoot. The tips
@@ -325,14 +300,14 @@ def build_rider():
         for j in range(34):
             t=TAU*j/34; lo=1.617-.053*math.sin(t)+.013*math.cos(3*t+.61)-.004*math.cos(5*t-.23); y=lo+(1.744-lo)*v
             ry=(y-1.628)/.122; radius=(max(.012,1-ry*ry))**.5
-            ripple=1+.016*math.cos(11*t+v*1.8)
+            ripple=1+.013*math.cos(4*t+v*1.4)
             row.append((.100*radius*ripple*math.cos(t),y,.007+.114*radius*ripple*math.sin(t)))
         hair.append(row)
     hair.append([(.005+.010*math.cos(TAU*j/34),1.751,.014+.011*math.sin(TAU*j/34)) for j in range(34)])
     def wet_hair(p,n):
         t=math.atan2(p[2]-.007,p[0]);y=p[1]
-        flow=(.5+.5*math.cos(13*t+15*(y-1.6)+.6*math.sin(t*3)))**4
-        return tuplecolor((54,43,47),(95,73,65),.74*flow)
+        flow=(.5+.5*math.cos(3*t+10*(y-1.6)+.5*math.sin(t*2)))**2
+        return tuplecolor((69,42,38),(121,75,53),.61*flow)
     hair_points=g.lattice(hair,lambda i,j,p:one('Head'),lambda i,j:wet_hair)
     for j in range(34):g.face((((.005,1.753,.014),(0,1,0),one('Head')),hair_points[-1][j],hair_points[-1][(j+1)%34]),'strand')
     # Fine, swept fringe follows the brow without covering the eyes.
@@ -350,8 +325,7 @@ def build_rider():
     # Swept wet locks catch the rim light along the crown and temples. Their widths
     # taper into the knot and break the old smooth helmet contour at silhouette.
     for side in (-1,1):
-        for j in range(4):
-            z=-.077+.012*j; x=.055+.010*j
+        for j in range(2):
             line=[]
             for idx,(u,yy) in enumerate([(0,1.672),(.12,1.69),(.30,1.704),(.50,1.710),
                     (.67,1.698),(.83,1.68),(1,1.655)]):
@@ -387,98 +361,76 @@ def build_board():
     g=Geo()
     # Longitudinal stations: tail run-out, widest point ahead of centre, raised and tapered nose.
     stations=[(-1.095,.002,.154),(-1.076,.023,.144),(-1.016,.071,.116),(-.923,.124,.084),(-.81,.171,.061),(-.68,.209,.041),(-.51,.246,.024),(-.31,.267,.015),(-.12,.273,.010),(.10,.268,.009),(.34,.252,.012),(.55,.225,.019),(.7,.202,.028),(.79,.183,.034),(.87,.158,.044),(.94,.128,.057),(.968,.110,.062)]
-    us=[-1,-.974,-.938,-.90,-.82,-.63,-.43,-.25,-.012,.012,.25,.43,.63,.82,.9,.938,.974,1]
     def height(z):
-        for (z0,w0,r0),(z1,w1,r1) in zip(stations,stations[1:]):
-            if z<=z1:
-                f=sat((z-z0)/(z1-z0));return r0*(1-f)+r1*f,w0*(1-f)+w1*f
-        return stations[-1][2],stations[-1][1]
+        i=next((k for k in range(len(stations)-1) if z<=stations[k+1][0]),len(stations)-2)
+        za,wa,ra=stations[i];zb,wb,rb=stations[i+1]
+        z0,w0,r0=stations[max(0,i-1)];z1,w1,r1=stations[min(len(stations)-1,i+2)]
+        t=sat((z-za)/(zb-za)); u=1-t
+        def hermite(before,a,b,after):
+            da=(b-before)*(zb-za)/(zb-z0)
+            db=(after-a)*(zb-za)/(z1-za)
+            return max(min(a,b),min(max(a,b),u*u*(a*(1+2*t)+da*t)+t*t*(b*(3-2*t)-db*u)))
+        return hermite(r0,ra,rb,r1),hermite(w0,wa,wb,w1)
     def top(z,u):
-        h,w=height(z);return h+.008-.029*abs(u)**3.6
-    # Inlaid tide chart is part of the resin mesh, not a decal hovering over a
-    # convex rail. Dye boundaries are longitudinal edges shared by both colours.
-    # This avoids z-fighting and keeps their silhouette clean in GL Compatibility.
-    keys=[(-1.095,-.45,.65),(-.923,-.78,.97),(-.81,-.77,1.02),(-.68,-.70,.96),
-          (-.51,-.49,.72),(-.31,-.34,.52),(-.12,-.25,.42),(.10,-.27,.55),
-          (.34,-.51,.85),(.55,-.56,.95),(.70,-.38,.85),(.87,.03,.62),(.968,.22,.46)]
-    def chart_columns(z):
-        for (z0,lo,w0),(z1,hi,w1) in zip(keys,keys[1:]):
-            if z<=z1: break
-        f=sat((z-z0)/(z1-z0)); left=lo+(hi-lo)*f; width=w0+(w1-w0)*f
-        # Always ordered, from low rail to high rail, even at the 2 mm tip.
-        return [-1,-.972,-.935,-.90,(-.90+left)*.5,left,left+.10*width,
-            left+.23*width,left+.45*width,left+.77*width,left+.80*width,
-            left+.98*width,left+width,(left+width+.90)*.5,.90,.935,.972,1]
-    assert all(all(a<b for a,b in zip(chart_columns(z),chart_columns(z)[1:])) for z,_,_ in stations)
-    topgrid=[];botgrid=[]
-    for z,w,h in stations:
-        def tip(u):return z-.044*(1-abs(u))**1.4*sat((z-.82)/.15)
-        ulist=chart_columns(z)
-        topgrid.append([(w*u,top(z,u),tip(u)) for u in ulist])
-        botgrid.append([(w*u,h-.060+.017*abs(u)**2,tip(u)) for u in reversed(ulist)])
+        h,_=height(z);return h+.008-.029*abs(u)**3.6
+    def tip(z,u):
+        return z-.044*(1-abs(u))**1.4*sat((z-.82)/.15)
+    # One clear turquoise inlay; its crisp edge is actual resin topology
+    # rather than interpolation between contrasting vertex colours.
+    def columns(z):
+        center=.26*math.sin(1.7*z-.15)
+        left,right=center-.24,center+.24
+        return [-1,-.94,(-.94+left)*.5,left,(left+center)*.5,center,
+            (center+right)*.5,right,(right+.94)*.5,.94,1]
     def dye(j):
-        if j in (0,16):return 'rail'
-        if j in (1,15):return 'sun'
-        if j in (2,14):return 'honey'
-        if j in (5,8):return 'lagoon'
-        if j in (6,7):return 'deep' if j==6 else 'lagoon'
-        if j==10:return 'sun'
-        return 'foam'
+        if j in (0,9):return 'rail'
+        return '546F75' if 3<=j<=6 else 'EDDCBC'
+    # Keep original outline/rocker controls; add stations near highly curved
+    # nose and tail, where a bigger screen silhouette exposes polygon corners.
+    zs=[z for z,_,_ in stations]
+    zs+= [(za+zb)*.5 for (za,_,_),(zb,_,_) in zip(stations,stations[1:]) if za<-.68 or za>.54]
+    zs.sort()
+    topgrid=[];botgrid=[]
+    for z in zs:
+        h,w=height(z)
+        us=columns(z)
+        topgrid.append([(w*u,top(z,u),tip(z,u)) for u in us])
+        botgrid.append([(w*u,h-.060+.017*u*u,tip(z,u)) for u in reversed(us)])
     g.lattice(topgrid,lambda *a:[],lambda i,j:dye(j),False)
-    g.lattice(botgrid,lambda *a:[],lambda i,j:dye(16-j),False)
+    g.lattice(botgrid,lambda *a:[],lambda i,j:dye(9-j),False)
     for k in (-1,1):
-        for i in range(len(stations)-1):
-            z,w,h=stations[i];zz,ww,hh=stations[i+1]
-            r=[(k*w,top(z,1),z),(k*ww,top(zz,1),zz),(k*ww,hh-.043,zz),(k*w,h-.043,z)]
-            g.face(tuple((p,(k,0,0),[]) for p in r),'rail')
+        rail=[]
+        for i,z in enumerate(zs):
+            h,w=height(z)
+            zp,zn=zs[max(0,i-1)],zs[min(len(zs)-1,i+1)]
+            dw=(height(zn)[1]-height(zp)[1])/(zn-zp)
+            row=[]
+            for theta in [PI*.5,PI*.21,-PI*.21,-PI*.5]:
+                x=k*(w+.006*math.cos(theta)*sat(w/.08))
+                y=h-.032+.011*math.sin(theta)
+                normal=unit((k*math.cos(theta),math.sin(theta),-dw*math.cos(theta)))
+                row.append(((x,y,z),normal,[]))
+            rail.append(row)
+        for a,b in zip(rail,rail[1:]):
+            for j in range(len(a)-1):g.face((a[j],b[j],b[j+1],a[j+1]),'rail')
     for i,dirz in [(0,-1),(-1,1)]:
         for j in range(len(us)-1):
             k0=len(us)-1-j; nr=(0,0,dirz)
             g.face(tuple((p,nr,[]) for p in (topgrid[i][j],topgrid[i][j+1],botgrid[i][k0-1],botgrid[i][k0])),'sun')
-    # Matte EVA deck pad split around the stringer, with diagonal pressed grip channels.
-    def patch(xz,color,yoff=.002):
+    # One continuous EVA pad, with a soft heel-to-toe bevel and no tiny stripes.
+    def patch(xz,color,yoff=.004):
         pts=[]
         for x,z in xz:
-            _,w=height(z);pts.append(((x,top(z,x/w)+yoff,z),(0,1,0),[]))
+            _,w=height(z)
+            pts.append(((x,top(z,x/w)+yoff,z),(0,1,0),[]))
         for i in range(1,len(pts)-1):g.face((pts[0],pts[i],pts[i+1]),color)
-    def line(x1,z1,x2,z2,width,color,yoff):
-        dx=x2-x1;dz=z2-z1;l=max((dx*dx+dz*dz)**.5,.0001);d=(dz/l*width*.5,-dx/l*width*.5)
-        patch([(x1+d[0],z1+d[1]),(x2+d[0],z2+d[1]),(x2-d[0],z2-d[1]),(x1-d[0],z1-d[1])],color,yoff)
     for k in (-1,1):
-        for z0,z1,a,b in [(.29,.36,.134,.159),(.36,.58,.159,.160),(.58,.79,.160,.140),(.79,.855,.140,.115)]:
-            for j in range(5):
-                u0=j/5;u1=(j+1)/5
-                patch([(k*(.009+(a-.009)*u0),z0),(k*(.009+(a-.009)*u1),z0),(k*(.009+(b-.009)*u1),z1),(k*(.009+(b-.009)*u0),z1)],'pad',.006)
-        for i in range(12):
-            z=.34+i*.042
-            line(k*.024,z+.013,k*(.110 if z>.73 else .132),z-.019,.004,'padedge',.011)
-        # Resin sunrise: three original broken contour lines around a warm disc.
-        line(k*.018,-.53,k*.065,-.584,.009,'ink',.002);line(k*.065,-.584,k*.081,-.58,.008,'ink',.002)
-        line(k*.021,-.557,k*.060,-.605,.005,'rail',.002)
-    patch([(0,-.644),(.022,-.631),(.03,-.611),(.016,-.60),(-.025,-.635)],'honey',.0025)
-    # Bold forked deck-grip inserts frame the rear foot. Each channel is on the
-    # actual deck camber. Spaces between diamonds expose the dark traction pad.
-    for k in (-1,1):
-        for j in range(6):
-            z=.38+j*.065
-            for u in range(2):
-                x=.04+u*.057
-                patch([(k*(x-.023),z+.009),(k*x,z-.010),(k*(x+.022),z-.020),
-                       (k*x,z+.009)],'rib' if u==0 else 'padedge',.013)
-    # Across the tail the thin stripes are underneath the pad, so they remain visible
-    # on the area a player actually sees beneath the rear foot on a deep carve.
-    for k in (-1,1):
-        line(k*.023,.873,k*.114,.902,.012,'lagoon',.0036)
-        line(k*.019,.884,k*.106,.916,.007,'rail',.0036)
-    # Fingerprint logo on the negative space: a rising moon above a banked shearwater.
-    x0,z0=.113,-.47; r=.031
-    patch([(x0+r*math.cos(t*TAU/18),z0+r*math.sin(t*TAU/18)) for t in range(18)],'clay',.0036)
-    for k in (-1,1):
-        for z,xa,xb in [(.21,.045,.112),(.236,.043,.125),(.262,.041,.134)]:
-            line(k*xa,z,k*xb,z-.023,.004,'honey',.0028)
-    # The leash has a physical glassed-in plug and pale horseshoe surround.
-    for rad,shade,offset in [(.015,'cream',.016),(.011,'deep',.017)]:
-        patch([(.087+rad*math.cos(t*TAU/12),.839+rad*math.sin(t*TAU/12)) for t in range(12)],shade,offset)
+        pad=[(.014,.30),(.080,.303),(.123,.320),(.155,.374),(.16,.51),(.155,.61),
+             (.145,.72),(.117,.819),(.087,.853),(.030,.85),(.014,.827)]
+        patch([(k*x,z) for x,z in pad],'pad',.006)
+    # A larger unlettered insignia reads at chase distance without aliasing.
+    x0,z0=.008,-.46;r=.049
+    patch([(x0+r*math.cos(t*TAU/20),z0+r*math.sin(t*TAU/20)) for t in range(20)],'clay',.005)
     # Three swept fins moulded into the underside; 7 station foil with cant and rearward rake.
     def fin(x,z,sign,depth):
         outline=[(z-.106,0),(z-.054,-.031),(z+.026,-depth*.88),(z+.082,-depth),(z+.089,-depth*.87),(z+.061,-.045),(z+.079,-.002)]
@@ -518,7 +470,7 @@ def save(g,path,skinned):
     idx=acc([(i,) for i in g.ix],'H','SCALAR',5123,target=34963)
     primitive=dict(attributes=attrs,indices=idx,material=0)
     d=dict(asset=dict(version='2.0',generator='Gherkin Games / hand-lofted Salitre'),scene=0,scenes=[{'nodes':[0]}],
-        meshes=[dict(primitives=[primitive])],materials=[dict(name='Saltwashed pigments',pbrMetallicRoughness=dict(baseColorFactor=[1,1,1,1],metallicFactor=0,roughnessFactor=.66 if skinned else .47))])
+        meshes=[dict(primitives=[primitive])],materials=[dict(name='Saltwashed pigments',pbrMetallicRoughness=dict(baseColorFactor=[1,1,1,1],metallicFactor=0,roughnessFactor=.78 if skinned else .47))])
     if skinned:
         nodes=[dict(name="Lua",children=[1,2]),dict(name='LuaSkin',mesh=0,skin=0)]
         for n in ORDER:

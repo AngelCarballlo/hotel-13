@@ -6,6 +6,7 @@ signal restart_requested
 signal muted_toggled(value: bool)
 signal board_selected(kind: StringName)
 
+const FIRST_RIDE := preload("res://ui/first_ride_hints.gd")
 const PREFS := "user://surf_settings.cfg"
 const AdaptiveScale := preload("res://ui/adaptive_scale.gd")
 const BOARD_NAMES := {
@@ -50,6 +51,7 @@ var adaptive := AdaptiveScale.new()
 var _adaptive_active := false
 var buttons: Array[Button] = []
 var preference_file := PREFS
+var first_ride: FIRST_RIDE
 
 func _init(path: String = PREFS) -> void:
 	preference_file = path
@@ -59,6 +61,8 @@ func _ready() -> void:
 	layer = 20
 	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(host)
+	first_ride = FIRST_RIDE.new(preference_file)
+	host.add_child(first_ride)
 	pause_button.name = "PauseButton"
 	pause_button.flat = true
 	pause_button.focus_mode = Control.FOCUS_ALL
@@ -108,6 +112,7 @@ func _ready() -> void:
 	add_action(home, "Resume", "Continuar", func(): set_paused(false), true)
 	add_action(home, "Settings", "Ajustes", func(): show_settings(true))
 	add_action(home, "Restart", "Volver a la playa", _restart)
+	add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
 	mute_button = add_action(settings, "Mute", "", _toggle_audio)
 	fps_button = add_action(settings, "Cap", "", _toggle_cap)
 	graphics_button = add_action(settings, "Resolution", "", _toggle_graphics)
@@ -154,6 +159,7 @@ func add_action(parent: Control, id: String, caption: String, action: Callable, 
 	return b
 
 func _layout() -> void:
+	_apply_3d_scale()
 	var span := get_viewport().get_visible_rect().size
 	var physical_width := float(get_window().size.x)
 	var dp := 1.0
@@ -179,6 +185,7 @@ func _layout() -> void:
 		var rect := DisplayServer.get_display_safe_area()
 		var screen := DisplayServer.screen_get_size()
 		if rect.has_area(): safe = Vector2(maxi(0, screen.x - rect.end.x), maxi(0, rect.position.y)) / dp
+	first_ride.place(host.size.x, safe.y)
 	pause_button.size = Vector2(48, 48)
 	pause_button.position = Vector2(host.size.x - safe.x - 56, safe.y + 6)
 	panel.custom_minimum_size.x = minf(305.0, maxf(180, host.size.x - 28))
@@ -195,9 +202,14 @@ func set_paused(value: bool) -> void:
 	if shade.visible == value: return
 	shade.visible = value
 	pause_button.visible = not value
+	first_ride.suspend(value)
 	get_tree().paused = value
 	show_settings(false)
 	paused_toggled.emit(value)
+
+func _replay_hints() -> void:
+	first_ride.reset()
+	set_paused(false)
 
 func _restart() -> void:
 	set_paused(false)
@@ -244,14 +256,34 @@ func set_stats_text(text: String) -> void:
 	stats_label.visible = not text.is_empty()
 
 
+## Limit the 3D short edge on high-DPI compact outputs, not the HUD/canvas.
+## At ordinary 1× windows the requested scale already stays within the budget.
+static func compact_3d_scale(output_size: Vector2, requested_scale: float) -> float:
+	var short_edge := minf(output_size.x,output_size.y)
+	if short_edge <= 0.0:
+		return requested_scale
+	return minf(requested_scale,480.0/short_edge)
+
+
+func _apply_3d_scale() -> void:
+	var scale_3d := adaptive.scale if auto_resolution else (0.72 if modest else 1.0)
+	var window := get_window()
+	if (modest or auto_resolution) and (OS.has_feature("web") or OS.has_feature("mobile")):
+		# Integer/pixel-art layout should retain its chosen resolution.
+		if window.content_scale_mode != Window.CONTENT_SCALE_MODE_VIEWPORT:
+			scale_3d = compact_3d_scale(Vector2(window.size),scale_3d)
+	get_viewport().scaling_3d_scale = scale_3d
+
+
 func _process(delta: float) -> void:
 	if not auto_resolution or get_tree().paused: return
 	if adaptive.observe(delta):
-		get_viewport().scaling_3d_scale = adaptive.scale
+		_apply_3d_scale()
 
 func update_preferences() -> void:
 	apply_settings()
 	var prefs := ConfigFile.new()
+	prefs.load(preference_file)
 	prefs.set_value("surf", "muted", muted)
 	prefs.set_value("surf", "fps_cap", cap)
 	prefs.set_value("surf", "low_resolution", modest)
@@ -263,11 +295,9 @@ func apply_settings() -> void:
 	AudioServer.set_bus_mute(0, muted)
 	Engine.max_fps = cap
 	adaptive.set_frame_cap(cap)
-	if auto_resolution:
-		if not _adaptive_active: adaptive.reset()
-		get_viewport().scaling_3d_scale = adaptive.scale
-	else:
-		get_viewport().scaling_3d_scale = 0.72 if modest else 1.0
+	if auto_resolution and not _adaptive_active:
+		adaptive.reset()
+	_apply_3d_scale()
 	_adaptive_active = auto_resolution
 	board_button.text = "Tabla: %s" % BOARD_NAMES[board]
 	mute_button.text = "Sonido: %s" % ("desactivado" if muted else "activado")

@@ -8,6 +8,7 @@ const N_EPS := 0.35
 
 var coastal := Coast.new()
 var breaker: Object
+var profile_cpu: Callable
 var _carry := 0.0
 var _face_cache: Dictionary = {}
 var _cache_epoch := -1
@@ -39,13 +40,18 @@ func advance(delta: float) -> bool:
 	_carry += minf(delta,0.12)
 	var before := epoch()
 	var accepted := true
+	var profiling := profile_cpu.is_valid()
+	var solver_started := Time.get_ticks_usec() if profiling else 0
 	while _carry + 1e-10 >= coastal.step_seconds:
 		if not coastal.step():
 			accepted = false
 			break
 		_carry = maxf(0.0,_carry-coastal.step_seconds)
+	var breaker_started := Time.get_ticks_usec() if profiling else 0
 	if epoch() != before and is_instance_valid(breaker):
 		breaker.advance(float(epoch()-before)*coastal.step_seconds,time())
+	if profiling:
+		profile_cpu.call(breaker_started-solver_started,Time.get_ticks_usec()-breaker_started)
 	return accepted
 
 

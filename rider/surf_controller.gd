@@ -17,6 +17,8 @@ const HULL_PROBE_RADIUS := 0.125
 const HULL_PROBE_VOLUME := 0.038
 const MAX_STEP := 1.0 / 60.0
 const FOOT := 0.055
+const WADE_MAX_DEPTH := 0.50
+const SHALLOW_SHORE_DEPTH := 0.22
 const FALL_TIME := 1.5
 const PEARL_DECK_DEPTH := 0.37
 const PEARL_FULL_DEPTH := 0.82
@@ -35,6 +37,8 @@ var velocity := Vector3.ZERO
 var surface_normal := Vector3.UP
 var heading := Vector3.FORWARD
 var charge := 0.0
+var jump_armed: bool:
+	get: return state == &"surf" and _gesture.jump_armed()
 var lean := 0.0                 # Positive = rider leans right.
 var steer: float:
 	get: return lean
@@ -51,6 +55,10 @@ var last_takeoff: Dictionary = {}
 ## Physical values are zero in non-surf legacy states and read-only to callers.
 var physical_wetted_fraction := 0.0
 var physical_planing := 0.0
+## Latest contact from the authoritative bulk. Overhead breaking water is excluded.
+var deck_submergence := 0.0
+var slow_surf_time: float:
+	get: return _slow_for
 
 ## Duck-typed on purpose: the real field and test doubles both provide only the
 ## methods the controller probes with has_method (shell_contact, tube_lane).
@@ -158,21 +166,32 @@ func begin_pointer(id: int, point: Vector2, viewport_size: Vector2) -> bool:
 	_haptic_sent = false
 	return true
 
-func drag_pointer(id: int, point: Vector2) -> void: _gesture.drag(id, point)
+func drag_pointer(id: int, point: Vector2) -> void:
+	var previous: Vector2 = _gesture.steering
+	_gesture.drag(id, point)
+	# On foot or paddling, a deliberate sharp redirect is a new intent. If
+	# the camera has already turned behind us, interpret it in the new view.
+	# Strong vectors and wide angles keep jitter and surf cutbacks out.
+	if (state == &"walk" or state == &"swim") and _gesture_forward.dot(_camera_forward) < .42:
+		var next: Vector2 = _gesture.steering
+		var prior_length_sq := previous.length_squared()
+		var next_length_sq := next.length_squared()
+		if prior_length_sq > .36 and next_length_sq > .36 and previous.dot(next) < .57*sqrt(prior_length_sq*next_length_sq):
+			_gesture_forward = _camera_forward
 
 func end_pointer(id: int, point: Vector2, cancelled := false) -> void:
 	if not _gesture.active() or id != _gesture.pointer_id: return
 	if cancelled or not _enabled:
 		cancel_input()
 		return
-	var compressed := _gesture.mode == Gesture.Mode.COMPRESS
+	var can_pump := _gesture.may_pump()
 	var depth: float = _gesture.charge
 	var command: Dictionary = _gesture.release(id, point)
 	_regrip = false
 	if state == &"surf" and not command.is_empty():
 		_requested_jump = float(command.strength)
 		_jump_direction = _to_world(command.direction)
-	elif state == &"surf" and compressed and depth > 0.16 and physical_planing > 0.1:
+	elif state == &"surf" and can_pump and depth > 0.16 and physical_planing > 0.1:
 		# Extend out of the crouch to pump; flicking instead is still an ollie.
 		_extension = depth
 	charge = 0.0
@@ -221,6 +240,7 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	deck_submergence = 0.0
 	_last_step_direction = Vector3.ZERO
 	var continuous_ride := (previous == &"surf" and next == &"air") or (previous == &"air" and next == &"surf")
 	if not continuous_ride:
@@ -286,6 +306,10 @@ func advance(delta: float, t: float) -> void:
 
 func _step(dt: float, t: float) -> void:
 	_gesture.advance(dt, state == &"surf")
+	# Preserve world direction throughout each steady drag. A deliberate hold
+	# back at neutral lets the next correction use the view the player now sees.
+	if state != &"wipeout" and _gesture.neutral_time >= Gesture.RECENTER_SECONDS:
+		_gesture_forward = _camera_forward
 	charge = _gesture.charge
 	if charge >= 0.90 and not _haptic_sent:
 		_haptic_sent = true
@@ -340,7 +364,7 @@ func _walk(intent: Vector3, dt: float, t: float) -> void:
 	position.y = _ground_y(position.x, position.z)
 	if position.z < 0.18:
 		var depth: float = _field.sample_height(position.x, position.z, t) - position.y
-		if position.z < -0.25 and depth > 0.50:
+		if position.z < -0.25 and depth > WADE_MAX_DEPTH:
 			_state(&"swim")
 			velocity *= 0.79
 			_snap_support(t)
@@ -676,6 +700,7 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 		_state(&"air")
 		return
 	var deck_depth := _physical_deck_depth(t)
+	deck_submergence = deck_depth
 	var exposure := smoothstep(PEARL_DECK_DEPTH,PEARL_FULL_DEPTH,deck_depth)
 	_pearling_exposure = _pearling_exposure + exposure * dt if exposure > 0.0 else 0.0
 	if _pearling_exposure >= PEARL_EXPOSURE or (_bed.contact and exposure > 0.0):
@@ -747,7 +772,11 @@ func _resolve_shore(t: float) -> bool:
 	if position.z < -3.0 and not (state == &"air" and _bed.contact): return false
 	var terrain := _ground_y(position.x, position.z)
 	var water: float = _field.sample_height(position.x, position.z, t)
-	if position.z > 0.25 or water - terrain < 0.22:
+	var depth := water-terrain
+	# On actual runup the old shoreline coordinate is not enough to ground
+	# the board. Above wading depth leave water contact/recovery authoritative.
+	var landward_wade := position.z > 0.25 and (not _physical_sampler.is_valid() or depth <= WADE_MAX_DEPTH)
+	if landward_wade or depth < SHALLOW_SHORE_DEPTH:
 		# Above the shoreline, keep the entire ballistic arc. The dry sand
 		# takes over contact only on an actual descending touchdown.
 		if state == &"air":
