@@ -13,6 +13,9 @@ var _walk := 1.0
 var _prone := 0.0
 var _tuck := 0.0
 var _air := 0.0
+var _air_elapsed := 0.0
+var _jump_dynamics := 0.0
+var _landing_follow := 0.0
 var _wipe := 0.0
 var _charge := 0.0
 var _turn := 0.0
@@ -74,9 +77,26 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	_phase = fmod(_phase+dt*frequency,TAU)
 	_breath = fmod(_breath+dt*1.72,TAU)
 	var surf := clampf(1.0-_walk-_prone,0,1)
-	# Fold through the apex, extend on descent, then absorb the measured landing.
-	_tuck = lerpf(_tuck,1.0-smoothstep(0.5,4.0,absf(velocity.y)),blend)
-	var compression := clampf(.24*smoothstep(2,9,speed) + .42*_air*_tuck + .05*absf(_turn) + .48*_landing + .80*_charge, 0, 1.18)
+	# Read actual flight and contact, not a time-warp or a second animation
+	# of the board. Distinguish takeoff, the compact apex, then reaching to
+	# catch the surface; the compressed touch lasts through the first carve.
+	var flying := state == &"air"
+	var just_entered := flying and _air_elapsed<=0.0
+	if just_entered:
+		_jump_dynamics = smoothstep(1.0,3.8,velocity.y)
+	_air_elapsed = _air_elapsed+dt if flying else 0.0
+	if not flying and _air<.035:
+		_jump_dynamics = 0.0
+	var ascent := _jump_dynamics*_air*(1.0-smoothstep(.035,.21,_air_elapsed)) if flying else 0.0
+	var apex := smoothstep(.10,.27,_air_elapsed)*(1.0-smoothstep(.30,2.4,absf(velocity.y)))
+	_tuck = lerpf(_tuck,apex if flying else 0.0,1.0-exp(-14.0*dt))
+	var tuck := _air*_tuck
+	var descent := _air*smoothstep(.35,2.7,-velocity.y) if flying else 0.0
+	var contact := _landing*_jump_dynamics if state==&"surf" else 0.0
+	var follow := 24.0 if contact>_landing_follow else 12.0
+	_landing_follow = lerpf(_landing_follow,contact,1.0-exp(-follow*dt))
+	var compression := clampf(.24*smoothstep(2,9,speed) + .64*tuck + .10*descent + .05*absf(_turn)
+		+ .48*_landing + .27*_landing_follow + .80*_charge, 0, 1.18)
 	# A grounded weight shift and slightly asymmetrical stance, not a held A-pose.
 	var body_roll := -.21*_turn + .12*clampf(surface_normal.x,-.75,.75)
 	var world_up_local := (global_basis.orthonormalized().transposed()*Vector3.UP).normalized()
@@ -97,6 +117,8 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	hips = hips.lerp(hips_walk,_walk)
 	hips = hips.lerp(Vector3(.010*cos(_phase),.192+.008*cos(_phase*2),.12),_prone)
 	hips += Vector3(.020,-.060,-.024)*_air
+	hips += Vector3(.014,.028,-.044)*ascent
+	hips += Vector3(-.018,-.015,-.034)*descent
 	var spill := smoothstep(.02,.78,_wipe_progress)
 	hips = hips.lerp(Vector3(.11+.58*spill,.77-.89*spill,.23*spill),_wipe)
 	_skeleton.set_bone_pose_position(_bones.Hips,hips)
@@ -104,6 +126,9 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var hiprot := _rot(-.12-.15*compression,-1.27,body_roll*.68)
 	var chestrot := _rot(-.20-.38*compression,-.85-.13*_turn,body_roll)
 	var headrot := _rot(-.06+.10*compression,-.22-.26*_turn,body_roll*.34)
+	chestrot = chestrot.slerp(_rot(.055,-.78,body_roll),ascent*.80)
+	chestrot = chestrot.slerp(_rot(-.58,-.77,body_roll),tuck*.58+descent*.33)
+	headrot = headrot.slerp(_rot(-.17,-.28,body_roll*.25),descent*.75+_landing_follow*.20)
 	hiprot = hiprot.slerp(_rot(-.34,-.94,body_roll*.40),settle)
 	chestrot = chestrot.slerp(_rot(-.75,-.53,body_roll*.30),settle)
 	headrot = headrot.slerp(_rot(-.24,-.21,body_roll*.25),settle)
@@ -158,6 +183,8 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var carving_knee := Vector3(1.0,.03,-.64) if side<0 else Vector3(.33,.06,.85)
 		var knee := old_knee.lerp(carving_knee,rail_stance).lerp(Vector3(sg*.08,.05,-1),_walk)
 		knee = knee.lerp(Vector3(.82,.43,-.50 if side<0 else .44),settle)
+		knee = knee.lerp(Vector3(.92,.44,-.69 if side<0 else .63),tuck)
+		knee = knee.lerp(Vector3(.79,.19,-.45 if side<0 else .32),descent*.48)
 		knee = knee.lerp(Vector3(.18*sg,-1,.12),_prone)
 		knee = knee.lerp(Vector3(.6,.4,-1),_wipe)
 		_two_link("UpperLeg"+suffix,"Shin"+suffix,"Foot"+suffix,foot,knee)
@@ -197,7 +224,16 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var paddlew := Vector3(sg*(.265+.139*recover),.102+.342*recover,-.33-.405*cos(p)*stroke_amp)
 		wrist = wrist.lerp(paddlew,_prone)
 		elbow = elbow.lerp(Vector3(.56*sg,.22+.95*recover,.03),_prone)
-		wrist += Vector3(-.15*sg, -.18*_tuck + .10*(1.0-_tuck), -.08*sg)*_air
+		# Different lead/trail arms keep the silhouette alive and visibly
+		# counterbalance the unchanged deck; IK never draws locked elbows.
+		var launch_hand := Vector3(.28,.11,-.33) if side<0 else Vector3(-.36,.05,.22)
+		var apex_hand := Vector3(.39,-.14,-.27) if side<0 else Vector3(-.31,-.23,.20)
+		var catch_hand := Vector3(.35,-.19,-.31) if side<0 else Vector3(-.42,-.10,.14)
+		wrist = wrist.lerp(shoulder+launch_hand,ascent*.88)
+		wrist = wrist.lerp(shoulder+apex_hand,tuck*.88)
+		wrist = wrist.lerp(shoulder+catch_hand,descent*.94)
+		wrist = wrist.lerp(shoulder+Vector3(.32*sg,-.28,-.20 if side<0 else .17),_landing_follow*.72)
+		elbow = elbow.lerp(Vector3(-.47,.05,-.42) if side<0 else Vector3(-.25,.04,.62),tuck*.70+descent*.42)
 		wrist = wrist.lerp(hips+Vector3(.32*sg,.25+.2*sg,-.43*sg),_wipe)
 		elbow = elbow.lerp(Vector3(.75*sg,.4,-.14),_wipe)
 		_two_link("UpperArm"+suffix,"ForeArm"+suffix,"Hand"+suffix,wrist,elbow)
