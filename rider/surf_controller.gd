@@ -79,6 +79,8 @@ var _physical_ground_relative := Vector3.ZERO
 var _ground: Callable
 var _pump_load := 0.0
 var _speed_trim := 0.0
+var _glide_window := 0.0
+var _paddle_axis := Vector2.ZERO
 var _gesture := Gesture.new()
 var _enabled := true
 var _camera_forward := Vector3.FORWARD
@@ -146,6 +148,8 @@ func set_controls_enabled(value: bool) -> void:
 	if not value: cancel_input()
 
 func cancel_input() -> void:
+	_paddle_axis = Vector2.ZERO
+	_glide_window = 0.0
 	_gesture.cancel()
 	_regrip = false
 	_extension = 0.0
@@ -156,6 +160,10 @@ func cancel_input() -> void:
 
 func begin_pointer(id: int, point: Vector2, viewport_size: Vector2) -> bool:
 	if not _enabled or not _gesture.begin(id, point, viewport_size): return false
+	# Re-gripping while already paddling fast is a deliberate flat-water
+	# pop-up. An uninterrupted outbound paddle must never stand by itself.
+	_paddle_axis = Vector2.ZERO
+	_glide_window = 1.0 if state == &"swim" and _flat(velocity).length() > 3.2 else 0.0
 	# On a wipeout a fresh press may set up the next line, but cannot charge
 	# a jump, steer the submerged board, or cut the contact animation short.
 	if state == &"wipeout":
@@ -168,8 +176,20 @@ func begin_pointer(id: int, point: Vector2, viewport_size: Vector2) -> bool:
 	return true
 
 func drag_pointer(id: int, point: Vector2) -> void:
+	if id != _gesture.pointer_id: return
 	var previous: Vector2 = _gesture.steering
 	_gesture.drag(id, point)
+	# Committing to the shoulder after an outbound stroke is the same cue as
+	# catching a normal wave; no new button or secret second gesture required.
+	if state == &"swim" and _flat(velocity).length_squared()>10.24:
+		var next := _gesture.steering
+		if next.length_squared() > .36:
+			next = next.normalized()
+			if _paddle_axis == Vector2.ZERO:
+				_paddle_axis = next
+			elif _paddle_axis.dot(next) < .65:
+				_glide_window = 1.0
+				_paddle_axis = next
 	# On foot or paddling, a deliberate sharp redirect is a new intent. If
 	# the camera has already turned behind us, interpret it in the new view.
 	# Strong vectors and wide angles keep jitter and surf cutbacks out.
@@ -379,13 +399,20 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	var flow: Vector3 = _field.sample_velocity(position.x, position.z, t)
 	var effort := intent.length()
 	paddling = effort > 0.12
+	if _paddle_axis == Vector2.ZERO and effort > .60:
+		_paddle_axis = _gesture.steering.normalized()
 	_turn(intent, 4.5, 10.0, dt)
 	# A thumb moving about half its travel already establishes a useful
 	# paddle cadence. Keep the centre dead zone, light trim and full reach;
 	# a small deliberate shoulder turn should not brake the swimmer to zero.
 	var stroke := intent * (2.12 - 1.12 * effort) if _physical_sampler.is_valid() else intent
-	var target := stroke * 3.30 + _flat(flow).limit_length(2.5) * 0.24
-	var horizontal := _flat(velocity).move_toward(target, (5.2 if paddling else 1.0) * dt)
+	var calm := 1.0 - smoothstep(0.06,0.28,wave_energy) if _physical_sampler.is_valid() else 0.0
+	# Keep precise paddling in the shallow shore break; beyond that band
+	# the same thumb input travels quickly enough to reach the next peak.
+	var open_water := calm * smoothstep(2.9,4.2,position.y-_ground_y(position.x,position.z))
+	var paddle_speed := 3.30 + 1.75 * open_water
+	var target := stroke * paddle_speed + _flat(flow).limit_length(2.5) * 0.24
+	var horizontal := _flat(velocity).move_toward(target, (5.2 + 1.8 * open_water if paddling else 1.0) * dt)
 	if _physical_sampler.is_valid():
 		# The board still floats while prone. A collapsing sheet can shove
 		# the paddler back without forcing them to stand on the foam.
@@ -402,7 +429,11 @@ func _swim(intent: Vector3, dt: float, t: float) -> void:
 	# set is not a request to stand up. Wait for a turn towards the shoulder;
 	# use the actual board heading, not a single new drag sample.
 	var lining_up := not _physical_sampler.is_valid() or (heading.z > -0.15 and horizontal.z > -0.35 and intent.z > -0.15)
-	if lining_up and position.z < -4.5 and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold:
+	var catch_wave := lining_up and effort > 0.18 and horizontal.length() > 1.60 and wave_energy >= threshold
+	_glide_window = maxf(0.0,_glide_window-dt)
+	var open_glide := _glide_window>0.0 and open_water > .65 and effort > .60 and horizontal.dot(intent.normalized()) > 3.4
+	if position.z < -4.5 and (catch_wave or open_glide):
+		_glide_window = 0.0
 		if _physical_sampler.is_valid() and not _standing_clear(t): return
 		_state(&"surf")
 		landing_compression = 0.20
@@ -589,6 +620,15 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 		_pump_load -= release
 		var pump_power := 370.0 * loading * smoothstep(0.10,0.55,wave_energy) + 360.0 * release / maxf(dt,0.001)
 		force += heading * (pump_power / maxf(2.4,body_speed))
+		# Arcade traverse: holding a travel direction sustains a bounded glide
+		# across the lull. No input, reverse, flight and steep faces get no drive.
+		# Do not clamp an actual wave's speed or overwrite its vertical response.
+		if state == &"surf" and _bulk.hit >= 2:
+			var input := _gesture.steering.length()
+			var calm := 1.0 - smoothstep(0.12,0.48,wave_energy)
+			var engaged := smoothstep(.12,.75,input) * smoothstep(-.4,.15,_speed_trim)
+			var shortfall := maxf(0.0,6.8*engaged-body_speed)
+			force += heading * (HULL_MASS * minf(6.7,shortfall*3.0) * calm * smoothstep(.015,.13,wet_bulk))
 		if state == &"surf" and body_speed > 0.5:
 			var trim_contact := smoothstep(0.04,0.30,wet_bulk)
 			var brake := smoothstep(0.15,0.85,-_speed_trim) * (1.0 - 0.65 * landing_compression)
