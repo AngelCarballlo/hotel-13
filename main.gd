@@ -19,15 +19,15 @@ const RECORDS := "user://surf_records.cfg"
 const BEACH_START := Vector3(0.0,0.42,6.0)
 
 var sim_time := 0.0
-var ocean
-var breaker
-var coast
-var rider
-var surfer
-var chase
-var sound
-var pause_menu
-var spray
+var ocean: OCEAN
+var breaker: BREAKER
+var coast: COAST
+var rider: RIDER
+var surfer: SURFER
+var chase: CAMERA
+var sound: AUDIO
+var pause_menu: PAUSE
+var spray: SPRAY
 var impact_foam := preload("res://water/v2/impact_foam.gd").new()
 var water_v2 := FIELD.new()
 var stats := STATS.new()
