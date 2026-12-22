@@ -4,11 +4,9 @@ extends CanvasLayer
 signal paused_toggled(value: bool)
 signal zoom_changed(factor: float)
 signal restart_requested
-signal mode_requested(enabled: bool)
 signal muted_toggled(value: bool)
 signal board_selected(kind: StringName)
 
-const ARCADE_RUN := preload("res://ui/arcade_run.gd")
 const FIRST_RIDE := preload("res://ui/first_ride_hints.gd")
 const PREFS := "user://surf_settings.cfg"
 const AdaptiveScale := preload("res://ui/adaptive_scale.gd")
@@ -42,10 +40,6 @@ var home := VBoxContainer.new()
 var settings := VBoxContainer.new()
 var heading := Label.new()
 var _eyebrow := Label.new()
-var _restart_button: Button
-var _hints_button: Button
-var _mode_button: Button
-var _arcade: ARCADE_RUN
 var closer_button: Button
 var farther_button: Button
 var zoom_label := Label.new()
@@ -55,7 +49,6 @@ var zoom_factor: float:
 var mute_button: Button
 var graphics_button: Button
 var board_button: Button
-var stats_label := Label.new()
 var fps_button: Button
 var touch_owner: Button
 var touch_id := -1
@@ -118,11 +111,6 @@ func _ready() -> void:
 	heading.add_theme_font_size_override("font_size", 27)
 	heading.add_theme_color_override("font_color", PEARL)
 	stack.add_child(heading)
-	stats_label.name = "Stats"
-	stats_label.add_theme_font_size_override("font_size", 12)
-	stats_label.add_theme_color_override("font_color", FOAM)
-	stats_label.visible = false
-	stack.add_child(stats_label)
 	stack.add_child(home)
 	stack.add_child(settings)
 	add_action(home, "Resume", "Continuar", func(): set_paused(false), true)
@@ -140,13 +128,8 @@ func _ready() -> void:
 	farther_button.accessibility_name = "Alejar cámara"
 	farther_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_action(home, "Settings", "Ajustes", func(): show_settings(true))
-	var mode_row := HBoxContainer.new()
-	home.add_child(mode_row)
-	_restart_button = add_action(mode_row, "Restart", "Volver a la playa", _restart)
-	_mode_button = add_action(mode_row, "Mode", "Reto arcade", _switch_mode)
-	_restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mode_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hints_button = add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
+	add_action(home, "Restart", "Volver a la playa", _restart)
+	add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
 	mute_button = add_action(settings, "Mute", "", _toggle_audio)
 	fps_button = add_action(settings, "Cap", "", _toggle_cap)
 	graphics_button = add_action(settings, "Resolution", "", _toggle_graphics)
@@ -226,7 +209,6 @@ func _layout() -> void:
 		var screen := DisplayServer.screen_get_size()
 		if rect.has_area(): safe = Vector2(maxi(0, screen.x - rect.end.x), maxi(0, rect.position.y)) / dp
 	first_ride.place(host.size.x, safe.y)
-	if _arcade != null: _arcade.place(safe.y)
 	pause_button.size = Vector2(48, 48)
 	pause_button.position = Vector2(host.size.x - safe.x - 56, safe.y + 6)
 	panel.custom_minimum_size.x = minf(305.0, maxf(180, host.size.x - 28))
@@ -244,32 +226,9 @@ func set_paused(value: bool) -> void:
 	shade.visible = value
 	pause_button.visible = not value
 	first_ride.suspend(value)
-	if _arcade != null:
-		_arcade.visible = not value
-		if value: set_stats_text(_arcade.summary())
 	get_tree().paused = value
 	show_settings(false)
 	paused_toggled.emit(value)
-
-## Put the arcade results under the pause shade and let the existing touch
-## router own the retry button just like the pause and zoom buttons.
-func mount_arcade(run: ARCADE_RUN) -> void:
-	_arcade = run
-	host.add_child(run)
-	host.move_child(run, shade.get_index())
-	buttons.append(run.retry_button)
-	_eyebrow.text = "GHERKIN GAMES     /     RETO ARCADE"
-	_restart_button.text = "Otra manga"
-	_hints_button.hide()
-	_mode_button.text = "Surf libre"
-	set_stats_text(run.summary())
-	_layout()
-
-
-func _switch_mode() -> void:
-	set_paused(false)
-	mode_requested.emit(_arcade == null)
-
 
 func _replay_hints() -> void:
 	first_ride.reset()
@@ -319,12 +278,6 @@ func set_board(kind: StringName) -> void:
 	board = kind
 	if board_button != null: board_button.text = "Tabla: %s" % BOARD_NAMES[board]
 	board_selected.emit(board)
-
-
-## Records text for the home screen; an empty string hides it.
-func set_stats_text(text: String) -> void:
-	stats_label.text = text
-	stats_label.visible = not text.is_empty()
 
 
 ## Window content-scale factor that makes one canvas unit equal `unit_px` device
