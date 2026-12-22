@@ -4,8 +4,16 @@ extends CanvasLayer
 signal paused_toggled(value: bool)
 signal restart_requested
 signal muted_toggled(value: bool)
+signal board_selected(kind: StringName)
 
 const PREFS := "user://surf_settings.cfg"
+const AdaptiveScale := preload("res://ui/adaptive_scale.gd")
+const BOARD_NAMES := {
+	&"shortboard": "Shortboard",
+	&"longboard": "Longboard",
+	&"fish": "Fish",
+	&"gun": "Gun"
+}
 const PEARL := Color("ebf2e7")
 const FOAM := Color("bad3c5")
 const INK := Color("123239")
@@ -28,12 +36,18 @@ var settings := VBoxContainer.new()
 var heading := Label.new()
 var mute_button: Button
 var graphics_button: Button
+var board_button: Button
+var stats_label := Label.new()
 var fps_button: Button
 var touch_owner: Button
 var touch_id := -1
 var muted := false
 var modest := OS.has_feature("web") or OS.has_feature("mobile")
+var auto_resolution := false
+var board: StringName = &"shortboard"
 var cap := 60
+var adaptive := AdaptiveScale.new()
+var _adaptive_active := false
 var buttons: Array[Button] = []
 var preference_file := PREFS
 
@@ -84,6 +98,11 @@ func _ready() -> void:
 	heading.add_theme_font_size_override("font_size", 27)
 	heading.add_theme_color_override("font_color", PEARL)
 	stack.add_child(heading)
+	stats_label.name = "Stats"
+	stats_label.add_theme_font_size_override("font_size", 12)
+	stats_label.add_theme_color_override("font_color", FOAM)
+	stats_label.visible = false
+	stack.add_child(stats_label)
 	stack.add_child(home)
 	stack.add_child(settings)
 	add_action(home, "Resume", "Continuar", func(): set_paused(false), true)
@@ -92,12 +111,16 @@ func _ready() -> void:
 	mute_button = add_action(settings, "Mute", "", _toggle_audio)
 	fps_button = add_action(settings, "Cap", "", _toggle_cap)
 	graphics_button = add_action(settings, "Resolution", "", _toggle_graphics)
+	board_button = add_action(settings, "Board", "", _cycle_board)
 	add_action(settings, "Back", "Volver", func(): show_settings(false), true)
 	var prefs := ConfigFile.new()
 	if prefs.load(preference_file) == OK:
 		muted = prefs.get_value("surf", "muted", false) == true
 		cap = 30 if prefs.get_value("surf", "fps_cap", 60) == 30 else 60
 		modest = prefs.get_value("surf", "low_resolution", modest) == true
+		auto_resolution = prefs.get_value("surf", "auto_resolution", false) == true
+		var saved_board := StringName(str(prefs.get_value("surf", "board", board)))
+		if BOARD_NAMES.has(saved_board): board = saved_board
 	apply_settings()
 	shade.hide()
 	show_settings(false)
@@ -189,9 +212,42 @@ func _toggle_cap() -> void:
 	cap = 30 if cap == 60 else 60
 	update_preferences()
 
+## Cycles full -> reduced -> automatic -> full.
 func _toggle_graphics() -> void:
-	modest = not modest
+	if auto_resolution:
+		auto_resolution = false
+		modest = false
+	elif modest:
+		auto_resolution = true
+		modest = false
+	else:
+		modest = true
 	update_preferences()
+
+
+func _cycle_board() -> void:
+	var kinds := BOARD_NAMES.keys()
+	set_board(kinds[(kinds.find(board) + 1) % kinds.size()])
+	update_preferences()
+
+
+func set_board(kind: StringName) -> void:
+	if not BOARD_NAMES.has(kind): return
+	board = kind
+	if board_button != null: board_button.text = "Tabla: %s" % BOARD_NAMES[board]
+	board_selected.emit(board)
+
+
+## Records text for the home screen; an empty string hides it.
+func set_stats_text(text: String) -> void:
+	stats_label.text = text
+	stats_label.visible = not text.is_empty()
+
+
+func _process(delta: float) -> void:
+	if not auto_resolution or get_tree().paused: return
+	if adaptive.observe(delta):
+		get_viewport().scaling_3d_scale = adaptive.scale
 
 func update_preferences() -> void:
 	apply_settings()
@@ -199,15 +255,25 @@ func update_preferences() -> void:
 	prefs.set_value("surf", "muted", muted)
 	prefs.set_value("surf", "fps_cap", cap)
 	prefs.set_value("surf", "low_resolution", modest)
+	prefs.set_value("surf", "auto_resolution", auto_resolution)
+	prefs.set_value("surf", "board", String(board))
 	prefs.save(preference_file)
 
 func apply_settings() -> void:
 	AudioServer.set_bus_mute(0, muted)
 	Engine.max_fps = cap
-	get_viewport().scaling_3d_scale = 0.72 if modest else 1.0
+	adaptive.set_frame_cap(cap)
+	if auto_resolution:
+		if not _adaptive_active: adaptive.reset()
+		get_viewport().scaling_3d_scale = adaptive.scale
+	else:
+		get_viewport().scaling_3d_scale = 0.72 if modest else 1.0
+	_adaptive_active = auto_resolution
+	board_button.text = "Tabla: %s" % BOARD_NAMES[board]
 	mute_button.text = "Sonido: %s" % ("desactivado" if muted else "activado")
 	fps_button.text = "Límite: %d FPS" % cap
-	graphics_button.text = "Resolución 3D: %s" % ("reducida" if modest else "completa")
+	var detail := "automática" if auto_resolution else ("reducida" if modest else "completa")
+	graphics_button.text = "Resolución 3D: %s" % detail
 
 func button_at(point: Vector2) -> Button:
 	for b in buttons:
