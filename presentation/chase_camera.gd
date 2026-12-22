@@ -13,6 +13,11 @@ var _bank_side := 0.0
 var _initialised := false
 var _height_sampler: Callable
 var _shell_sampler: Callable
+var _roof_sampler: Callable
+var _roof_pitch := 0.0
+var _roof_fov := 0.0
+var _roof_mix := 0.0
+var _roof_hold := 0.0
 var _body := Vector3.ZERO
 var _has_body := false
 var _avoid_mix := 0.0
@@ -42,6 +47,9 @@ func set_surface_height(sampler: Callable) -> void:
 func set_shell_probe(sampler: Callable) -> void:
 	_shell_sampler = sampler
 
+func set_tube_roof(sampler: Callable) -> void:
+	_roof_sampler = sampler
+
 func set_rider_anchor(centre: Vector3) -> void:
 	_body = centre
 	_has_body = true
@@ -54,6 +62,8 @@ func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, s
 	_bank_side = 0.0
 	_avoid_mix = 0.0
 	_avoid_hold=0.0
+	_roof_mix=0.0
+	_roof_hold=0.0
 	_was_wiping_out = state == &"wipeout"
 	_remount_view_for = 0.0
 	_last_target = target_position
@@ -187,7 +197,22 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var af := _step_spring(_focus,_focus_speed,aim,8.5,dt)
 	_focus = af[0]
 	_focus_speed = af[1]
-	fov = lerpf(fov,float(shot[2]),1.0-exp(-2.25*dt))
+	# Fit the actual lip and board, not the theoretical crest at another station.
+	# Change pitch/lens only; a rider's camera-relative steering yaw stays unchanged.
+	_roof_hold = maxf(0.0,_roof_hold-dt)
+	if _roof_sampler.is_valid() and _tube>.22 and state==&"surf":
+		var roof := float(_roof_sampler.call(target_position.x,target_position.z))
+		if is_finite(roof) and roof>target_position.y+1.5:
+			var distance := maxf(.4,_flat_distance(global_position,target_position))
+			var bottom := atan2(target_position.y-global_position.y,maxf(.4,distance-1.10))
+			var top := atan2(roof-global_position.y,distance)
+			_roof_pitch = clampf((top+bottom)*.5,deg_to_rad(-12.0),deg_to_rad(18.0))
+			_roof_fov = clampf(rad_to_deg(top-bottom)+10.0,float(shot[2]),89.0)
+			_roof_hold = .22
+	var wants_roof := _roof_hold>0.0 and state==&"surf"
+	_roof_mix=lerpf(_roof_mix,float(wants_roof),1.0-exp(-(8.0 if wants_roof else 4.0)*dt))
+	var lens:=lerpf(float(shot[2]),maxf(float(shot[2]),_roof_fov),_roof_mix)
+	fov = lerpf(fov,lens,1.0-exp(-(6.0 if wants_roof else 2.25)*dt))
 	_point_at_focus(deg_to_rad(282.0)*dt if _remount_view_for > 0.0 else INF)
 
 ## Fraction of the boom visible from the chest. The first sample is near the pivot; the
@@ -251,6 +276,9 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 	aim.y += clampf(velocity.y*0.037,-0.13,0.17)
 	return [camera_pos,aim,angle]
 
+static func _flat_distance(a:Vector3,b:Vector3)->float:
+	return Vector2(a.x-b.x,a.z-b.z).length()
+
 func _point_at_focus(max_turn:float=INF) -> void:
 	var view := _focus-global_position
 	if _has_body and _shell_sampler.is_valid():
@@ -261,6 +289,10 @@ func _point_at_focus(max_turn:float=INF) -> void:
 		# The body rises from the water on the same tick as the remount.
 		# Limit the resulting aiming change, even if the boom itself moved little.
 		var desired := view.normalized()
+		if _roof_mix>.001:
+			var flat:=Vector3(desired.x,0,desired.z).normalized()
+			var pitch:=lerpf(asin(clampf(desired.y,-1.0,1.0)),_roof_pitch,_roof_mix)
+			desired=flat*cos(pitch)+Vector3.UP*sin(pitch)
 		if is_finite(max_turn):
 			var previous := -global_basis.z.normalized()
 			var angle := previous.angle_to(desired)

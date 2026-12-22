@@ -1,5 +1,5 @@
 extends SceneTree
-# A late turn wipes out, then remounts. The camera must not cut through either transition.
+# Touch-only wipeout and remount on each physical sea. The camera may not cut through either transition.
 # Run natively or add "-- --compact" to exercise the mobile/Web water profile.
 const World := preload("res://main.tscn")
 
@@ -14,8 +14,8 @@ func _run() -> void:
 	var hz := Engine.physics_ticks_per_second
 	var dt := 1.0 / hz
 	# Compact: pre-warmed swell catches the rider with its lip.
-	# Native: turning over the cold swell can land sideways or bury the nose.
-	var turn := 8.68 if hz == 30 else 8.8
+	# Native: catch the cold shoulder, charge an actual jump and cross the landing.
+	var turn := 8.94 if hz == 30 else 7.82
 	var expected_causes := ["lip"] if hz == 30 else ["landing","pearling"]
 	var finger := root.get_visible_rect().size * 0.5
 	var touch := InputEventScreenTouch.new()
@@ -33,10 +33,23 @@ func _run() -> void:
 	# Late turns can meet the lip at different times after changing the coastal
 	# geometry. Observe the actual impact and measure recovery from that tick.
 	for k in range(1, 18 * hz + 1):
-		var direction := Vector2(-0.18,-1) if k * dt < turn else Vector2(1,1.1)
+		var direction := Vector2(-0.18,-1) if k * dt < turn else Vector2(1,1.1 if hz==30 else 0.1)
+		var charging := false
+		if hz!=30:
+			var hold_tick := roundi(10.8 * hz)
+			var release_tick := roundi((10.8 + 0.78) * hz)
+			charging = k>=hold_tick and k<release_tick
+			if k == hold_tick or k == release_tick:
+				touch.position = finger if k==hold_tick else finger + Vector2(-1,1).normalized()*minf(180,finger.y*0.9)
+				touch.pressed = false
+				root.push_input(touch,true)
+				touch.position = finger
+				touch.pressed = true
+				root.push_input(touch,true)
+			if k>=release_tick: direction=Vector2(-1,0.5)
 		var drag := InputEventScreenDrag.new()
 		drag.position = finger + direction.normalized() * minf(180, finger.y * 0.9)
-		root.push_input(drag, true)
+		if not charging: root.push_input(drag, true)
 		if not w.step_simulation(dt):
 			completed = false
 			break

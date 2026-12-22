@@ -13,7 +13,7 @@ func _initialize() -> void:
 		print("shoulder x=", x, " peak/slope: ", shoulder)
 		ok = ok and shoulder.x < .78*core.x and shoulder.y < .65*core.y
 	# The set must continue beyond the breaking section as traversable swell.
-	ok = ok and core.x > 2.8 and core.y > .7 and metrics(swell, 40.0).x > .25
+	ok = ok and core.x > 4.0 and core.y > 1.0 and metrics(swell, 40.0).x > .25
 	# A merely tilted straight front cancels in this symmetric measurement.
 	var t := 10.0
 	var bow := swell.crest(0,t) - .5*(swell.crest(-22,t)+swell.crest(22,t))

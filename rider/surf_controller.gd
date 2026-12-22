@@ -79,6 +79,7 @@ var _requested_jump := 0.0
 var _jump_direction := Vector3.ZERO
 var _profile: Vector4 = BOARDS[&"shortboard"]
 var _yaw_speed := 0.0
+var _last_step_direction := Vector3.ZERO
 var _slow_for := 0.0
 var _unbalanced_for := 0.0
 var _fall_elapsed := 0.0
@@ -220,6 +221,7 @@ func _state(next: StringName) -> void:
 	if next == state: return
 	var previous := state
 	state = next
+	_last_step_direction = Vector3.ZERO
 	var continuous_ride := (previous == &"surf" and next == &"air") or (previous == &"air" and next == &"surf")
 	if not continuous_ride:
 		_speed_trim = 0.0
@@ -244,6 +246,7 @@ func return_to_beach(point: Vector3) -> void:
 	position = point
 	velocity = Vector3.ZERO
 	heading = Vector3.FORWARD
+	_last_step_direction = Vector3.ZERO
 	surface_normal = Vector3.UP
 	basis = Basis.IDENTITY
 	_yaw_speed = 0.0
@@ -316,7 +319,6 @@ func _turn(intent: Vector3, rate: float, response: float, dt: float) -> void:
 	lean = lerpf(lean, -_yaw_speed / maxf(rate, 0.01), 1.0 - exp(-6.0 * dt))
 
 func _walk(intent: Vector3, dt: float, t: float) -> void:
-	_turn(intent, 4.5, 11.0, dt)
 	# Loose dry sand gives underfoot. Swash adds resistance relative to the flow.
 	var depth_m := 0.0
 	if position.z < 1.0:
@@ -328,6 +330,12 @@ func _walk(intent: Vector3, dt: float, t: float) -> void:
 		var current: Vector3 = _flat(_field.sample_velocity(position.x,position.z,t))
 		var slip := velocity-current
 		velocity -= slip * (1.0-exp(-0.95*depth_m*slip.length()*dt))
+	# A brief cross-step or reversal can end while the body is still turning.
+	# Finish facing the last real stride, even after friction stops the feet.
+	# Current alone is not a stride; neither the camera nor idle sets a bearing.
+	if intent.length_squared() > 0.0001 and velocity.length_squared() > 0.04 and velocity.dot(intent)>0.0:
+		_last_step_direction = velocity.normalized()
+	_turn(intent if intent.length_squared()>0.0001 else _last_step_direction, 4.5, 11.0, dt)
 	position += velocity * dt
 	position.y = _ground_y(position.x, position.z)
 	if position.z < 0.18:
@@ -570,7 +578,18 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 			force += heading * (power / maxf(2.4,body_speed))
 			_extension = move_toward(_extension,0.0,dt/0.34)
 		force -= side * (_physical_ground_relative.dot(side) * HULL_MASS * (1.55 + absf(lean) * 0.53) * physical_planing)
-		moment += nose * (lean * 13.0 * smoothstep(0.04, 0.30, wet_bulk))
+		# When both feet load the deck, the rider shifts weight back over the
+		# supported rail. An unbalanced rigid mass at a fixed COM otherwise
+		# rolls all the way to the safety stop and stays there through the ride.
+		# Allow the board to bank with the face and deliberately edge into turns;
+		# do not steer heading, add drive, or right a flying/falling board.
+		var cross_slope := atan2(bulk_normal.dot(side), bulk_normal.y)
+		var trim_bank := clampf(0.46 * cross_slope + 0.30 * lean, -0.58, 0.58)
+		var bank_error := _physical_bank - trim_bank
+		var excess := signf(bank_error) * maxf(absf(bank_error) - 0.12, 0.0)
+		var shift := clampf(excess * 0.91 + _bank_rate * 0.066 * smoothstep(0.06,0.22,absf(bank_error)),-0.36,0.36)
+		var balance_moment := HULL_MASS * 9.81 * shift if state == &"surf" else 0.0
+		moment += nose * ((lean * 13.0 - balance_moment) * smoothstep(0.04,0.30,wet_bulk))
 	elif physical_wetted_fraction < 0.01:
 		# Only the separately specified air resistance applies to a dry board.
 		force -= _flat(velocity) * (0.09 * HULL_MASS)
@@ -616,7 +635,37 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 	var barrel := smoothstep(0.10,0.75,tube_amount)
 	if trim < -0.65 and absf(intent.dot(_right(travel_dir))) < 0.28:
 		steer = Vector3.ZERO
+	# A rail can only bite a short angle ahead of its water-relative path.
+	# Let the hull progressively take the cutback with its fins rather than
+	# spinning the nose through 180° while momentum still points forwards.
+	var rel_speed := _physical_ground_relative.length()
+	if steer.length_squared()>0.0001 and _bulk.hit>=2 and rel_speed>1.0:
+		var course := _physical_ground_relative/rel_speed
+		var fin_load := smoothstep(0.03,0.16,physical_wetted_fraction) * smoothstep(1.0,2.4,rel_speed)
+		var requested := course.signed_angle_to(steer.normalized(),Vector3.UP)
+		# Ordinary trim and shoulder tracking keep their original response.
+		# Only a large reversal can spin the board independently of the fin.
+		var reversal := smoothstep(deg_to_rad(50),deg_to_rad(78),absf(requested))
+		if reversal>0.0:
+			var lead_limit := lerpf(absf(requested),deg_to_rad(29.0),fin_load*reversal)
+			steer = course.rotated(Vector3.UP,clampf(requested,-lead_limit,lead_limit)) * steer.length()
 	_turn(steer, _profile.x * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel), dt)
+	# A loaded trailing fin yaws a coasting hull toward its water-relative
+	# course. Without this, releasing the gesture freezes the nose while the
+	# swell pushes the board broadside. Do not weathercock a drifting, airborne
+	# or actively carving board; this rotation is not a rider pump or throttle.
+	if intent.length_squared()<0.0001 and _bulk.hit>=2:
+		var slip_speed := _physical_ground_relative.length()
+		var load := smoothstep(0.06,0.28,physical_wetted_fraction) * smoothstep(1.0,3.8,slip_speed)
+		if load>0.0:
+			var slip_angle := heading.signed_angle_to(_physical_ground_relative/slip_speed, Vector3.UP)
+			# Keep a quiet trim when the board is simply being carried across
+			# a current. Only relax slip shared by both flow and visible travel.
+			var travel := _flat(velocity)
+			var course_error := heading.signed_angle_to(travel.normalized(),Vector3.UP) if travel.length_squared()>1.0 else 0.0
+			var shared_slip := signf(slip_angle)*minf(absf(slip_angle),absf(course_error)) if slip_angle*course_error>0.0 else 0.0
+			var fin_yaw := clampf(shared_slip*3.1,-1.7,1.7) * load
+			heading = heading.rotated(Vector3.UP,fin_yaw*dt).normalized()
 	_integrate_physical_water(dt, t, false)
 	if _resolve_shore(t): return
 	# Only the underlying bulk counts as contact. Hysteresis avoids repeatedly

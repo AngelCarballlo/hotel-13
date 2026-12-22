@@ -129,6 +129,9 @@ void vertex() {
 	face_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
 }
 
+#ifdef V2_LINEA
+#include "res://water/v2/linea_ink.gdshaderinc"
+#else
 vec3 coast_radiance(vec3 direction,float rough_mip) {
 	vec2 latlon=vec2(.5+atan(direction.x,-direction.z+.00001)/(2.*PI),acos(clamp(direction.y,0.,1.))/PI);
 	return textureLod(coast_sky,latlon,rough_mip).rgb;
@@ -396,3 +399,4 @@ void fragment() {
 	EMISSION=indirect_foam+membrane+sky*reflected*(1.-white)+(scattering*(1.-white)+sun_tint.rgb*glint*.91)*
 		(1.-.44*max(roof_contact,enclosed));
 }
+#endif

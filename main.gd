@@ -45,6 +45,10 @@ func get_water_v2() -> RefCounted:
 func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
+	var linea := "--atlantic" in OS.get_cmdline_user_args()
+	if OS.has_feature("web"):
+		var loc=JavaScriptBridge.get_interface("location")
+		linea = loc != null and String(loc.search).trim_prefix("?").split("&").has("art=atlantic")
 	# Optional art prototype for native builds.
 	var pixel_art: bool = false if OS.has_feature("web") else "--pixel-art" in OS.get_cmdline_user_args()
 	if pixel_art:
@@ -67,6 +71,7 @@ func _ready() -> void:
 	ocean = OCEAN.new()
 	breaker = BREAKER.new()
 	coast = COAST.new()
+	coast.linea = linea
 	rider = RIDER.new()
 	surfer = SURFER.new()
 	chase = CAMERA.new()
@@ -74,8 +79,9 @@ func _ready() -> void:
 	pause_menu = PAUSE.new()
 	spray = SPRAY.new()
 	spray.pixel_art = pixel_art
+	spray.linea = linea
 	for kind in [&"surface",&"shore",&"lip"]:
-		_water_materials.append(WATER_MATERIALS.create(kind))
+		_water_materials.append(WATER_MATERIALS.create(kind, linea))
 	for mat in _water_materials:
 		mat.set_shader_parameter("impact_foam",impact_foam.texture)
 		mat.set_shader_parameter("pixel_art",pixel_art)
@@ -123,6 +129,7 @@ func _ready() -> void:
 	rider.add_child(surfer)
 	chase.current = true
 	chase.reset_chase(rider.global_position,Vector3.FORWARD,&"walk")
+	chase.set_tube_roof(breaker.roof_at)
 	chase.set_surface_height(func(xz:Vector2) -> float:
 		return maxf(coast.sample_ground(xz.x,xz.y),water_v2.sample_height(xz.x,xz.y,sim_time))
 	)

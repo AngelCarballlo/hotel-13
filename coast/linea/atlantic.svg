@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024" viewBox="0 0 2048 1024">
+<defs>
+ <linearGradient id="sky" x1="0%" y1="0%" x2="0%" y2="100%" gradientUnits="objectBoundingBox"><stop stop-color="#487899"/><stop offset=".54" stop-color="#66a9bd"/><stop offset=".80" stop-color="#89bec8"/><stop offset=".91" stop-color="#b9d5d2"/><stop offset="1" stop-color="#efdfbc"/></linearGradient>
+ <linearGradient id="litcloud" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#fff3d3"/><stop offset=".57" stop-color="#f8e1c4"/><stop offset="1" stop-color="#d8c8bc"/></linearGradient>
+ <linearGradient id="farbank" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#a8b7b1"/><stop offset="1" stop-color="#b1c2b9"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h2048v512H0z"/>
+<path fill="#bad0c6" d="M0 510h2048v514H0z"/>
+<!-- Long horizontal wind clouds; open sky between the banks keeps the takeoff legible. -->
+<g fill="url(#litcloud)">
+ <path d="M1103 453c16 0 21-4 32-5 8-1 14 0 21 0 5-6 15-9 24-7 6-5 12-6 19-4 4-11 20-16 31-10 7-1 16 4 22 10 8-1 15 2 21 6 8 0 15 1 21 4 17 2 29 5 38 7-41-1-63 2-96 2-20 1-35-1-53-1l-80 1z"/>
+ <path d="M604 469c20 0 34-4 43-7 7-1 13 0 19 0 10-7 22-10 30-7 8-10 25-11 35-2 12-3 19 2 26 6 9-1 16 4 24 6 15 1 32 4 49 6-53-1-89 2-117 1-30 2-68 1-109-3z"/>
+ <path d="M1424 457c36-1 51-6 66-6 8-3 16-9 28-8 9-9 24-8 28-3 9-13 25-15 35-7 7 3 12 9 15 13 15-2 23 3 30 5 11 0 25 3 38 6-45-1-92 4-133 4-38 1-65-1-107-4z"/>
+ <path d="M210 458c25 0 42-5 58-5 9-7 20-8 30-6 9-10 22-9 32-3 11-2 20 2 28 7 15 0 27 2 38 5-58 5-125 9-186 2z"/>
+</g>
+<g fill="#c7c6bb">
+ <path d="M1162 452c32 1 52-1 64-5 14-7 24-5 32-1l19 2c8 2 15 4 33 5-42 0-98 4-148-1z"/>
+ <path d="M666 468c16 0 29-3 43-3 14-6 21-5 29-2 18-1 33 4 51 6-46 2-91 2-123-1z"/>
+ <path d="M1473 456c37 0 44-5 58-6 16-4 20-5 38-1 12 1 22 0 30 3l38 4c-53 2-112 6-164 0z"/>
+</g>
+<g fill="#eee7cc" opacity=".8">
+ <path d="M970 460q15-1 23-5 9-5 20-2 8-6 19-5 12 0 25 4-14-1-33 2-23 5-54 6z"/>
+ <path d="M876 480q16-2 30-2 10-5 28-4 14 0 29 4-37 0-87 2z"/>
+ <path d="M1363 475q23-1 32-4 15-6 30-2 12-1 35 3-37-1-97 3z"/>
+</g>
+<circle fill="#fff0c1" opacity=".28" cx="938" cy="459" r="13"/><circle fill="#fff4cc" cx="938" cy="459" r="10"/>
+<!-- Hand-drawn granite strata. Two depths frame the clear offshore channel. -->
+<g fill="url(#farbank)">
+ <path d="M616 512l25-5 23 1 18-6 25-7 13-7 13 1 14-5 16 3 14-3 17 5 24 2 19 7 34 8 22 1 21 5z"/>
+ <path d="M1113 512l26-4 21-7 17 1 14-4 14 1 11-4 15 2 7 4 19 1 19 6 29 4z"/>
+ <path d="M1318 512l27-7 21-1 20-7 24-2 13-7 18 2 22-7 25 2 21-8 21 5 24 4 13 9 19 4 17 7 31 6z"/>
+ <path d="M1704 512l42-4 33-11 26 2 19-8 19 2 16-7 17 4 22-3 11 8 26 4 28 9 27 4z"/>
+</g>
+<!-- The headland and needle form a single asymmetrical visual landmark. -->
+<path fill="#738f9a" d="M685 512l31-5 21-14 15-1 18-8 13-17 10-5 9 2 14-4 11 5 13 1 10 7 18 2 16 10 6 13 9 5 4 9z"/>
+<path fill="#9cafac" d="M700 511l37-18 17 2 19-9 14-17 14-4 15-5 11 5 13 2 10 7 18 2 16 11-24-3-19-9-13 3-12-5-13 5-15 16-22 6-20 7z"/>
+<path fill="#627f86" d="M886 512l8-5 4-15 3-3 6 3 3 18 8 2z"/>
+<path fill="#91a69b" d="M897 494l4-5 6 3 3 16-5-7-3-7z"/>
+<!-- Far off on the opposite tack: an old cap and its pale cliff cut. -->
+<path fill="#78999b" d="M1510 512l30-6 21-6 9-6 22-3 17-11 19 1 12 6 16 4 8 10 13 4 18 7z"/>
+<path fill="#aab9aa" d="M1563 499l8-5 22-3 17-11 16 1 13 6 16 4 7 8-20-4-10-6-12-1-10 3-8-1-13 7z"/>
+<!-- The surf HUD and foreground preserve their own silhouettes; no painted sea. -->
+</svg>

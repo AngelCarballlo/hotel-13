@@ -1,10 +1,9 @@
 extends SceneTree
 # Paddle out, then turn across the moving V2 face. Probe the actual rendered water.
-const STEP:=1.0/60.0
+var step := 1.0/60.0
 const STAGE=preload("res://main.tscn")
 var held:=false
 var first:=Vector2.ZERO
-var forward:=Vector3.FORWARD
 var span:=145.0
 var clear_ticks:=0
 var failed_los:=0
@@ -15,45 +14,47 @@ func _initialize():
 	call_deferred("_run")
 func _run():
 	world=STAGE.instantiate();root.add_child(world);world.set_physics_process(false)
+	step = 1.0/Engine.physics_ticks_per_second
 	var area:=root.get_visible_rect().size
-	first=area*Vector2(.39,.64);span=maxf(145,minf(area.x,area.y)*.18)
+	first=area*.5;span=minf(180,first.y*.9)
 	var skel:Skeleton3D=world.surfer.find_child("Skeleton3D",true,false)
 	var chest:int=skel.find_bone("Chest")
 	var old_rel:=Vector3.ZERO
 	var was_blocked:=false
 	var first_t:=0.0
-	for tick in range(1,1681):
-		var t:=tick*STEP
-		if t>=10.0 and not held:
-			held=true; forward=-world.chase.global_basis.z;forward.y=0;forward=forward.normalized()
+	for tick in range(1,roundi(15.0/step)+1):
+		var t:=tick*step
+		if not held:
+			held=true
 			var touch:=InputEventScreenTouch.new();touch.index=1;touch.pressed=true;touch.position=first;root.push_input(touch,true)
 		if held:
 			var dir:=Vector3(-.18,0,-1)
-			# Turn onto the left shoulder while it is still approaching; a
-			# held drag out to sea deliberately leaves the rider prone.
-			if t>=13.8:dir=Vector3(-1,0,.55)
-			var right:=Vector3(-forward.z,0,forward.x)
-			var drag:=InputEventScreenDrag.new();drag.index=1;drag.position=first+Vector2(dir.dot(right),-dir.dot(forward)).normalized()*span;root.push_input(drag,true)
-		world._physics_process(STEP)
+			# Timed screen-space swipes, not rider placement or camera steering.
+			var turn := 8.42 if Engine.physics_ticks_per_second==30 else 7.82
+			if t>=turn:dir=Vector3(1,0,.1)
+			if t>12.4:dir=Vector3(1,0,-.28)
+			if t>13.25:dir=Vector3(1,0,.55)
+			var drag:=InputEventScreenDrag.new();drag.index=1;drag.position=first+Vector2(dir.x,dir.z).normalized()*span;root.push_input(drag,true)
+		if not world.step_simulation(step): quit(1);return
 		var rider=world.rider
-		if t<14.0 or rider.state!=&"surf":
+		if rider.state!=&"surf":
 			old_rel=Vector3.ZERO
 			continue
 		var eye:Vector3=world.chase.global_position
 		var body:Vector3=skel.to_global(skel.get_bone_global_pose(chest).origin)
 		var rel:=eye-body
-		if old_rel.length()>0:peak_rate=maxf(peak_rate,old_rel.distance_to(rel)/STEP)
+		if old_rel.length()>0:peak_rate=maxf(peak_rate,old_rel.distance_to(rel)/step)
 		old_rel=rel
 		var occulted:=false
 		for i in range(1,42):
 			var p:=body.lerp(eye,i/41.0)
-			if p.y<world.water_v2.sample_height(p.x,p.z,t)-.025 or world.water_v2.shell_contact(p,t,.055):
+			if p.y<world.water_v2.sample_height(p.x,p.z,world.sim_time)-.025 or world.water_v2.shell_contact(p,world.sim_time,.055):
 				occulted=true;break
 		if occulted:
 			failed_los+=1
 			if not was_blocked:first_t=t
 		elif was_blocked:
-			blocked_segments.append("%.3f–%.3f"%[first_t,t-STEP])
+			blocked_segments.append("%.3f–%.3f"%[first_t,t-step])
 		was_blocked=occulted
 		clear_ticks+=1
 	if was_blocked:blocked_segments.append("%.3f–end"%first_t)
@@ -61,9 +62,9 @@ func _run():
 	world.queue_free()
 	await process_frame
 	await process_frame
-	if clear_ticks<250 or failed_los>0 or peak_rate>18.5:
-		printerr("WARNING (non-blocking): real route must keep sight of the torso without discontinuous boom corrections")
-		quit(0)
+	if clear_ticks*step<250.0/60.0 or failed_los>0 or peak_rate>18.5:
+		printerr("FAIL: real route must keep sight of the torso without discontinuous boom corrections")
+		quit(1)
 	else:
 		print("PASS: real touch-led beach-to-tube route keeps the rider in sight")
 		quit(0)

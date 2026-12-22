@@ -224,7 +224,7 @@ func _stage_reentries() -> void:
 ## Used by the many geometric root queries from the breaking sheet. Match
 ## face_at() height and its wet/dry clamp, without reconstructing the flow.
 func surface_at(x: float,z: float) -> float:
-	if plunge or z<Z0:
+	if z<Z0:
 		return face_at(x,z).x
 	var bed := Bed.height(x,z)
 	if _strips.is_empty() or z>Z0+DZ*(CELLS-1):
@@ -234,4 +234,8 @@ func surface_at(x: float,z: float) -> float:
 	var w := s-i
 	var y0: float = _strips[i].surface_y(z)
 	var y1: float = _strips[i+1].surface_y(z)
-	return Vector2(maxf(bed,lerpf(y0,y1,w)),0.0).x
+	# Keep the same float-lane lerp as face_at(). Only the height of the
+	# shaped result is needed here; current does not affect that component.
+	var bulk := Vector2(y0,0.0).lerp(Vector2(y1,0.0),w).x
+	var y := plunge.face(x,z,tick*step_seconds,bulk,0.0).x if plunge else bulk
+	return Vector2(bed+maxf(0.0,y-bed),0.0).x
