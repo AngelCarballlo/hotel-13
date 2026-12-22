@@ -16,8 +16,15 @@ const AIR := 8
 const TUBE := 16
 const WHITE := Color("f5f4e3")
 const GOLD := Color("f4d18c")
+const GUIDE_AFTER := 2.5 # Seconds off a wave before the pointer appears.
+const GUIDE_CLOSE := 30.0 # Metres: the next crest is near enough to say it is coming.
 
 var wave_at: Callable
+## World point of the next wave worth catching, given the rider's position.
+var guide_target: Callable
+## The camera's forward axis in world space, so the arrow reads on screen.
+var view_forward: Callable
+var guiding := false
 var retry_button: Button
 var score := 0
 var best := 0
@@ -54,6 +61,24 @@ var _note := Label.new()
 var _result := PanelContainer.new()
 var _result_title := Label.new()
 var _result_details := Label.new()
+var _guide := Guide.new()
+var _guide_label := Label.new()
+var _off_wave := 0.0
+
+
+## A gold chevron. `angle` is clockwise from straight up, matching screen turns.
+class Guide extends Control:
+	var angle := 0.0
+
+	func _draw() -> void:
+		var shape := PackedVector2Array([Vector2(0, -17), Vector2(15, 11), Vector2(0, 4), Vector2(-15, 11)])
+		var outline := PackedVector2Array()
+		var fill := PackedVector2Array()
+		for point in shape:
+			outline.append((point * 1.3).rotated(angle))
+			fill.append(point.rotated(angle))
+		draw_colored_polygon(outline, Color(0.025, 0.087, 0.10, 0.85))
+		draw_colored_polygon(fill, Color("f4d18c"))
 
 
 func _init(path := SAVE_PATH) -> void:
@@ -113,6 +138,12 @@ func _ready() -> void:
 		retry_button.add_theme_color_override(font, Color("153a3e"))
 	retry_button.pressed.connect(func(): retry_requested.emit())
 	stack.add_child(retry_button)
+	_guide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_guide.hide()
+	add_child(_guide)
+	_format(_guide_label, 15, GOLD)
+	_guide_label.hide()
+	add_child(_guide_label)
 	_result.hide()
 	resized.connect(_layout)
 	_layout()
@@ -139,6 +170,9 @@ func _layout() -> void:
 	var card_w := minf(260.0, maxf(194.0, size.x - 24.0))
 	_result.size.x = card_w
 	_result.position = Vector2((size.x - card_w) * 0.5, maxf(_safe_top + 36.0, (size.y - 135.0) * 0.72))
+	_guide.position = Vector2(size.x * 0.5, _safe_top + 96.0)
+	_guide_label.position = Vector2((size.x - 220.0) * 0.5, _safe_top + 118.0)
+	_guide_label.size.x = 220.0
 
 
 ## The HUD does no work except on actual simulation ticks.
@@ -168,6 +202,9 @@ func advance(dt: float, rider) -> void:
 	var speed_sq := velocity.x * velocity.x + velocity.z * velocity.z
 	var ridden: bool = state == &"surf" and speed_sq > 16.0 and rider.physical_planing > 0.12
 	var on_wave: bool = ridden and (rider.wave_energy >= 0.13 or rider.tube_amount >= 0.32)
+	# A flight or a fall is not "lost": only calm riding off a wave starts the guide.
+	_off_wave = 0.0 if on_wave or state == &"air" or state == &"wipeout" else _off_wave + dt
+	_update_guide(rider)
 	if remaining > 0.0:
 		_score_wave(dt, rider, on_wave)
 	_score_tube(dt, rider, on_wave)
@@ -179,6 +216,29 @@ func advance(dt: float, rider) -> void:
 			_finish()
 			return
 	_refresh()
+
+
+func _update_guide(rider) -> void:
+	var wanted := _off_wave >= GUIDE_AFTER and remaining > 0.0 and guide_target.is_valid() and view_forward.is_valid()
+	if wanted:
+		var target: Vector3 = guide_target.call(rider.position)
+		var to := Vector3(target.x - rider.position.x, 0.0, target.z - rider.position.z)
+		var forward: Vector3 = view_forward.call()
+		forward.y = 0.0
+		wanted = to.length_squared() > 1.0 and forward.length_squared() > 0.01
+		if wanted:
+			var distance := to.length()
+			to = to.normalized()
+			forward = forward.normalized()
+			_guide.angle = atan2(to.dot(forward.cross(Vector3.UP)), to.dot(forward))
+			_guide.queue_redraw()
+			_guide_label.text = "Ahí viene la ola" if distance < GUIDE_CLOSE else "Busca la ola"
+			var pulse := 0.72 + 0.28 * sin(_off_wave * 6.0)
+			_guide.modulate.a = pulse
+			_guide_label.modulate.a = pulse
+	guiding = wanted
+	_guide.visible = wanted
+	_guide_label.visible = wanted
 
 
 func _score_wave(dt: float, rider, on_wave: bool) -> void:
@@ -299,6 +359,9 @@ func _refresh() -> void:
 func _finish() -> void:
 	finished = true
 	_ribbon.hide()
+	guiding = false
+	_guide.hide()
+	_guide_label.hide()
 	var record := score > best
 	if record:
 		best = score

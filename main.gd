@@ -167,6 +167,8 @@ func _ready() -> void:
 		pause_menu.mount_arcade(arcade_run)
 		arcade_run.wave_at = func(pos: Vector3) -> int:
 			return int(water_v2.coastal.plunge.local_crest(pos.x, pos.z, sim_time).z)
+		arcade_run.guide_target = _next_wave_target
+		arcade_run.view_forward = func() -> Vector3: return -chase.global_transform.basis.z
 		arcade_run.retry_requested.connect(_restart)
 		arcade_run.rewarded.connect(sound.play_reward)
 		# Begin on the open first face; no opening countdown, paddle or cut.
@@ -306,6 +308,18 @@ func _track_ride(before:StringName,after:StringName) -> void:
 		if not stats.end_ride().is_empty():
 			stats.save(RECORDS)
 			pause_menu.set_stats_text(stats.summary())
+
+
+## The crest to chase when a wave is lost: the nearest one still out to sea,
+## aimed a little in front of it where the face stands up.
+func _next_wave_target(pos: Vector3) -> Vector3:
+	var plunge = water_v2.coastal.plunge
+	var x := clampf(pos.x, -30.0, 18.0)
+	var here: float = plunge.local_crest(x, pos.z, sim_time).x
+	if here > pos.z - 4.0:
+		# That crest has passed (or is on top of us): look one wave further out.
+		here = minf(plunge.local_crest(x, here - 45.0, sim_time).x, here - 20.0)
+	return Vector3(x, 0.0, here + 3.6)
 
 
 func restart_in_mode(arcade: bool) -> void:
