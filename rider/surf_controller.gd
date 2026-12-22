@@ -93,8 +93,10 @@ var _gesture := Gesture.new()
 var _enabled := true
 var _camera_forward := Vector3.FORWARD
 var _gesture_forward := Vector3.FORWARD
+var _screen_axis := Vector2.ZERO
+var _rail_response := 0.0
 var _requested_jump := 0.0
-var _arcade_jump_window := 0.0
+var _jump_window := 0.0
 var _jump_direction := Vector3.ZERO
 var _profile: Vector4 = BOARDS[&"shortboard"]
 var _yaw_speed := 0.0
@@ -160,10 +162,12 @@ func cancel_input() -> void:
 	_paddle_axis = Vector2.ZERO
 	_glide_window = 0.0
 	_gesture.cancel()
+	_screen_axis = Vector2.ZERO
+	_rail_response = 0.0
 	_regrip = false
 	_extension = 0.0
 	_requested_jump = 0.0
-	_arcade_jump_window = 0.0
+	_jump_window = 0.0
 	_jump_direction = Vector3.ZERO
 	charge = 0.0
 	_haptic_sent = false
@@ -182,13 +186,14 @@ func begin_pointer(id: int, point: Vector2, viewport_size: Vector2) -> bool:
 	# Freeze screen axes for this gesture; a chase-camera turn cannot re-steer
 	# a held finger into an endless circle. A fresh press uses the new camera.
 	_gesture_forward = _camera_forward
+	_screen_axis = Vector2.ZERO
 	_haptic_sent = false
 	return true
 
 func drag_pointer(id: int, point: Vector2) -> void:
 	if id != _gesture.pointer_id: return
 	var previous: Vector2 = _gesture.steering
-	_gesture.drag(id, point)
+	_gesture.drag(id, point, state == &"surf" or state == &"air")
 	# Committing to the shoulder after an outbound stroke is the same cue as
 	# catching a normal wave; no new button or secret second gesture required.
 	if state == &"swim" and _flat(velocity).length_squared()>10.24:
@@ -200,28 +205,35 @@ func drag_pointer(id: int, point: Vector2) -> void:
 			elif _paddle_axis.dot(next) < .65:
 				_glide_window = 1.0
 				_paddle_axis = next
-	# On foot or paddling, a deliberate sharp redirect is a new intent. If
-	# the camera has already turned behind us, interpret it in the new view.
-	# Strong vectors and wide angles keep jitter and surf cutbacks out.
-	if (state == &"walk" or state == &"swim") and _gesture_forward.dot(_camera_forward) < .42:
-		var next: Vector2 = _gesture.steering
-		var prior_length_sq := previous.length_squared()
-		var next_length_sq := next.length_squared()
-		if prior_length_sq > .36 and next_length_sq > .36 and previous.dot(next) < .57*sqrt(prior_length_sq*next_length_sq):
-			_gesture_forward = _camera_forward
+	# A held thumb keeps its world line. After the camera follows a turn,
+	# compare against the last committed axis, not the last motion event:
+	# a slow arc and a single flick should both steer in the current view.
+	var axis := _gesture.steering
+	if axis.is_zero_approx():
+		_screen_axis = Vector2.ZERO
+	elif axis.length_squared() > .0225:
+		var direction := axis.normalized()
+		if _screen_axis.is_zero_approx() or _screen_axis.dot(direction) < .96:
+			if _gesture_forward.dot(_camera_forward) < .5:
+				_gesture_forward = _camera_forward
+			_screen_axis = direction
+	if state == &"surf" and previous.distance_squared_to(axis) > .0001:
+		_rail_response = .25
 
 func end_pointer(id: int, point: Vector2, cancelled := false) -> void:
 	if not _gesture.active() or id != _gesture.pointer_id: return
 	if cancelled or not _enabled:
 		cancel_input()
 		return
+	if state == &"surf" and not _gesture.steering.is_zero_approx():
+		_rail_response = .25
 	var can_pump := _gesture.may_pump()
 	var depth: float = _gesture.charge
 	var command: Dictionary = _gesture.release(id, point)
 	_regrip = false
 	if _jump_charge_contact() and not command.is_empty():
 		_requested_jump = float(command.strength)
-		_arcade_jump_window = 0.22 if arcade_mode else 0.0
+		_jump_window = 0.22 if arcade_mode else 0.12
 		_jump_direction = heading if arcade_mode and command.direction == Vector2.UP else _to_world(command.direction)
 	elif state == &"surf" and can_pump and depth > 0.16 and physical_planing > 0.1:
 		# Extend out of the crouch to pump; flicking instead is still an ollie.
@@ -344,6 +356,7 @@ func _jump_charge_contact() -> bool:
 
 
 func _step(dt: float, t: float) -> void:
+	_rail_response = maxf(0.0, _rail_response - dt)
 	_gesture.advance(dt,_jump_charge_contact())
 	# Preserve world direction throughout each steady drag. A deliberate hold
 	# back at neutral lets the next correction use the view the player now sees.
@@ -358,12 +371,12 @@ func _step(dt: float, t: float) -> void:
 	var intent := _to_world(_gesture.steering)
 	if state != &"walk": _read_water(t)
 	if _requested_jump > 0.0:
-		if state == &"surf" and (not arcade_mode or _can_launch()):
+		if state == &"surf" and _can_launch() and _jump_window > 0.0:
 			_take_off(t)
 			_requested_jump = 0.0
-		elif not _jump_charge_contact() or _arcade_jump_window <= 0.0:
+		elif not _jump_charge_contact() or _jump_window <= 0.0:
 			_requested_jump = 0.0
-		_arcade_jump_window -= dt
+		_jump_window -= dt
 	match state:
 		&"walk": _walk(intent, dt, t)
 		&"swim": _swim(intent, dt, t)
@@ -381,6 +394,16 @@ func _turn(intent: Vector3, rate: float, response: float, dt: float) -> void:
 	if intent.length_squared() > 0.0001:
 		var error := heading.signed_angle_to(intent.normalized(), Vector3.UP)
 		target = clampf(error * 3.6, -rate, rate) * minf(intent.length() * 1.35, 1.0)
+	if state == &"surf" and not arcade_mode and _rail_response > 0.0:
+		# Unload the previous rail quickly on release or countersteer. Keep
+		# board-specific turn limits and the water-relative fin constraint.
+		var attack := smoothstep(0.0, .15, _rail_response)
+		if target * _yaw_speed < 0.0:
+			response *= 1.0 + 1.4 * attack
+		elif absf(target) < absf(_yaw_speed):
+			response *= 1.0 + .8 * attack
+		else:
+			response *= lerpf(1.0, 1.45, attack * smoothstep(.15, .95, intent.length()))
 	_yaw_speed = lerpf(_yaw_speed, target, 1.0 - exp(-response * dt))
 	heading = heading.rotated(Vector3.UP, _yaw_speed * dt).normalized()
 	lean = lerpf(lean, -_yaw_speed / maxf(rate, 0.01), 1.0 - exp(-6.0 * dt))
