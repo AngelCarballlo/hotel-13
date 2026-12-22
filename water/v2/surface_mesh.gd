@@ -42,7 +42,7 @@ var _xs := PackedFloat64Array()
 var _world_xs := PackedFloat64Array()
 var _zs := PackedFloat64Array()
 var _beds := PackedFloat64Array()
-var _row := PackedVector2Array()
+var _atlas := PackedVector2Array()
 var _cached_fronts := Vector2(INF, INF)
 var _published_fronts := Vector2(INF, INF)
 var _cache_anchor := Vector2(INF, INF)
@@ -71,7 +71,7 @@ func configure(source: RefCounted, surface: ShaderMaterial, shore: ShaderMateria
 	_layout(-24.0)
 	var deep_rows := _zs.size() - SHORE_ROWS.size()
 	_world_xs.resize(_xs.size())
-	_row.resize(_xs.size())
+	_atlas.resize(_xs.size() * _zs.size())
 	_beds.resize(_xs.size() * _zs.size())
 	_bytes.resize(_beds.size() * 4)
 	_bytes.fill(0)
@@ -120,27 +120,15 @@ func sync(epoch: int, focus: Vector2) -> bool:
 
 	var m := _xs.size()
 	var n := _zs.size()
-	var k := 0
 	var coastal := _source as CoastalState
-	for iz in n:
-		var row: PackedVector2Array
-		if coastal != null:
-			if not coastal.render_row_into(_world_xs, _zs[iz], _beds, iz * m, _row):
+	if coastal != null:
+		if not coastal.render_atlas_into(_world_xs, _zs, _beds, _atlas) or not _encode_samples(_atlas, 0):
+			return false
+	else:
+		for iz in n:
+			var row: PackedVector2Array = _source.render_row(_world_xs, _zs[iz], _beds, iz * m)
+			if row.size() != m or not _encode_samples(row, iz * m * 4):
 				return false
-			row = _row
-		else:
-			row = _source.render_row(_world_xs, _zs[iz], _beds, iz * m)
-			if row.size() != m:
-				return false
-		for data in row:
-			if not data.is_finite() or data.y < 0.0:
-				return false
-			# One little-endian uint write produces R=MSB(y), G=LSB(y),
-			# B=MSB(depth), A=LSB(depth). Shader sampling has no sRGB transform.
-			var yy := roundi(clampf((data.x - HEIGHT_MIN) / HEIGHT_SPAN, 0.0, 1.0) * 65535.0)
-			var dd := roundi(clampf(data.y / DEPTH_CAP, 0.0, 1.0) * 65535.0)
-			_bytes.encode_u32(k, (yy >> 8) | ((yy & 255) << 8) | ((dd >> 8) << 16) | ((dd & 255) << 24))
-			k += 4
 
 	if anchor.y != _anchor.y or fronts != _published_fronts:
 		_upload_layout(anchor.y)
@@ -155,6 +143,18 @@ func sync(epoch: int, focus: Vector2) -> bool:
 	_published_fronts = fronts
 	_epoch = epoch
 	visible = true
+	return true
+
+
+func _encode_samples(samples: PackedVector2Array, k: int) -> bool:
+	for data in samples:
+		if not data.is_finite() or data.y < 0.0:
+			return false
+		# Little-endian uint: R/G is height high/low; B/A is depth high/low.
+		var yy := roundi(clampf((data.x - HEIGHT_MIN) / HEIGHT_SPAN, 0.0, 1.0) * 65535.0)
+		var dd := roundi(clampf(data.y / DEPTH_CAP, 0.0, 1.0) * 65535.0)
+		_bytes.encode_u32(k, (yy >> 8) | ((yy & 255) << 8) | ((dd >> 8) << 16) | ((dd & 255) << 24))
+		k += 4
 	return true
 
 

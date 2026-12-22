@@ -45,6 +45,9 @@ var _render_heights := PackedFloat64Array()
 var _render_xs := PackedFloat64Array()
 var _render_strip := PackedInt32Array()
 var _render_blend := PackedFloat64Array()
+var _render_background := PackedFloat64Array()
+var _render_weights := PackedFloat64Array()
+var _render_edge_delta := PackedFloat64Array()
 
 
 func reset(compact := false) -> bool:
@@ -179,29 +182,11 @@ func render_row_into(xs_world: PackedFloat64Array, z: float, beds: PackedFloat64
 	var wet_row := not _strips.is_empty() and z <= Z0 + DZ*(CELLS-1)
 	var t := tick * step_seconds
 	if wet_row:
-		if _render_xs != xs_world:
-			_render_xs = xs_world.duplicate()
-			_render_strip.resize(count)
-			_render_blend.resize(count)
-			for j in count:
-				var stripe := clampf((xs_world[j]-X0)/spacing,0.0,strip_count-1)
-				var i := mini(strip_count-2,floori(stripe))
-				_render_strip[j] = i
-				_render_blend[j] = stripe-i
-		if _render_heights.size() != strip_count:
-			_render_heights.resize(strip_count)
-		if z >= Z0:
-			# Same float32 height as _strip_at(), without sampling momentum.
-			for i in strip_count:
-				_render_heights[i] = _strips[i].surface_y(z)
-		else:
-			var ramp := smoothstep(0.0, PERIOD*0.72, t)
-			var attach := 1.0 - smoothstep(0.0, TRANSITION, Z0 - z)
-			for i in strip_count:
-				var edge: float = _strips[i].surface_y(Z0)
-				var source := _incident(i, z, t, ramp)
-				var edge_source := _incident(i, Z0, t, ramp)
-				_render_heights[i] = Vector2(source + attach*(edge-edge_source), 0.0).x
+		_prepare_render_columns(xs_world)
+		var ramp := smoothstep(0.0, PERIOD*0.72, t)
+		if z < Z0:
+			_prepare_render_incident(t, ramp)
+		_sample_render_transects(z, t, ramp)
 	var cached := offset >= 0 and beds.size() >= offset+count
 	var weight := Plunge.face_weight(z) if plunge else 0.0
 	for j in count:
@@ -216,6 +201,83 @@ func render_row_into(xs_world: PackedFloat64Array, z: float, beds: PackedFloat64
 			water = plunge.face(x,z,t,water,0.0,weight,true).x if weight > 0.0 else Vector2(water,0.0).x
 		var depth := maxf(0.0,water-bed)
 		output[j] = Vector2(bed+depth,depth)
+	return true
+
+
+func _prepare_render_columns(xs_world: PackedFloat64Array) -> void:
+	var count := xs_world.size()
+	if _render_xs != xs_world:
+		_render_xs = xs_world.duplicate()
+		_render_strip.resize(count)
+		_render_blend.resize(count)
+		for j in count:
+			var stripe := clampf((xs_world[j]-X0)/spacing,0.0,strip_count-1)
+			var i := mini(strip_count-2,floori(stripe))
+			_render_strip[j] = i
+			_render_blend[j] = stripe-i
+
+
+func _prepare_render_incident(t: float, ramp: float) -> void:
+	_render_edge_delta.resize(strip_count)
+	for i in strip_count:
+		_render_edge_delta[i] = _strips[i].surface_y(Z0) - _incident(i, Z0, t, ramp)
+
+
+func _sample_render_transects(z: float, t: float, ramp: float) -> void:
+	if _render_heights.size() != strip_count:
+		_render_heights.resize(strip_count)
+	if z >= Z0:
+		# Same float32 height as _strip_at(), without sampling momentum.
+		for i in strip_count:
+			_render_heights[i] = _strips[i].surface_y(z)
+	else:
+		var attach := 1.0 - smoothstep(0.0, TRANSITION, Z0 - z)
+		for i in strip_count:
+			var source := _incident(i, z, t, ramp)
+			_render_heights[i] = Vector2(source + attach*_render_edge_delta[i], 0.0).x
+
+
+## The same row sampler in a batch: prepare incident heights by row, then
+## follow each column through its packets. Consecutive samples hit the
+## wave's existing column/packet cache, even when its dictionary is full.
+func render_atlas_into(xs: PackedFloat64Array, zs: PackedFloat64Array, beds: PackedFloat64Array,
+		output: PackedVector2Array) -> bool:
+	var m := xs.size()
+	var n := zs.size()
+	if output.size() != m*n or beds.size() != output.size():
+		return false
+	var t := tick * step_seconds
+	_prepare_render_columns(xs)
+	_render_background.resize(m*n)
+	_render_weights.resize(n)
+	var ramp := smoothstep(0.0, PERIOD*0.72, t)
+	if not _strips.is_empty():
+		_prepare_render_incident(t, ramp)
+	for iz in n:
+		var z := zs[iz]
+		var offset := iz*m
+		var wet_row := not _strips.is_empty() and z <= Z0 + DZ*(CELLS-1)
+		_render_weights[iz] = Plunge.face_weight(z) if plunge else 0.0
+		if wet_row:
+			_sample_render_transects(z, t, ramp)
+			for ix in m:
+				var lane := _render_strip[ix]
+				_render_background[offset+ix] = lerpf(_render_heights[lane], _render_heights[lane+1], _render_blend[ix])
+		else:
+			for ix in m:
+				_render_background[offset+ix] = beds[offset+ix]
+	for ix in m:
+		var x := xs[ix]
+		var k := ix
+		for iz in n:
+			var water := _render_background[k]
+			if plunge:
+				var weight := _render_weights[iz]
+				water = plunge.face(x, zs[iz], t, water, 0.0, weight, true).x if weight > 0.0 else Vector2(water,0.0).x
+			var bed := beds[k]
+			var depth := maxf(0.0, water-bed)
+			output[k] = Vector2(bed+depth, depth)
+			k += m
 	return true
 
 

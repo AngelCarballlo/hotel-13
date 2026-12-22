@@ -218,20 +218,24 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 	return Vector2(y,lerpf(current,drift,.94*weight))
 
 func roll(sheet,s,dt:float,t:float) -> void:
-	var head:=_lead(s.x,t,_pocket(s.x))
+	var x:float = s.x
+	var head:=_lead(x,t,_pocket(x))
 	var id:=_active_id(head)
-	s.z = _centre(head,id)
-	s.y = sheet._elevation(s.x,s.z)
-	s.c = _speed(t)*(TRAIN_SPEED_RATIO if id>0 else 1.0)
-	var a := age(s.x,s.z,id)
+	var crest_z := _centre(head,id)
+	var crest_y:float = sheet._elevation(x,crest_z)
+	var c := _speed(t)*(TRAIN_SPEED_RATIO if id>0 else 1.0)
+	s.z = crest_z
+	s.y = crest_y
+	s.c = c
+	var a := age(x,crest_z,id)
 	# The bank ends in a spilling shoulder. Roll back the angle first,
 	# leaving a lateral exit instead of sealing it with a cross-wall.
 	var giant := _is_giant(id)
 	# Scale the shoulder along the crest as well as across it. A giant
 	# jet narrowing over the little-wave 2 m contact band folded several
 	# metres of airborne edge into a single lateral mesh cell.
-	var bank := (smoothstep(-35.,-15.,s.x)*(1.-smoothstep(-1.,20.,s.x))) if giant else (smoothstep(-30.,-17.,s.x)*(1.-smoothstep(7.5,14.,s.x)))
-	var scale := _scale(t,s.z,id)
+	var bank := (smoothstep(-35.,-15.,x)*(1.-smoothstep(-1.,20.,x))) if giant else (smoothstep(-30.,-17.,x)*(1.-smoothstep(7.5,14.,x)))
+	var scale := _scale(t,crest_z,id)
 	var widen := _stretch(id)
 	var joint := 1.0 if id<=0 else scale/1.12
 	var set_strength := smoothstep(0.48,0.88,scale)
@@ -267,28 +271,33 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	var previous_gap := 0.0
 	var previous_z := 0.0
 	var entrainment := 0.0
-	for j in sheet.STRIDE:
-		var q:float = float(j)/sheet.PARTS
+	var heel_fraction:=.16 if giant else .30
+	var joint_root := sqrt(joint)
+	var parts:int = sheet.PARTS
+	var bed:Callable = sheet._bed_at
+	for j in range(sheet.STRIDE):
+		var q:float = float(j)/parts
 		# First six segments of the inner skin travels under the face to its
 		# attachment. A single heel chord used to span four metres, exposing
 		# diagonal triangles where the rendered face crossed that chord.
-		var heel_fraction:=.16 if giant else .30
 		var heel_u := clampf(q/heel_fraction,0.,1.)
 		var arc_u := maxf(0.,(q-heel_fraction)/(1.-heel_fraction))
 		# Spend the existing vertices on the tighter turning collar; the
 		# remaining length is the comparatively straight falling jet.
 		var arc_param:=arc_u+.049*sin(arc_u*TAU) if giant else arc_u
 		var b := lerpf(-.36,angle,arc_param)
-		var z:float = s.z+open*lerpf(-1.85*widen,(barrel_width+0.94*widen)-barrel_width*cos(b),smoothstep(.0,1.0,heel_u))
-		var floor_y:float = sheet._elevation(s.x,z)
-		var y:float = s.y+open*(-root_drop+barrel_height*sin(b))-drop*arc_u*arc_u*arc_u
+		var sin_b := sin(b)
+		var cos_b := cos(b)
+		var z:float = crest_z+open*lerpf(-1.85*widen,(barrel_width+0.94*widen)-barrel_width*cos_b,smoothstep(.0,1.0,heel_u))
+		var floor_y:float = sheet._elevation(x,z)
+		var y:float = crest_y+open*(-root_drop+barrel_height*sin_b)-drop*arc_u*arc_u*arc_u
 		if q<heel_fraction:
 			y=lerpf(floor_y-.14,y,smoothstep(.60,1.0,heel_u))
 		var gap := y-floor_y
 		# Only the accelerating lip approaching the water entrains air.
 		# The crest's root and the rising shoulder cannot produce this foam.
 		if q>.72 and b>1.75:
-			var descent := 9.81*fall*q*q-2.1*cos(b)
+			var descent := 9.81*fall*q*q-2.1*cos_b
 			var dry_jet := smoothstep(-.44,-.06,gap)
 			var near_contact := 1.0-smoothstep(.30,2.2,gap)
 			var rolled := smoothstep(1.75,2.7,b)
@@ -296,31 +305,31 @@ func roll(sheet,s,dt:float,t:float) -> void:
 			entrainment=maxf(entrainment,dry_jet*load)
 		var impact := gap<=0.0 and b>2.0 and fall>.15
 		if impact and not wet and s.strength>sheet.ACTIVE:
-			var v := Vector3(0,-9.81*fall,s.c+1.6*sin(b))
+			var v := Vector3(0,-9.81*fall,c+1.6*sin_b)
 			# Locate the actual intersection, not the first submerged mesh
 			# vertex: that used to make each splash jump by one full facet.
 			var frac := clampf(previous_gap/maxf(.0001,previous_gap-gap),.0,1.)
 			var hit_z := lerpf(previous_z,z,frac)
-			var base:Vector4 = sheet._sample(s.x,hit_z)
+			var base:Vector4 = sheet._sample(x,hit_z)
 			sheet._touchdown(s,Vector4(hit_z,base.x,base.x,0),v,base.z,0.0,fall,dt)
-			sheet.breaking_sample.emit(Vector3(s.x,base.x,hit_z),Vector3(0,0,s.c),.5*1025.0*.07*v.y*v.y*dt)
+			sheet.breaking_sample.emit(Vector3(x,base.x,hit_z),Vector3(0,0,c),.5*1025.0*.07*v.y*v.y*dt)
 			wet = true
 		previous_gap=gap
 		previous_z=z
 		var detached := smoothstep(0.0,1.55 if giant else .38,gap)*(1.0-decay)*detached_fraction
-		var p := Vector3(s.x,lerpf(floor_y-.08,y,detached),z)
-		var tangent := Vector2(barrel_width*open*sin(b),barrel_height*open*cos(b)-3.0*drop*arc_u*arc_u/(angle+.36)).normalized()
-		var thickness := (.53-.36*q)*sqrt(joint)*detached*open*(1.0-.95*smoothstep(.90,1.0,q))
+		var p := Vector3(x,lerpf(floor_y-.08,y,detached),z)
+		var tangent := Vector2(barrel_width*open*sin_b,barrel_height*open*cos_b-3.0*drop*arc_u*arc_u/(angle+.36)).normalized()
+		var thickness := (.53-.36*q)*joint_root*detached*open*(1.0-.95*smoothstep(.90,1.0,q))
 		var outer := p+Vector3(0,tangent.x,-tangent.y)*thickness
 		# The back feeds the jet over a rounded shoulder. Extend the outer
 		# skin into the swell so there is no second ridge behind the barrel.
 		if b<PI*.5:
 			var outer_b := lerpf(-.91,-.36,heel_u) if q<heel_fraction else b
 			var u := clampf((outer_b+.91)/(.91+PI*.5),0.0,1.0)
-			var back_z:float = s.z+open*lerpf(-1.85*widen,barrel_width+.94*widen,u)
-			var back_y:float = sheet._elevation(s.x,back_z)
-			var crown:float = s.y+open*(barrel_height-root_drop+(.53-.36*q)*sqrt(joint))
-			var top := lerpf(s.y-.48*joint,crown,smoothstep(.0,1.0,u))-drop*arc_u*arc_u*arc_u
+			var back_z:float = crest_z+open*lerpf(-1.85*widen,barrel_width+.94*widen,u)
+			var back_y:float = sheet._elevation(x,back_z)
+			var crown:float = crest_y+open*(barrel_height-root_drop+(.53-.36*q)*joint_root)
+			var top := lerpf(crest_y-.48*joint,crown,smoothstep(.0,1.0,u))-drop*arc_u*arc_u*arc_u
 			outer.z = back_z
 			outer.y = lerpf(back_y-.09,top,(1.0-decay)*detached_fraction*smoothstep(.0,.32,u)*smoothstep(.0,.72,open))
 			# Join the two faces at the free edge as the shoulder tapers.
@@ -329,9 +338,9 @@ func roll(sheet,s,dt:float,t:float) -> void:
 			if j==0: outer = p
 		s.inner[j]=p
 		s.outer[j]=outer
-		s.inner_contact[j]=Vector2(p.y-floor_y,maxf(0.0,floor_y-sheet._bed_at.call(s.x,p.z)))
+		s.inner_contact[j]=Vector2(p.y-floor_y,maxf(0.0,floor_y-bed.call(x,p.z)))
 		s.outer_contact[j]=sheet._water_distance(outer)
-		s.velocities[j]=Vector3(0,2.1*cos(b)-9.81*fall*q*q,s.c+2.5*sin(b))
+		s.velocities[j]=Vector3(0,2.1*cos_b-9.81*fall*q*q,c+2.5*sin_b)
 		s.low_z=minf(s.low_z,minf(p.z,outer.z))
 		s.high_z=maxf(s.high_z,maxf(p.z,outer.z))
 	# Carry trapped air briefly with this sheet; deposition remains _touchdown's job.
