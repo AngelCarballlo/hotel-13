@@ -57,8 +57,14 @@ var _last_x:=INF
 var _scratch:=Column.new()
 var _last:=_scratch
 
-func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
-	var weight := smoothstep(-65.0,-52.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
+static func face_weight(z: float) -> float:
+	return smoothstep(-65.0,-52.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
+
+
+func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0,
+		height_only := false) -> Vector2:
+	if weight < 0.0:
+		weight = face_weight(z)
 	if weight<=0.0: return Vector2(background,current)
 	if x!=_last_x:
 		_last_x=x
@@ -121,8 +127,11 @@ func face(x:float,z:float,t:float,background:float,current:float) -> Vector2:
 		var r := (d-run)/(.82+.55*after)
 		var pulse := .53*pocket*smoothstep(.0,.42,after)*(1.0-smoothstep(.64,2.68,after))
 		level+=pulse*exp(-r*r)
+	var y := lerpf(background,level,.94*weight)
+	if height_only:
+		return Vector2(y,0.0)
 	var drift := col.speed*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
-	return Vector2(lerpf(background,level,.94*weight),lerpf(current,drift,.94*weight))
+	return Vector2(y,lerpf(current,drift,.94*weight))
 
 func roll(sheet,s,dt:float,t:float) -> void:
 	s.z = crest(s.x,t)

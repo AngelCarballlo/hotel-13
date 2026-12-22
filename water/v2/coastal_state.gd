@@ -41,6 +41,10 @@ var _strips: Array[RefCounted] = []
 var _hints := PackedFloat64Array()
 var _k := PackedFloat64Array()
 var _u_scale := PackedFloat64Array()
+var _render_heights := PackedFloat64Array()
+var _render_xs := PackedFloat64Array()
+var _render_strip := PackedInt32Array()
+var _render_blend := PackedFloat64Array()
 
 
 func reset(compact := false) -> bool:
@@ -50,6 +54,7 @@ func reset(compact := false) -> bool:
 	step_seconds = 1.0/90.0 if compact else DT
 	tick = 0
 	_reentries.clear()
+	_render_xs.clear()
 	_strips.clear()
 	_hints.resize(strip_count)
 	_k.resize(strip_count)
@@ -159,26 +164,59 @@ func break_hint(x: float) -> float:
 ## analytic bed for fixed vertices while the physical surface advances.
 func render_row(xs_world: PackedFloat64Array, z: float, beds: PackedFloat64Array,
 		offset: int = 0) -> PackedVector2Array:
-	var heights := PackedFloat64Array()
 	var output := PackedVector2Array()
 	output.resize(xs_world.size())
-	if not _strips.is_empty() and z <= Z0 + DZ*(CELLS-1):
-		heights.resize(strip_count)
-		for i in strip_count:
-			heights[i] = _strip_at(i,z,0.0,false).x
-	var cached := offset >= 0 and beds.size() >= offset+xs_world.size()
-	for j in xs_world.size():
-		var bed := beds[offset+j] if cached else Bed.height(xs_world[j],z)
+	render_row_into(xs_world, z, beds, offset, output)
+	return output
+
+
+## Scratch is render-only on the main thread; never aliases committed strips.
+func render_row_into(xs_world: PackedFloat64Array, z: float, beds: PackedFloat64Array,
+		offset: int, output: PackedVector2Array) -> bool:
+	var count := xs_world.size()
+	if output.size() != count:
+		return false
+	var wet_row := not _strips.is_empty() and z <= Z0 + DZ*(CELLS-1)
+	var t := tick * step_seconds
+	if wet_row:
+		if _render_xs != xs_world:
+			_render_xs = xs_world.duplicate()
+			_render_strip.resize(count)
+			_render_blend.resize(count)
+			for j in count:
+				var stripe := clampf((xs_world[j]-X0)/spacing,0.0,strip_count-1)
+				var i := mini(strip_count-2,floori(stripe))
+				_render_strip[j] = i
+				_render_blend[j] = stripe-i
+		if _render_heights.size() != strip_count:
+			_render_heights.resize(strip_count)
+		if z >= Z0:
+			# Same float32 height as _strip_at(), without sampling momentum.
+			for i in strip_count:
+				_render_heights[i] = _strips[i].surface_y(z)
+		else:
+			var ramp := smoothstep(0.0, PERIOD*0.72, t)
+			var attach := 1.0 - smoothstep(0.0, TRANSITION, Z0 - z)
+			for i in strip_count:
+				var edge: float = _strips[i].surface_y(Z0)
+				var source := _incident(i, z, t, ramp)
+				var edge_source := _incident(i, Z0, t, ramp)
+				_render_heights[i] = Vector2(source + attach*(edge-edge_source), 0.0).x
+	var cached := offset >= 0 and beds.size() >= offset+count
+	var weight := Plunge.face_weight(z) if plunge else 0.0
+	for j in count:
+		var x := xs_world[j]
+		var bed := beds[offset+j] if cached else Bed.height(x,z)
 		var water := bed
-		if not heights.is_empty():
-			var stripe := clampf((xs_world[j]-X0)/spacing,0.0,strip_count-1)
-			var i := mini(strip_count-2,floori(stripe))
-			water = lerpf(heights[i],heights[i+1],stripe-i)
+		if wet_row:
+			var i := _render_strip[j]
+			water = lerpf(_render_heights[i],_render_heights[i+1],_render_blend[j])
 		if plunge:
-			water = plunge.face(xs_world[j],z,tick*step_seconds,water,0.0).x
+			# Zero-weight rows keep the same float-lane rounding as face().
+			water = plunge.face(x,z,t,water,0.0,weight,true).x if weight > 0.0 else Vector2(water,0.0).x
 		var depth := maxf(0.0,water-bed)
 		output[j] = Vector2(bed+depth,depth)
-	return output
+	return true
 
 
 ## Consume the sheet's measured downward reentry signal. The bulk already

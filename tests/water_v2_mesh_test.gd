@@ -3,6 +3,7 @@ extends SceneTree
 # water in the same epoch. No optional WebGL render texture formats.
 const PATH := "res://water/v2/surface_mesh.gd"
 const State := preload("res://water/v2/coastal_state.gd")
+const Plunge := preload("res://water/v2/plunging_wave.gd")
 const TEST_SHADER := """
 shader_type spatial;
 render_mode unshaded;
@@ -26,6 +27,7 @@ var _errors := 0
 class FaceProbe extends RefCounted:
 	var state := State.new()
 	var count := 0
+	var poisoned := false
 	var tick: int:
 		get: return state.tick
 
@@ -34,7 +36,10 @@ class FaceProbe extends RefCounted:
 
 	func render_row(xs: PackedFloat64Array, z: float, beds: PackedFloat64Array, offset: int) -> PackedVector2Array:
 		count += xs.size()
-		return state.render_row(xs, z, beds, offset)
+		var row := state.render_row(xs, z, beds, offset)
+		if poisoned and z > 0.0:
+			row[-1] = Vector2(NAN, 1.0)
+		return row
 
 
 func _initialize() -> void:
@@ -61,6 +66,7 @@ func _run() -> void:
 			quit(1)
 			return
 
+	_test_reused_row(source.state)
 	var body = surface_script.new()
 	root.add_child(body)
 	var shader := Shader.new()
@@ -116,6 +122,15 @@ func _run() -> void:
 		seam = seam and initial0[Mesh.ARRAY_TEX_UV][j] == initial1[Mesh.ARRAY_TEX_UV][i]
 	_check(seam, "deep/shore share position and exact texel, so no overlap or mixed phase at the shore line")
 	_check(result0.x < 1 and result1.x < 1, "raw bases remain y=0; height does not apply twice")
+	var clean_epoch: int = body.field_epoch()
+	var clean_bytes := image.get_data()
+	var clean_position: Vector3 = body.global_position
+	source.poisoned = true
+	_check(source.state.step(), "advance source for rejected atlas")
+	_check(not body.sync(source.tick, Vector2(6.0, -30.0)), "reject even late invalid atlas values")
+	_check(body.field_epoch() == clean_epoch and image.get_data() == clean_bytes and body.global_position == clean_position,
+		"failed atlas leaves previously published bytes, geometry and epoch untouched")
+	source.poisoned = false
 	var ds: PackedInt32Array = initial0[Mesh.ARRAY_INDEX]
 	var s1: PackedInt32Array = initial1[Mesh.ARRAY_INDEX]
 	for i in 14:
@@ -153,6 +168,27 @@ func _run() -> void:
 	print("MESH V2: ", _errors, " errors")
 	body.free()
 	quit(1 if _errors else 0)
+
+
+func _test_reused_row(state: RefCounted) -> void:
+	if not state.has_method("render_row_into"):
+		_check(false, "coastal atlas can render into reusable caller storage")
+		return
+	var xs := PackedFloat64Array([-25.0, -6.0, 0.0, 8.0, 23.0])
+	var beds := PackedFloat64Array()
+	var output := PackedVector2Array()
+	output.resize(xs.size())
+	for shaped in [false, true]:
+		state.plunge = Plunge.new() if shaped else null
+		for z in [-100.0, -23.6, -6.0, 15.0]:
+			_check(state.render_row_into(xs, z, beds, 0, output), "same row buffer reused")
+			for i in xs.size():
+				var physical: Vector4 = state.face_at(xs[i], z)
+				_check(output[i].distance_to(Vector2(physical.x, physical.z)) < 0.00001,
+					"reused buffer matches the physical row offshore, in the breaker and on land")
+	state.plunge = null
+	_check(not state.render_row_into(xs, -23.6, beds, 0, PackedVector2Array()),
+		"wrong-size caller storage rejected without allocation")
 
 
 func _verify_surface(body: MeshInstance3D, source: RefCounted, image: Image, arrays: Array) -> Vector4:

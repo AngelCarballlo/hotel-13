@@ -10,6 +10,7 @@ const WET_EPS := 0.00005 # m; retain film mass but do not divide momentum by it.
 const CFL_LIMIT := 0.45
 
 var _bed := PackedFloat64Array()
+var _sills := PackedFloat64Array()
 var _h := PackedFloat64Array()
 var _q := PackedFloat64Array()
 var _next_h := PackedFloat64Array()
@@ -40,6 +41,11 @@ func setup(bed: PackedFloat64Array, z0: float, dz: float, fixed_dt: float = 1.0 
 		if not is_finite(y):
 			return false
 	_bed = bed.duplicate()
+	_sills.resize(_bed.size()+1)
+	_sills[0] = _bed[0]
+	for i in range(1, _bed.size()):
+		_sills[i] = maxf(_bed[i-1], _bed[i])
+	_sills[_bed.size()] = _bed[-1]
 	_z0 = z0
 	_dz = dz
 	_dt = fixed_dt
@@ -80,7 +86,8 @@ func reset(level: float = 0.0, surface_offsets: PackedFloat64Array = PackedFloat
 ## Advances one configured tick. Landward end reflects; keep it above run-up.
 ## With no incident state (NaN), offshore is an extrapolated outflow. Otherwise
 ## with subcritical flow the incident pair drives only the entering characteristic.
-## A rejected CFL or non-finite result leaves state and clock unchanged.
+## An unsafe full step may be retried at smaller time steps. If no bounded
+## subdivision passes the CFL/finite checks, state and clock stay unchanged.
 func step(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 	return prepare_step(sea_eta,sea_u) and commit_step()
 
@@ -121,9 +128,11 @@ func _prepare_single(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 	var rate := _dt / _dz
 	var diff := _viscosity / _dz
 	var diff_cfl := 2.0 * diff * rate
+	var drag_rate := _dt * _drag
 	var bl := _bed[0]
 	var hl := _h[0]
-	var ul := _q[0] / hl if hl > WET_EPS else 0.0
+	var momentum_l := _q[0]
+	var ul := momentum_l / hl if hl > WET_EPS else 0.0
 	var water_speed := sqrt(GRAVITY * hl)
 	if not is_nan(sea_eta) and ul >= -water_speed:
 		var outer_h := maxf(0.0, sea_eta - bl)
@@ -137,49 +146,84 @@ func _prepare_single(sea_eta: float = NAN, sea_u: float = 0.0) -> bool:
 			var ghost_c := maxf(0.0, (incoming - outgoing) * 0.25)
 			hl = ghost_c * ghost_c / GRAVITY
 			ul = 0.5 * (incoming + outgoing) if hl > WET_EPS else 0.0
-	var sl := absf(ul) + sqrt(GRAVITY * hl)
-	var left_mass := 0.0
-	var left_momentum := 0.0
-	for edge in n + 1:
-		var br := _bed[edge] if edge < n else bl
-		var hr := _h[edge] if edge < n else hl
-		var ur := (_q[edge] / hr if hr > WET_EPS else 0.0) if edge < n else -ul
-		var sr := absf(ur) + sqrt(GRAVITY * hr) if edge < n else sl
-		var a := maxf(sl, sr)
+	# Offshore edge (no diffusion through the boundary).
+	var inner_h := _h[0]
+	var inner_u := momentum_l / inner_h if inner_h > WET_EPS else 0.0
+	var sl := absf(inner_u) + sqrt(GRAVITY * inner_h)
+	var a := maxf(absf(ul) + sqrt(GRAVITY * hl), sl)
+	if not is_finite(a) or a * rate + diff_cfl > CFL_LIMIT:
+		return false
+	var rl := maxf(0.0, bl + hl - bl)
+	var rr := maxf(0.0, bl + inner_h - bl)
+	var ql := rl * ul
+	var qr := rr * inner_u
+	var left_mass := 0.5 * (ql + qr - a * (rr - rl))
+	var left_momentum := 0.5 * (ql * ul + qr * inner_u - a * (qr - ql)) \
+		- 0.25 * GRAVITY * (rr - rl) * (rr + rl)
+	hl = inner_h
+	ul = inner_u
+	for edge in range(1, n):
+		var br := _bed[edge]
+		var hr := _h[edge]
+		var momentum_r := _q[edge]
+		var ur := momentum_r / hr if hr > WET_EPS else 0.0
+		var sr := absf(ur) + sqrt(GRAVITY * hr)
+		a = maxf(sl, sr)
 		if not is_finite(a) or a * rate + diff_cfl > CFL_LIMIT:
 			return false
 
-		# Reconstruct the two wet columns over the same interface sill. The two
-		# pressure corrections cancel local gh²/2 analytically; the residual
-		# pressure jump below is exactly zero in the lake-at-rest state.
-		var sill := maxf(bl, br)
-		var rl := maxf(0.0, bl + hl - sill)
-		var rr := maxf(0.0, br + hr - sill)
-		var ql := rl * ul
-		var qr := rr * ur
+		# Hydrostatic reconstruction over a shared sill. Keep operation order
+		# (including the pressure residual) identical to the boundary edges.
+		var sill := _sills[edge]
+		rl = maxf(0.0, bl + hl - sill)
+		rr = maxf(0.0, br + hr - sill)
+		ql = rl * ul
+		qr = rr * ur
 		var mass := 0.5 * (ql + qr - a * (rr - rl))
 		var advective := 0.5 * (ql * ul + qr * ur - a * (qr - ql))
-		if edge > 0 and edge < n:
-			advective -= diff * minf(rl, rr) * (ur - ul) # no momentum diffusion into dry cells or through boundaries
+		advective -= diff * minf(rl, rr) * (ur - ul)
 		var pressure_jump := 0.25 * GRAVITY * (rr - rl) * (rr + rl)
-		if edge > 0:
-			var new_h := hl - rate * (mass - left_mass)
-			var new_q := _q[edge - 1] - rate * (advective + pressure_jump - left_momentum)
-			if not is_finite(new_h) or new_h < -0.00000001 or not is_finite(new_q):
-				return false
-			_next_h[edge - 1] = maxf(0.0, new_h)
+		var new_h := hl - rate * (mass - left_mass)
+		var new_q := momentum_l - rate * (advective + pressure_jump - left_momentum)
+		if not is_finite(new_h) or new_h < -0.00000001 or not is_finite(new_q):
+			return false
+		_next_h[edge - 1] = maxf(0.0, new_h)
+		var next_q := 0.0
+		if new_h > WET_EPS:
 			# Semi-implicit positive quadratic drag cannot invert the current.
-			_next_q[edge - 1] = new_q / (1.0 + _dt * _drag * absf(new_q / (new_h * new_h))) if new_h > WET_EPS else 0.0
-			# Thin wetting fronts cannot carry arbitrarily fast depth-averaged jets.
-			if new_h > WET_EPS and new_h < 0.045:
+			next_q = new_q / (1.0 + drag_rate * absf(new_q / (new_h * new_h)))
+			# Thin wetting fronts cannot carry arbitrarily fast jets.
+			if new_h < 0.045:
 				var front_speed := 3.0 * sqrt(GRAVITY * maxf(new_h,0.001))
-				_next_q[edge - 1] = clampf(_next_q[edge - 1],-new_h*front_speed,new_h*front_speed)
+				next_q = clampf(next_q, -new_h * front_speed, new_h * front_speed)
+		_next_q[edge - 1] = next_q
 		left_mass = mass
 		left_momentum = advective - pressure_jump
 		bl = br
 		hl = hr
 		ul = ur
 		sl = sr
+		momentum_l = momentum_r
+
+	# Reflect the interior velocity at the beach edge. No diffusion through it.
+	rl = maxf(0.0, bl + hl - bl)
+	ql = rl * ul
+	qr = rl * -ul
+	var reflective_mass := 0.5 * (ql + qr - sl * (rl - rl))
+	var reflective_advective := 0.5 * (ql * ul + qr * -ul - sl * (qr - ql))
+	var reflective_pressure := 0.25 * GRAVITY * (rl - rl) * (rl + rl)
+	var last_h := hl - rate * (reflective_mass - left_mass)
+	var last_q := momentum_l - rate * (reflective_advective + reflective_pressure - left_momentum)
+	if not is_finite(last_h) or last_h < -0.00000001 or not is_finite(last_q):
+		return false
+	_next_h[n - 1] = maxf(0.0, last_h)
+	var boundary_q := 0.0
+	if last_h > WET_EPS:
+		boundary_q = last_q / (1.0 + drag_rate * absf(last_q / (last_h * last_h)))
+		if last_h < 0.045:
+			var front_speed := 3.0 * sqrt(GRAVITY * maxf(last_h,0.001))
+			boundary_q = clampf(boundary_q, -last_h * front_speed, last_h * front_speed)
+	_next_q[n - 1] = boundary_q
 
 	_prepared = true
 	return true

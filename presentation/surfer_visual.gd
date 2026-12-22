@@ -23,6 +23,8 @@ var _landing := 0.0
 var _wipe_progress := 0.0
 var _first := true
 var _rear_ankle := Vector3.ZERO
+var _settle := 0.0
+var _settle_target := 0.0
 
 func _ready() -> void:
 	var model := RIDER_MODEL.instantiate()
@@ -43,10 +45,16 @@ func _ready() -> void:
 func camera_anchor_world() -> Vector3:
 	return _skeleton.to_global(_skeleton.get_bone_global_pose(_bones.Chest).origin) if _skeleton else global_position+Vector3.UP*.85
 
-func set_context(paddling: bool, landing_compression: float, wipeout_progress: float) -> void:
+func set_context(paddling: bool, landing_compression: float, wipeout_progress: float,
+		deck_submergence: float = 0.0, planing: float = 1.0, slow_surf_time: float = 0.0) -> void:
 	_paddling = paddling
 	_landing = clampf(landing_compression, 0.0, 1.0)
 	_wipe_progress = clampf(wipeout_progress, 0.0, 1.0)
+	# This is a ready-to-paddle stance, not a second gameplay state. A wet rail
+	# while the rest of the board planes, or an overhead tube, cannot trigger it.
+	var flooded := smoothstep(.005,.050,deck_submergence)*(1.0-smoothstep(.18,.65,planing))
+	var waiting := .72*smoothstep(.14,.80,slow_surf_time)
+	_settle_target = maxf(flooded,waiting)
 
 func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: float, surface_normal: Vector3, steer: float) -> void:
 	if not _skeleton:
@@ -75,12 +83,16 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var slope := acos(clampf(world_up_local.y,-1.0,1.0))
 	# Keep the torso in the hollow while the rail follows a steep face. The soles still bind to the deck.
 	var rail_stance := surf * (1.0-_air) * (1.0-_wipe)
+	var desired_settle := _settle_target if state==&"surf" else 0.0
+	var settle_rate := 24.0 if desired_settle>_settle else 9.0
+	_settle = lerpf(_settle,desired_settle,1.0-exp(-settle_rate*dt))
+	var settle := _settle*rail_stance
 	var balance := smoothstep(.08,.72,slope)*rail_stance
 	var righting := Quaternion(Vector3.UP,world_up_local) if world_up_local.y > -.93 else Quaternion.IDENTITY
 	var righting_hips := Quaternion.IDENTITY.slerp(righting,.60*balance)
 	compression += .22*balance
 	var hips := Vector3(.045*_turn, .803 - .283*compression + .008*sin(_breath), .008+.030*compression)
-	hips = righting_hips*hips
+	hips = righting_hips*hips.lerp(Vector3(.015,.44,-.055),settle)
 	var hips_walk := Vector3(.024*cos(_phase)*step, .865+.023*absf(cos(_phase))*step, .012)
 	hips = hips.lerp(hips_walk,_walk)
 	hips = hips.lerp(Vector3(.010*cos(_phase),.192+.008*cos(_phase*2),.12),_prone)
@@ -92,6 +104,9 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var hiprot := _rot(-.12-.15*compression,-1.27,body_roll*.68)
 	var chestrot := _rot(-.20-.38*compression,-.85-.13*_turn,body_roll)
 	var headrot := _rot(-.06+.10*compression,-.22-.26*_turn,body_roll*.34)
+	hiprot = hiprot.slerp(_rot(-.34,-.94,body_roll*.40),settle)
+	chestrot = chestrot.slerp(_rot(-.75,-.53,body_roll*.30),settle)
+	headrot = headrot.slerp(_rot(-.24,-.21,body_roll*.25),settle)
 	hiprot = hiprot.slerp(_rot(-.035+.016*cos(_phase*2)*step,.09*cos(_phase)*step,.023*sin(_phase)*step),_walk)
 	chestrot = chestrot.slerp(_rot(-.058-.025*step,-.08*cos(_phase)*step,0),_walk)
 	headrot = headrot.slerp(_rot(-.02+.015*sin(_breath),-.08+.047*sin(_breath*.8),0),_walk)
@@ -142,6 +157,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		# the legs in exactly one plane made both shins read as one at chase distance.
 		var carving_knee := Vector3(1.0,.03,-.64) if side<0 else Vector3(.33,.06,.85)
 		var knee := old_knee.lerp(carving_knee,rail_stance).lerp(Vector3(sg*.08,.05,-1),_walk)
+		knee = knee.lerp(Vector3(.82,.43,-.50 if side<0 else .44),settle)
 		knee = knee.lerp(Vector3(.18*sg,-1,.12),_prone)
 		knee = knee.lerp(Vector3(.6,.4,-1),_wipe)
 		_two_link("UpperLeg"+suffix,"Shin"+suffix,"Foot"+suffix,foot,knee)
@@ -166,6 +182,10 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var elbow := Vector3(-.57,.14,-.27) if side<0 else Vector3(-.22,-.52,.62)
 		var surf_elbow := Vector3(-.43,-.29,-.47) if side<0 else Vector3(-.43,-.08,.72)
 		elbow = elbow.lerp(surf_elbow,rail_stance)
+		# Lower the hands toward the rails; the two-link legs keep both feet on
+		# their existing deck marks until the controller actually changes state.
+		wrist = wrist.lerp(Vector3(sg*.25,.205,-.29 if side<0 else .13),settle)
+		elbow = elbow.lerp(Vector3(sg*.46,.14,.53),settle)
 		var walkw := Vector3(.205*sg,.905-.033*step, .028+.226*stride*step)
 		if side>0:
 			walkw = Vector3(.279,.650,.073+.022*stride*step)

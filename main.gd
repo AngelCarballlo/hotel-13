@@ -13,6 +13,7 @@ const SURFER := preload("res://presentation/surfer_visual.gd")
 const CAMERA := preload("res://presentation/chase_camera.gd")
 const AUDIO := preload("res://coast/surf_audio.gd")
 const PAUSE := preload("res://ui/pause_menu.gd")
+const PERF := preload("res://ui/perf_overlay.gd")
 const STATS := preload("res://ui/session_stats.gd")
 const RECORDS := "user://surf_records.cfg"
 
@@ -36,6 +37,7 @@ var _continuity := 0
 var _compact_clock := false
 var _water_draw_pending := false
 var _world_ready := false
+var _perf: PERF
 
 
 func get_water_v2() -> RefCounted:
@@ -45,10 +47,13 @@ func get_water_v2() -> RefCounted:
 func _ready() -> void:
 	var compact := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
 	_compact_clock = compact
-	var linea := "--atlantic" in OS.get_cmdline_user_args()
+	var linea := not "--classic-art" in OS.get_cmdline_user_args()
+	var perftest := "--perf" in OS.get_cmdline_user_args()
 	if OS.has_feature("web"):
 		var loc=JavaScriptBridge.get_interface("location")
-		linea = loc != null and String(loc.search).trim_prefix("?").split("&").has("art=atlantic")
+		var options := PackedStringArray() if loc == null else String(loc.search).trim_prefix("?").split("&")
+		linea = not options.has("art=classic")
+		perftest = options.has("perf=1")
 	# Optional art prototype for native builds.
 	var pixel_art: bool = false if OS.has_feature("web") else "--pixel-art" in OS.get_cmdline_user_args()
 	if pixel_art:
@@ -146,13 +151,20 @@ func _ready() -> void:
 	pause_menu.paused_toggled.connect(func(value:bool) -> void: rider.set_controls_enabled(not value))
 	_apply_world(0.0)
 	_world_ready = true
+	if perftest:
+		_perf = PERF.new()
+		_perf.name = "PerfOverlay"
+		add_child(_perf)
+		water_v2.profile_cpu = _perf.record_water
 
 
 func _physics_process(delta:float) -> void:
 	if not _world_ready:
 		return
+	var started := _perf_time()
 	if not step_simulation(delta,_compact_clock):
 		push_error("Coastal solver refused an unsafe step; freezing at the last committed epoch")
+	_perf_record(PERF.Stage.PHYSICS,started)
 
 
 ## Advance a frame using only the water ticks that committed. The frame
@@ -164,8 +176,10 @@ func step_simulation(delta:float, hold_water_uploads := false) -> bool:
 	sim_time = water_v2.time()
 	var elapsed := sim_time-previous
 	if elapsed > 0.0:
+		var started := _perf_time()
 		rider.set_camera_heading(-chase.global_transform.basis.z)
 		rider.advance(elapsed,sim_time)
+		_perf_record(PERF.Stage.RIDER,started)
 		_apply_world(elapsed,hold_water_uploads)
 	if not accepted:
 		set_physics_process(false)
@@ -177,9 +191,27 @@ func step_simulation(delta:float, hold_water_uploads := false) -> bool:
 func _process(_delta: float) -> void:
 	if _water_draw_pending:
 		_water_draw_pending = false
+		var started := _perf_time()
 		breaker.present_mesh()
+		_perf_record(PERF.Stage.SHEET_DRAW,started)
 		var p:Vector3 = rider.global_position
-		ocean.sync(water_v2.epoch(),Vector2(p.x,p.z))
+		_sync_ocean(p)
+
+
+func _sync_ocean(p: Vector3) -> void:
+	var started := _perf_time()
+	ocean.sync(water_v2.epoch(),Vector2(p.x,p.z))
+	_perf_record(PERF.Stage.OCEAN_SYNC,started)
+
+
+func _perf_time() -> int:
+	return Time.get_ticks_usec() if _perf != null else 0
+
+
+func _perf_record(stage: int, started: int) -> void:
+	if _perf != null:
+		_perf.record(stage,Time.get_ticks_usec()-started)
+
 
 func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	var p: Vector3 = rider.global_position
@@ -189,27 +221,37 @@ func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	var v: Vector3 = rider.velocity
 	var state: StringName = rider.state
 	stats.advance(delta,p,v.length())
+	if delta > 0.0:
+		pause_menu.first_ride.observe(delta,state,rider.jump_armed)
 	if hold_water_uploads:
 		_water_draw_pending = true
 	else:
-		ocean.sync(water_v2.epoch(),Vector2(p.x,p.z))
+		_sync_ocean(p)
+	var effects_started := _perf_time()
 	for mat in _water_materials:
 		mat.set_shader_parameter("ocean_time",sim_time)
 	impact_foam.step(delta,water_v2.coastal)
 	spray.step(delta,p,v,rider.physical_planing if state==&"surf" else 0.0,_continuity)
-	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress)
+	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress,
+		rider.deck_submergence,rider.physical_planing,rider.slow_surf_time)
 	# Duck under an incoming lip before its leading edge reaches the head.
 	var tuck:float = rider.charge
 	if state == &"surf" and breaker.shell_contact(p+Vector3.UP*1.18,sim_time+0.24,0.42):
 		tuck = maxf(tuck,0.86)
 	surfer.apply_pose(delta,state,v,tuck,rider.surface_normal,rider.lean)
+	var camera_started := _perf_time()
 	chase.set_wave_context(rider.tube_amount,rider.surface_normal)
 	chase.set_rider_anchor(surfer.camera_anchor_world())
 	chase.advance(delta,p,v,state,heading)
+	var camera_cost := _perf_time()-camera_started
+	if _perf != null:
+		_perf.record(PERF.Stage.CAMERA,camera_cost)
 	coast.track_rider(p,v,state)
 	sound.set_motion_context(p,rider.lean,rider.charge)
 	sound.advance(delta,state,v.length(),rider.tube_amount)
 	coast.apply_time(sim_time)
+	if _perf != null:
+		_perf.record(PERF.Stage.EFFECTS,Time.get_ticks_usec()-effects_started-camera_cost)
 
 
 func _input(event:InputEvent) -> void:

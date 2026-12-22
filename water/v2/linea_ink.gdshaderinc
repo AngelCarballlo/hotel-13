@@ -31,7 +31,7 @@ void fragment() {
 	float near_ripple=1.-smoothstep(.17,.8,length(fwidth(p)));
 	vec3 bend=vec3(.032*crosswave,0.,.057*stroke)*near_ripple;
 	vec3 normal=normalize(n+bend);
-	vec3 sun=normalize(vec3(-.257,.161,-.953));
+	vec3 sun=normalize(vec3(-.257,.285,-.953));
 	float light=dot(normal,sun)*.5+.5;
 	float steep=1.-clamp(normal.y,0.,1.);
 	float eye=abs(dot(v,normal));

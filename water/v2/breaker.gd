@@ -639,19 +639,37 @@ func fluid_segments(p:Vector3,_sample_time:float)->Array[Dictionary]:
 	return liquid
 
 func shell_contact(p:Vector3,sample_time:float,radius:float=.16)->bool:
-	if breaker_strength(p.x)<ACTIVE:return false
-	# Camera queries ahead of the live tick. Advect the query back into the
-	# measured crest frame, without moving the collision mesh for the rider.
+	# Every queried X offset reaches at most two adjacent section pairs.
+	# Reject a whole row of Z samples only when its complete span is
+	# outside the exact pair bounds already used by _crossings.
+	if _sections.size()<2 or p.x<_sections[0].x or p.x>_sections[-1].x:return false
+	var along := _coordinate(p.x)
+	var row := mini(_sections.size()-2,floori(along))
+	var a := _sections[row]
+	var b := _sections[row+1]
+	if lerpf(a.strength,b.strength,along-row)<ACTIVE:return false
+	# The original advected crest frame and contact radius are unchanged.
 	var lead := clampf(sample_time-_time,0.0,0.9)
 	if lead > 0.0:
-		var along := _coordinate(p.x)
-		var i := mini(_sections.size()-2,floori(along))
-		p.z -= maxf(0.0,lerpf(_sections[i].c,_sections[i+1].c,along-i))*lead
-	# Neighbouring fixed cuts include collisions against a near-vertical rim.
+		p.z -= maxf(0.0,lerpf(a.c,b.c,along-row))*lead
+	var zreach := .73*radius
+	var zmin := p.z-absf(zreach)
+	var zmax := p.z+absf(zreach)
+	var r2 := radius*radius
 	for dx in [0.0,-.55*radius,.55*radius]:
-		for dz in [0.0,-.73*radius,.73*radius]:
-			var allowance:=sqrt(maxf(.0,radius*radius-dx*dx-dz*dz))+.003
-			var hits:=_crossings(p.x+dx,p.z+dz)
+		var x: float = p.x+dx
+		var pair := row
+		if dx != 0.0:
+			if x<_sections[0].x or x>_sections[-1].x:continue
+			pair = mini(_sections.size()-2,floori(_coordinate(x)))
+		var lo := minf(_sections[pair].low_z,_sections[pair+1].low_z)
+		var hi := maxf(_sections[pair].high_z,_sections[pair+1].high_z)
+		if zmin>hi or zmax<lo:continue
+		for dz in [0.0,-zreach,zreach]:
+			var z: float = p.z+dz
+			if z<lo or z>hi:continue
+			var allowance:=sqrt(maxf(.0,r2-dx*dx-dz*dz))+.003
+			var hits:=_crossings(x,z)
 			for i in range(0,hits.size()-1,2):
 				if p.y>=hits[i].y-allowance and p.y<=hits[i+1].y+allowance:return true
 	return false

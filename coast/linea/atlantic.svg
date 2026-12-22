@@ -23,7 +23,7 @@
  <path d="M876 480q16-2 30-2 10-5 28-4 14 0 29 4-37 0-87 2z"/>
  <path d="M1363 475q23-1 32-4 15-6 30-2 12-1 35 3-37-1-97 3z"/>
 </g>
-<circle fill="#fff0c1" opacity=".28" cx="938" cy="459" r="13"/><circle fill="#fff4cc" cx="938" cy="459" r="10"/>
+<circle fill="#fff0c1" opacity=".28" cx="938" cy="420" r="13"/><circle fill="#fff4cc" cx="938" cy="420" r="10"/>
 <!-- Hand-drawn granite strata. Two depths frame the clear offshore channel. -->
 <g fill="url(#farbank)">
  <path d="M616 512l25-5 23 1 18-6 25-7 13-7 13 1 14-5 16 3 14-3 17 5 24 2 19 7 34 8 22 1 21 5z"/>

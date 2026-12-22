@@ -2,6 +2,7 @@ extends Camera3D
 ## World-up chase rig; reads the rider's trajectory and the shared field, never writes either.
 ## reset_chase() is for teleports. Ordinary state changes only move the spring goals.
 
+const OPEN_SURF_BOOM := 1.10
 var _yaw := 0.0
 var _spring_speed := Vector3.ZERO
 var _last_target := Vector3.ZERO
@@ -241,15 +242,15 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 	var angle := lerpf(48.5,56.5,run)
 	var side := 0.36+_bank_side*0.70
 	if state == &"walk":
-		rear = 3.65
-		height = 1.65
+		rear = 3.65 + OPEN_SURF_BOOM*.48
+		height = 1.65 + OPEN_SURF_BOOM*.12
 		focus_height = 0.91
 		lead = 0.47
 		angle = 47.0
 		side = 0.38
 	elif state == &"swim":
-		rear = 3.18
-		height = 1.24
+		rear = 3.18 + OPEN_SURF_BOOM*.57
+		height = 1.24 + OPEN_SURF_BOOM*.15
 		focus_height = 0.39
 		lead = 0.50
 		angle = 48.5
@@ -264,6 +265,11 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		focus_height = 0.33
 		angle = 50.0
 	if state == &"surf" or state == &"air":
+		# See the next section of the face without changing the lens or input
+		# heading; hand back to the existing tight rig inside the barrel.
+		var open := 1.0-smoothstep(0.06,0.42,_tube)
+		rear += OPEN_SURF_BOOM*open
+		height += OPEN_SURF_BOOM*.22*open
 		rear = lerpf(rear,3.05,_tube)
 		height = lerpf(height,1.48,_tube)
 		focus_height = lerpf(focus_height,0.78,_tube)

@@ -42,6 +42,7 @@ var _xs := PackedFloat64Array()
 var _world_xs := PackedFloat64Array()
 var _zs := PackedFloat64Array()
 var _beds := PackedFloat64Array()
+var _row := PackedVector2Array()
 var _cache_anchor := Vector2(INF, INF)
 var _anchor := Vector2(INF, INF)
 var _epoch := -1
@@ -66,6 +67,7 @@ func configure(source: RefCounted, surface: ShaderMaterial, shore: ShaderMateria
 	_layout(-24.0)
 	var deep_rows := _zs.size() - SHORE_ROWS.size()
 	_world_xs.resize(_xs.size())
+	_row.resize(_xs.size())
 	_beds.resize(_xs.size() * _zs.size())
 	_bytes.resize(_beds.size() * 4)
 	_bytes.fill(0)
@@ -104,11 +106,19 @@ func sync(epoch: int, focus: Vector2) -> bool:
 		_cache_bed(anchor)
 
 	var m := _xs.size()
+	var n := _zs.size()
 	var k := 0
-	for iz in _zs.size():
-		var row: PackedVector2Array = _source.render_row(_world_xs, _zs[iz], _beds, iz * m)
-		if row.size() != m:
-			return false
+	var coastal := _source as CoastalState
+	for iz in n:
+		var row: PackedVector2Array
+		if coastal != null:
+			if not coastal.render_row_into(_world_xs, _zs[iz], _beds, iz * m, _row):
+				return false
+			row = _row
+		else:
+			row = _source.render_row(_world_xs, _zs[iz], _beds, iz * m)
+			if row.size() != m:
+				return false
 		for data in row:
 			if not data.is_finite() or data.y < 0.0:
 				return false
@@ -126,7 +136,7 @@ func sync(epoch: int, focus: Vector2) -> bool:
 			global_position = Vector3(anchor.x, 0.0, anchor.y)
 		else:
 			position = Vector3(anchor.x, 0.0, anchor.y)
-	_image.set_data(m, _zs.size(), false, Image.FORMAT_RGBA8, _bytes)
+	_image.set_data(m, n, false, Image.FORMAT_RGBA8, _bytes)
 	_texture.update(_image)
 	_anchor = anchor
 	_epoch = epoch
@@ -149,9 +159,12 @@ func _cache_bed(anchor: Vector2) -> void:
 		_layout(anchor.y)
 	for ix in _xs.size():
 		_world_xs[ix] = anchor.x + _xs[ix]
+	var nx := _xs.size()
 	for iz in _zs.size():
-		for ix in _xs.size():
-			_beds[iz * _xs.size() + ix] = Bed.height(_world_xs[ix], _zs[iz])
+		var row := iz * nx
+		var z := _zs[iz]
+		for ix in nx:
+			_beds[row + ix] = Bed.height(_world_xs[ix], z)
 	_cache_anchor = anchor
 
 
@@ -203,6 +216,22 @@ func _add_section(start_row: int, rows: int, material: ShaderMaterial) -> void:
 	part.custom_offset = RenderingServer.mesh_surface_get_format_offset(fmt, n, Mesh.ARRAY_CUSTOM0)
 	part.vertices.resize(n * part.position_stride)
 	part.attributes.resize(n * part.attribute_stride)
+	# Positions X, UV, color and X-neighbour distances are independent of
+	# the moving crest anchor. Seed them once, not on layout snaps.
+	for j in rows:
+		var vz := (start_row + j + 0.5) / _zs.size()
+		for ix in m:
+			var i := j * m + ix
+			var x := _xs[ix]
+			var v := i * part.position_stride + part.position_offset
+			var a := i * part.attribute_stride
+			var c := a + part.custom_offset
+			part.vertices.encode_float(v, x)
+			part.attributes.encode_u32(a + part.color_offset, 0xff000000)
+			part.attributes.encode_float(a + part.uv_offset, (ix + 0.5) / m)
+			part.attributes.encode_float(a + part.uv_offset + 4, vz)
+			part.attributes.encode_float(c, x - _xs[ix - 1] if ix > 0 else 0.0)
+			part.attributes.encode_float(c + 4, _xs[ix + 1] - x if ix + 1 < m else 0.0)
 	_parts.append(part)
 
 
@@ -214,22 +243,12 @@ func _upload_layout(centre: float) -> void:
 		var i := 0
 		for iz in range(part.start_row, part.start_row + part.rows):
 			var z := _zs[iz]
-			var vz := (iz + 0.5) / nz
 			var zm := z - _zs[iz - 1] if iz > 0 else 0.0
 			var zp := _zs[iz + 1] - z if iz + 1 < nz else 0.0
 			for ix in nx:
-				var x := _xs[ix]
 				var v := i * part.position_stride + part.position_offset
-				var a := i * part.attribute_stride
-				var c := a + part.custom_offset
-				part.vertices.encode_float(v, x)
-				part.vertices.encode_float(v + 4, 0.0)
+				var c := i * part.attribute_stride + part.custom_offset
 				part.vertices.encode_float(v + 8, z - centre)
-				part.attributes.encode_u32(a + part.color_offset, 0xff000000)
-				part.attributes.encode_float(a + part.uv_offset, (ix + 0.5) / nx)
-				part.attributes.encode_float(a + part.uv_offset + 4, vz)
-				part.attributes.encode_float(c, x - _xs[ix - 1] if ix > 0 else 0.0)
-				part.attributes.encode_float(c + 4, _xs[ix + 1] - x if ix + 1 < nx else 0.0)
 				part.attributes.encode_float(c + 8, zm)
 				part.attributes.encode_float(c + 12, zp)
 				i += 1
