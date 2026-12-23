@@ -1,0 +1,57 @@
+name: Godot 4.8
+description: Verify the pinned Linux editor, optionally install web templates, and import the project.
+inputs:
+  web:
+    description: Install Web export templates
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    # Reuse the populated Web cache from the old workflow. Native runners need only the editor.
+    - name: Godot para web
+      if: inputs.web == 'true'
+      id: web
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.local/share/godot/export_templates/4.8.stable/
+          ~/.local/bin/godot
+        key: godot-standard-linux-4.8-stable-vanilla-web-v1
+    - name: Godot para pruebas nativas
+      if: inputs.web != 'true'
+      id: editor
+      uses: actions/cache@v4
+      with:
+        path: ~/.local/bin/godot
+        key: godot-editor-4.8-linux-x64-v1
+    - if: steps.editor.outputs.cache-hit != 'true' && steps.web.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        file=Godot_v4.8-stable_linux.x86_64
+        curl --retry 3 -fsSLo "$file.zip" "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/$file.zip"
+        echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  $file.zip" | sha256sum -c -
+        unzip -q "$file.zip"
+        install -D -m 755 "$file" "$HOME/.local/bin/godot"
+    - if: inputs.web == 'true' && steps.web.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        file=Godot_v4.8-stable_export_templates.tpz
+        curl --retry 3 -fsSLo "$file" "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/$file"
+        echo "b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  $file" | sha256sum -c -
+        dest="$HOME/.local/share/godot/export_templates/4.8.stable"
+        mkdir -p "$dest"
+        unzip -qj "$file" 'templates/web_nothreads_*.zip' templates/version.txt -d "$dest"
+    - name: Importar el proyecto
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.local/bin:$PATH"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+        godot --version | grep -E '^4\.8\.stable\.'
+        godot --headless --import 2>&1 | tee "$RUNNER_TEMP/surf-import.log"
+        ! grep -Eq 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/surf-import.log"
