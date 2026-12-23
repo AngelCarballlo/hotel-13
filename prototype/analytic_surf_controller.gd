@@ -18,12 +18,8 @@ var _line:=Vector3(INF,0.,0.)
 var _rail_sign:=0.
 var _cut_for:=0.
 var _clock:=0.
-var _grip_time:=0.
-var _last_touch:=Vector2.ZERO
-var _upstroke_start:=Vector2.ZERO
-var _upstroke_at:=-1.
-var _upstroke_last:=-1.
-var _flick_span:=35.
+var _crest_rise := 0.0
+var _crest_cooldown := 0.0
 
 func _wave_jumps() -> bool: return false
 
@@ -31,8 +27,6 @@ func begin_pointer(id:int,point:Vector2,viewport_size:Vector2) -> bool:
 	var began:=super.begin_pointer(id,point,viewport_size)
 	if began:
 		_rail_axis=heading
-		_grip_time=_clock;_last_touch=point;_upstroke_at=-1.;_upstroke_last=-1.
-		_flick_span=clampf(minf(viewport_size.x,viewport_size.y)*.075,26.,52.)
 		_rail_sign=0.
 	return began
 
@@ -41,20 +35,12 @@ func drag_pointer(id:int,point:Vector2)->void:
 	var anchor:=_gesture_forward
 	super.drag_pointer(id,point)
 	_gesture_forward=anchor # a held thumb does not change compass as the camera turns
-	var motion:=point-_last_touch
-	if state==&"surf" and _clock-_grip_time>.24 and motion.y < -.8 and -motion.y > absf(motion.x)*.65:
-		if _upstroke_at<0. or _clock-_upstroke_at>.18 or _clock-_upstroke_last>.085:
-			_upstroke_at=_clock;_upstroke_start=_last_touch
-		_upstroke_last=_clock
-	elif motion.y>2. or absf(motion.x)>_flick_span*.4: _upstroke_at=-1.
-	_last_touch=point
 
 func end_pointer(id:int,point:Vector2,cancelled:=false)->void:
 	if id!=_gesture.pointer_id:return
-	var flick:=not cancelled and state==&"surf" and _upstroke_at>=0. and _clock-_upstroke_at<=.20 and _clock-_upstroke_last<=.10 and _upstroke_start.y-point.y>=_flick_span
 	super.end_pointer(id,point,cancelled)
-	if flick:ollie(clampf((_upstroke_start.y-point.y)/(_flick_span*1.6),.55,1.))
-	_upstroke_at=-1.
+	_requested_jump=0.
+	_jump_window=0.
 
 func set_wave_field(field) -> void:
 	super.set_wave_field(field)
@@ -71,11 +57,14 @@ func place_on_board(point:Vector3,direction:Vector3,speed:float,t:float,recoveri
 	position.y=_field.sample_height(point.x,point.z,t)+FOOT
 	surface_normal=_field.sample_normal(point.x,point.z,t)
 	_on_face=0.;_crush=0.;_yaw_speed=0.;lean=0.
+	_crest_rise=0.;_crest_cooldown=0.
 	_state(&"surf")
 	_orient(1.)
 
 func _step(dt:float,t:float)->void:
 	_clock+=dt;_cut_for=maxf(0.,_cut_for-dt)
+	_crest_cooldown=maxf(0.,_crest_cooldown-dt)
+	if state!=&"surf": _crest_rise=0.
 	_read_keys(dt)
 	_gesture.advance(dt,state==&"surf")
 	charge=_gesture.charge
@@ -135,7 +124,7 @@ func _step(dt:float,t:float)->void:
 			_turn(steer_target,4.0,19.,dt)
 		else:
 			if not flight:steer_target=_face_bearing(steer_target,stick,t,planar.length())
-			_turn(steer_target,2.1 if not flight else .75,10.,dt)
+			_turn(steer_target,3.2 if not flight else 1.15,15.,dt)
 		lean=clampf(lean,-1.,1.)
 		var speed:=planar.length()
 		if not flight:
@@ -153,9 +142,20 @@ func _step(dt:float,t:float)->void:
 				speed=sqrt(speed*speed+2.*9.81*.48*release)
 				_pump_load-=release
 			var stroke:=maxf(0.,-stick.y)
-			speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
+			speed+=stroke*maxf(0.,1.-speed/12.)*7.0*dt
+			var cruise := 4.5 if stick.y<.35 else 1.5
+			speed=move_toward(speed,maxf(speed,cruise),3.2*dt)
+			speed=maxf(0.,speed-maxf(0.,stick.y)*4.0*dt)
 			planar=heading*clampf(speed,0.,21.)+_flat(flow).limit_length(2.5)*(.16*dt)
+			var climb := tangent.y*speed
+			_crest_rise=maxf(climb,_crest_rise-10.0*dt)
+			var natural_launch := _crest_cooldown<=0. and speed>6.0 and _crest_rise>2.8 and climb<_crest_rise-1.6 and climb<1.4 and h-ground>1.0
+			if natural_launch:
+				_requested_jump=clampf(_crest_rise/7.0,.35,1.)
+				_jump_window=.1
 			if _requested_jump>0 and _jump_window>0:
+				_crest_cooldown=1.1
+				_crest_rise=0.
 				_state(&"air");_air_for=0.;_intentional_flight=true
 				# Pop relative to the moving face. A rising wave must not swallow a
 				# jump, and a falling one must not fling the rider like a launch pad.
