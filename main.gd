@@ -190,7 +190,7 @@ func step_simulation(delta:float, hold_water_uploads := false) -> bool:
 	var elapsed := sim_time-previous
 	if elapsed > 0.0:
 		var started := _perf_time()
-		rider.set_camera_heading(-chase.global_transform.basis.z)
+		rider.set_camera_heading(chase.steering_heading())
 		rider.advance(elapsed,sim_time)
 		_perf_record(PERF.Stage.RIDER,started)
 		_apply_world(elapsed,hold_water_uploads)

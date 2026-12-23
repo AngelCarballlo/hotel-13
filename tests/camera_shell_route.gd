@@ -14,6 +14,8 @@ func _initialize():
 	call_deferred("_run")
 func _run():
 	world=STAGE.instantiate();root.add_child(world);world.set_physics_process(false)
+	# The headless camera replay does not pump the audio mixer during the route.
+	world.sound.set_muted(true)
 	step = 1.0/Engine.physics_ticks_per_second
 	var area:=root.get_visible_rect().size
 	first=area*.5;span=minf(180,first.y*.9)

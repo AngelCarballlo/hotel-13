@@ -83,6 +83,17 @@ func sample_velocity(x: float, z: float, _t: float) -> Vector3:
 	# The moving giant face reaches ~19 m/s locally. Keep a finite guard
 	# while preserving actual fluid motion used by the board and spray.
 	var bound := 28.0 if coastal.plunge else 12.0
+	var alongshore:=0.0
+	if coastal.plunge and coastal.plunge.whole_sea:
+		# Horizontal velocity points normal to the same refracted crest as
+		# the mesh. Keep its scalar magnitude; don't add energy at the tips.
+		var ratio:=coastal.plunge.across_at(x,z,time())
+		var shoreward:=face.y/sqrt(1.+ratio*ratio)
+		alongshore=shoreward*ratio
+		if absf(alongshore)>.0001:
+			var gx:=(_face(x+N_EPS,z).x-_face(x-N_EPS,z).x)/(2.*N_EPS)
+			vertical+=alongshore*gx+(shoreward-face.y)*spatial
+		return Vector3(alongshore,clampf(vertical,-bound,bound),shoreward)
 	return Vector3(0.0,clampf(vertical,-bound,bound),face.y)
 
 
