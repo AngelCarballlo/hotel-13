@@ -11,9 +11,20 @@ const LENGTH := SPEED*TRAIN_SPEED_RATIO*PERIOD
 const SHORE := -2.0
 const LARGE_EVERY := 10
 var origin := 0.0
+## Crested sets over the whole sea, not only around the reef. Off by default so
+## the reef reference model (and its recorded traces) stays unchanged.
+var whole_sea := false
+const OPEN_EDGE := Vector2(-520.0,-420.0)
 
 func _pocket(x:float) -> float:
-	return smoothstep(-38.0,-17.0,x)*(1.0-smoothstep(3.0,23.0,x))
+	var reef := smoothstep(-38.0,-17.0,x)*(1.0-smoothstep(3.0,23.0,x))
+	return maxf(reef,_peaks(x)) if whole_sea else reef
+
+# A peak every 76 m along the beach, leaving the reef peak as it was.
+func _peaks(x:float) -> float:
+	var core := smoothstep(-58.0,-38.0,x)*(1.0-smoothstep(23.0,43.0,x))
+	var peak := smoothstep(.05,.95,.5+.5*cos(TAU*(x+7.5)/76.0))
+	return lerpf(.3,.95,peak)*(1.0-core)
 
 func _travel(t:float) -> float:
 	var elapsed := t-origin
@@ -125,11 +136,15 @@ var _last:=_scratch
 static func face_weight(z: float) -> float:
 	return smoothstep(-145.0,-120.0,z)*(1.0-smoothstep(-10.0,-3.0,z))
 
+func weight_at(z: float) -> float:
+	if not whole_sea: return face_weight(z)
+	return smoothstep(OPEN_EDGE.x,OPEN_EDGE.y,z)*(1.0-smoothstep(-10.0,-3.0,z))
+
 
 func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0,
 		height_only := false) -> Vector2:
 	if weight < 0.0:
-		weight = face_weight(z)
+		weight = weight_at(z)
 	if weight<=0.0: return Vector2(background,current)
 	if x!=_last_x:
 		_last_x=x
@@ -160,6 +175,7 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 		# Giant groundswells span a longer bank than the short first peak:
 		# a long shoulder feeds the moving pocket instead of forming a cone.
 		pocket = smoothstep(-66.0,-29.0,x)*(1.0-smoothstep(7.0,41.0,x)) if _is_giant(id) else col.pocket
+		if whole_sea: pocket = maxf(pocket,_peaks(x))
 		col.wave_pocket=pocket
 		var centre:=_centre(col.lead_z,id)
 		col.centre=centre
@@ -168,6 +184,8 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 		col.right=col.divide if id==1 else centre+.5*(OPENING_SPACING if id<=0 else LENGTH)
 		col.age=age(x,centre,id)
 		col.growth=(smoothstep(-48.0,-28.0,centre) if id<=0 else smoothstep(-108.0,-50.0,centre))*pocket
+		# Out at sea there is no reef to stand the swell up: keep a crest anyway.
+		if whole_sea: col.growth = maxf(col.growth,.5*pocket)
 		var scale:=_scale(t,centre,id)
 		var set_strength:=smoothstep(.48,.88,scale)
 		col.pitch=smoothstep(-1.9,.45,col.age)*pocket*set_strength
@@ -179,6 +197,7 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 			scale=lerpf(minf(2.0 if _is_giant(id) else 1.65,scale),scale,pocket)
 		col.height=(1.05+3.95*col.growth+shoulder_swell)*(1.0-.76*spent)*scale
 		col.width=lerpf(11.0,6.6,col.pitch)+spent*4.0
+		if whole_sea: col.width = minf(col.width,8.0+spent*4.0)
 	var d:=(z-col.centre)/col.stretch
 	var a:=col.age
 	var growth:=col.growth

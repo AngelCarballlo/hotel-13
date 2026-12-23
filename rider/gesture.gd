@@ -9,7 +9,7 @@ const MIN_LAUNCH_CHARGE := .16
 const RECENTER_SECONDS := .12
 const RECENTER_RATIO := .78
 
-var arcade := false
+var easy := false
 var steering := Vector2.ZERO
 var charge := 0.0
 var mode := Mode.IDLE
@@ -94,8 +94,8 @@ func advance(dt: float, may_charge: bool) -> void:
 		_eligible_hold += step
 	else:
 		_eligible_hold = 0.0
-	var arm := 0.18 if arcade else ARM_SECONDS
-	var full := 0.54 if arcade else FULL_SECONDS
+	var arm := 0.18 if easy else ARM_SECONDS
+	var full := 0.54 if easy else FULL_SECONDS
 	if mode != Mode.COMPRESS and _eligible_hold >= arm:
 		mode = Mode.COMPRESS
 		_jump_aimed = false
@@ -128,9 +128,11 @@ func release(id: int, point: Vector2) -> Dictionary:
 	if not active() or id != pointer_id: return {}
 	drag(id, point)
 	var jump := {}
-	if jump_armed() and (arcade or _offset.length() >= _jump_span):
+	if easy and mode == Mode.PENDING:
+		jump = {"strength": 0.55, "direction": Vector2.UP}
+	elif jump_armed() and (easy or _offset.length() >= _jump_span):
 		var direction := _offset.normalized() if _offset.length() >= _jump_span else Vector2.UP
-		jump = {"strength": maxf(charge,0.42) if arcade else charge, "direction": direction}
+		jump = {"strength": maxf(charge,0.42) if easy else charge, "direction": direction}
 	cancel()
 	return jump
 

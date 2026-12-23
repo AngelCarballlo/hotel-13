@@ -113,15 +113,21 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var speed := Vector2(velocity.x,velocity.z).length()
 	var direction := _flat(heading)
 	var travel := _flat(velocity)
+	# Arcade follows where the surfer is going, so carves read on screen and an
+	# aerial 360 does not spin the whole view.
+	var riding := _arcade_framing and (state==&"surf" or state==&"air")
+	if riding and not travel.is_zero_approx():
+		direction = travel if state==&"air" or direction.is_zero_approx() else travel.lerp(direction,0.35).normalized()
 	if direction.is_zero_approx():
 		direction = travel if not travel.is_zero_approx() else Vector3(-sin(_yaw),0,-cos(_yaw))
 	# Sliding never rotates the lens through the surfer or flips a camera on a cutback.
-	if not travel.is_zero_approx() and direction.dot(travel) > -0.15:
+	if not riding and not travel.is_zero_approx() and direction.dot(travel) > -0.15:
 		direction = direction.lerp(travel,smoothstep(1.0,8.0,speed)*0.34).normalized()
 	var goal_yaw := atan2(-direction.x,-direction.z)
 	var difference := angle_difference(_yaw,goal_yaw)
-	var yaw_step := difference * (1.0-exp(-3.8*dt))
-	_yaw += clampf(yaw_step,-1.82*dt,1.82*dt)
+	var yaw_step := difference * (1.0-exp(-(4.6 if riding else 3.8)*dt))
+	var yaw_limit := (2.6 if riding else 1.82)*dt
+	_yaw += clampf(yaw_step,-yaw_limit,yaw_limit)
 	var forward := Vector3(-sin(_yaw),0,-cos(_yaw))
 	var right := forward.cross(Vector3.UP)
 	_bank_side = lerpf(_bank_side,clampf(_wall.dot(right)*1.8,-1,1),1.0-exp(-2.2*dt))
@@ -133,7 +139,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var pivot: Vector3 = _body if _has_body else target_position+Vector3.UP*.88
 	var carried_eye := global_position + (pivot - _last_pivot)
 	_last_pivot = pivot
-	var track_shell := _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
+	var track_shell := not _arcade_framing and _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
 	var side_eye := p
 	if track_shell:
 		# A lip can start *at* the rider. Retracting alone would produce a first-person cut.
@@ -214,7 +220,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 		# Slow release is handled by the spring; correct the eye only, never roll the horizon.
 	# A lip passing through the chest can obstruct every candidate. A short
 	# splash across the lens is preferable to a cut through the rider.
-	if track_shell or state == &"wipeout":
+	if track_shell or (state == &"wipeout" and not _arcade_framing):
 		# A fall releases shell avoidance; keep the eye moving rather than cutting to its free boom.
 		var boom := carried_eye.distance_to(pivot)
 		var rate := 6.0 if state == &"wipeout" else minf(15.0, maxf(3.0, boom*4.5))
@@ -343,6 +349,12 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		if state == &"air":
 			lead += .34*open
 			look_down = (.27+.40*smoothstep(.15,4.0,-velocity.y))*open
+	if _arcade_framing and (state == &"surf" or state == &"air" or state == &"wipeout"):
+		# A steady, higher view from behind: room to read the next section.
+		var open_rig := 1.0-smoothstep(.06,.42,_tube)
+		rear += 1.1*open_rig
+		height += 0.95*open_rig
+		side *= 0.45
 	var right := forward.cross(Vector3.UP)
 	var pivot:=target+Vector3.UP*focus_height
 	var camera_pos:=pivot+(-forward*rear+Vector3.UP*(height-focus_height)+right*side)*_zoom

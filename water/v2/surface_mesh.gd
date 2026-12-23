@@ -33,6 +33,10 @@ class Section:
 
 const CoastalState = preload("res://water/v2/coastal_state.gd")
 var _source: RefCounted
+## Denser far field so open-sea crests are drawn, not just simulated.
+var whole_sea := false
+const OPEN_ROW := 8.0
+const OPEN_FAR := -430.0
 var _parts: Array[Section] = []
 var _array_mesh: ArrayMesh
 var _image: Image
@@ -65,6 +69,8 @@ func configure(source: RefCounted, surface: ShaderMaterial, shore: ShaderMateria
 	# gradually spread existing columns around the finite breaker. Going
 	# directly from 16.5 m to 42 m undersampled the curved outgoing shoulder.
 	var ring := PackedFloat64Array([.0,1.,2.,3.2,4.7,6.6,8.7,10.8,12.7,14.7,17.,20.5,30.5,60.,260.,1320.])
+	if whole_sea:
+		ring = PackedFloat64Array([.0,1.,2.,3.2,4.7,6.6,8.7,10.8,12.7,14.7,17.,20.5,30.5,44.,62.,86.,125.,260.,1320.])
 	_xs.clear()
 	for i in range(ring.size()-1,0,-1): _xs.append(-ring[i])
 	_xs.append_array(ring)
@@ -112,7 +118,7 @@ func sync(epoch: int, focus: Vector2) -> bool:
 		var step := 2.0 if _source.plunge.packet_id(anchor.x,t) <= 0 else 3.0
 		var snapped_front := snappedf(first, step)
 		fronts = Vector2(snapped_front, snapped_front + snappedf(second-first,step))
-		anchor.y = clampf(snappedf(focus.y, 2.0), -144.0, -9.0) # move the short contact stencil with the board
+		anchor.y = clampf(snappedf(focus.y, 2.0), -340.0 if whole_sea else -144.0, -9.0) # move the short contact stencil with the board
 	if _epoch == epoch and _anchor == anchor and _published_fronts == fronts:
 		return true
 	if _cache_anchor != anchor or _cached_fronts != fronts:
@@ -219,7 +225,24 @@ func _layout(centre: float, fronts := Vector2(INF, INF), x := 0.0, t := 0.0) -> 
 			_zs.append(centre + i * .5)
 		for i in range(1, 10):
 			_zs.append(lerpf(centre + Z_HALF_COUNT * .5, SHORE_Z, i / 9.0))
+	if whole_sea:
+		_add_open_rows()
 	_zs.append_array(PackedFloat64Array(SHORE_ROWS))
+
+
+## Replace the two coarse horizon rows by evenly spaced open-sea rows. The row
+## count stays fixed (the index buffer depends on it) as the anchor moves.
+func _add_open_rows() -> void:
+	var near := PackedFloat64Array()
+	var first := 3 if _zs.size() > 4 else 0
+	for i in range(first,_zs.size()): near.append(_zs[i])
+	var open := PackedFloat64Array([OPEN_FAR-1300.0])
+	var count := int((-OPEN_FAR-150.0)/OPEN_ROW)
+	var end := minf(near[0]-OPEN_ROW,-150.0)
+	for i in count:
+		open.append(lerpf(OPEN_FAR,end,float(i)/(count-1)))
+	open.append_array(near)
+	_zs = open
 
 
 func _cache_bed(anchor: Vector2, fronts: Vector2, t: float) -> void:
