@@ -5,86 +5,39 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: surf-web-${{ github.ref }}
   cancel-in-progress: true
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
-  preview:
+  suites:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      VERSION: 4.8
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: ${{ github.ref == 'refs/heads/main' }}
-      - name: Reusar editor y plantillas oficiales
-        id: godot
-        uses: actions/cache@v4
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: ./.github/actions/godot
+      - name: Probar todas las suites de Godot
+        run: tests/run_suites.sh
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
         with:
-          path: |
-            ~/.local/share/godot/export_templates/4.8.stable/
-            ~/.local/bin/godot
-          key: godot-standard-linux-4.8-stable-vanilla-web-v1
-      - name: Instalar Godot 4.8 estándar + plantillas web sin hilos
-        if: steps.godot.outputs.cache-hit != 'true'
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: ./.github/actions/godot
+        with:
+          web: 'true'
+      - name: Exportar y comprobar el paquete web
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          base="https://github.com/godotengine/godot-builds/releases/download/${VERSION}-stable"
-          editor="Godot_v${VERSION}-stable_linux.x86_64"
-          tpz="Godot_v${VERSION}-stable_export_templates.tpz"
-          curl --retry 3 -fsSLo "$editor.zip" "$base/$editor.zip"
-          curl --retry 3 -fsSLo "$tpz" "$base/$tpz"
-          # Digests published on the official 4.8-stable GitHub release assets.
-          printf '%s  %s\n' df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893 "$editor.zip" b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78 "$tpz" | sha256sum -c -
-          dest="$HOME/.local/share/godot/export_templates/$VERSION.stable"
-          mkdir -p "$dest" "$HOME/.local/bin"
-          unzip -q "$editor.zip" && install -m 755 "$editor" "$HOME/.local/bin/godot"
-          unzip -qj "$tpz" 'templates/web_nothreads_*.zip' templates/version.txt -d "$dest"
-      - name: Importar, probar y exportar el juego
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="$HOME/.local/bin:$PATH"
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          godot --version | grep -E '^4\.8\.stable\.'
-          godot --headless --import 2>&1 | tee "$RUNNER_TEMP/surf-import.log"
-          ! grep -Eq 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/surf-import.log" || exit 1
-          for test in tests/*.gd; do
-            # Only standalone SceneTree suites are executable scripts.
-            if grep -q '^extends SceneTree' "$test"; then
-              if [[ "$test" == tests/hydro_trace_v2.gd ]]; then
-                # The editor and runner are pinned to the Linux x86_64 build used to record this trace.
-                timeout 120s godot --headless --path . --script "res://$test" -- 32f20ebac3fce6acdafb5a808bac534b041d3eb0df874d72bdad8ae00e586e72 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-              elif [[ "$test" == tests/sandbox_play.gd ]]; then
-                XDG_DATA_HOME="$RUNNER_TEMP/sandbox-play-data" timeout 180s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-                XDG_DATA_HOME="$RUNNER_TEMP/sandbox-play-data" timeout 180s godot --headless --path . --script "res://$test" -- --compact 2>&1 | tee -a "$RUNNER_TEMP/surf-suite.log"
-              elif [[ "$test" == tests/camera_arcade_framing.gd || "$test" == tests/surf_contact_audio.gd || "$test" == tests/adaptive_scale.gd || "$test" == tests/qa_pause.gd || "$test" == tests/pause_board_resolution.gd ]]; then
-                # Presentation, controls and settings must pass.
-                timeout 120s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-              elif [[ "$test" == tests/surf_calm_reversal.gd || "$test" == tests/surf_flat_cruise.gd || "$test" == tests/swell_train.gd || "$test" == tests/giant_cuff.gd || "$test" == tests/camera_large_set.gd || "$test" == tests/surf_giant_face_entry.gd || "$test" == tests/surf_local_remount.gd || "$test" == tests/plunging_impact_scale.gd || "$test" == tests/rider_golden_trace.gd ]]; then
-                timeout 120s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-              elif [[ "$test" == tests/swell_train_live.gd || "$test" == tests/water_train_mesh_fit.gd ]]; then
-                # Free surf retains the original wave, shoreline and mesh contracts.
-                timeout 180s godot --headless --path . --script "res://$test" -- --free-surf 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-                timeout 180s godot --headless --path . --script "res://$test" -- --compact --free-surf 2>&1 | tee -a "$RUNNER_TEMP/surf-suite.log"
-              elif [[ "$test" == tests/surf_jump_landing.gd ]]; then
-                timeout 120s godot --headless --path . --script "res://$test" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log"
-                timeout 120s godot --headless --path . --script "res://$test" -- compact 2>&1 | tee -a "$RUNNER_TEMP/surf-suite.log"
-              else
-                # Existing beach-route fixtures deliberately exercise free surf.
-                legacy_args=()
-                if grep -Eq 'res://main\.(tscn|gd)' "$test"; then legacy_args=(-- --free-surf); fi
-                timeout 120s godot --headless --path . --script "res://$test" "${legacy_args[@]}" 2>&1 | tee "$RUNNER_TEMP/surf-suite.log" || echo "::warning::Regression failed: $test"
-              fi
-              ! grep -Eq 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/surf-suite.log" || exit 1
-            fi
-          done
           mkdir -p .build/web
           godot --headless --export-release Web .build/web/index.html 2>&1 | tee "$RUNNER_TEMP/surf-export.log"
           ! grep -Eq 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/surf-export.log" || exit 1
@@ -125,11 +78,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Keep the existing required check. No publishing if either lane failed or was cancelled.
+  preview:
+    needs: [suites, web]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Comprobar ambos resultados
+        env:
+          NATIVE: ${{ needs.suites.result }}
+          WEB: ${{ needs.web.result }}
+        run: test "$NATIVE" = success && test "$WEB" = success
+      - uses: actions/checkout@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+      - uses: actions/download-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: mar-de-fondo-web-${{ env.SOURCE_SHA }}
+          path: .build/web
       - name: Publish browser build for Gherkin Games
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
+          test "$(jq -r .source_sha .build/web/build-info.json)" = "$SOURCE_SHA"
           tag="arcade-$SOURCE_SHA"
           if git ls-remote --exit-code origin "refs/tags/$tag"; then
             exit 0
