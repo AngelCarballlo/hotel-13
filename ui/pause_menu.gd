@@ -60,6 +60,8 @@ var cap := 60
 var adaptive := AdaptiveScale.new()
 var _adaptive_active := false
 var buttons: Array[Button] = []
+var pause_guide := ""
+var _guide_page: VBoxContainer
 var preference_file := PREFS
 var first_ride: FIRST_RIDE
 
@@ -129,7 +131,21 @@ func _ready() -> void:
 	farther_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_action(home, "Settings", "Ajustes", func(): show_settings(true))
 	add_action(home, "Restart", "Volver a la playa", _restart)
-	add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
+	if pause_guide.is_empty():
+		add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
+	else:
+		_guide_page=VBoxContainer.new()
+		stack.add_child(_guide_page)
+		_guide_page.hide()
+		var guide:=Label.new()
+		guide.text=pause_guide
+		guide.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		guide.add_theme_font_size_override("font_size",14)
+		_guide_page.add_child(guide)
+		var back:=add_action(_guide_page,"Back","Volver",func(): show_settings(false))
+		add_action(home,"Guide","Cómo surfear",func():
+			home.hide(); _guide_page.show()
+			heading.text="Cómo surfear"; back.grab_focus())
 	mute_button = add_action(settings, "Mute", "", _toggle_audio)
 	fps_button = add_action(settings, "Cap", "", _toggle_cap)
 	graphics_button = add_action(settings, "Resolution", "", _toggle_graphics)
@@ -214,6 +230,7 @@ func _layout() -> void:
 	panel.custom_minimum_size.x = minf(305.0, maxf(180, host.size.x - 28))
 
 func show_settings(value: bool) -> void:
+	if _guide_page: _guide_page.hide()
 	home.visible = not value
 	settings.visible = value
 	heading.text = "Ajustes" if value else "Mar de Fondo"

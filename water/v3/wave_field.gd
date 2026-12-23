@@ -4,23 +4,40 @@ extends RefCounted
 const PERIOD := 54.0
 const SPEED := 5.1
 const REEF := -22.0
-const FIRST := -39.0
+const FIRST := -51.0
 
 # The right reef shoulder bends back out to sea rather than closing out on sand.
 func _refract(x:float) -> float:
 	var d:=maxf(0.,x)
 	return .42*(d-5.*(1.-exp(-d/5.)))
 
+# Successive headlands along the coast. Mirror the reef, with rounded turning
+# points: a rider leaving the first shoulder meets another takeoff instead
+# of riding off the end of one finite numerical bank.
+func _reef(x:float) -> Vector2:
+	var q:=fposmod(x+64.,256.)-64.
+	var deriv:=1.
+	if q>64.:
+		q=128.-q
+		deriv=-1.
+	var a:=absf(q)-52.
+	if a<=0.: return Vector2(q,deriv)
+	var phase:=a*(PI/24.)
+	return Vector2(signf(q)*(52.+sin(phase)*(24./PI)),deriv*cos(phase))
+
 func _id(x: float,z: float,t: float) -> int:
+	x=_reef(x).x
 	return floori((z-FIRST-SPEED*t+0.52*(sqrt(x*x+49.0)-7.0)-.26*x+_refract(x))/PERIOD+0.5)
 
 func _crest(x: float,t: float,id: int) -> Vector3:
+	var geo:=_reef(x)
+	x=geo.x
 	var bx := x-6.0*sin(2.15*id)
 	var ax := sqrt(bx*bx+36.0)
 	var ph := .075*x+1.6*id
 	var c := FIRST+SPEED*t+id*PERIOD-.52*(ax-6.0)+.26*x+2.4*sin(ph)-_refract(x)
 	var a := (2.25 if posmod(id+3,7)==0 else 1.0)*(0.97+0.05*cos(id*2.4))
-	return Vector3(c,a,-.52*bx/ax+.26+.18*cos(ph)-.42*(1.-exp(-maxf(x,0.)/5.)))
+	return Vector3(c,a,geo.y*(-.52*bx/ax+.26+.18*cos(ph)-.42*(1.-exp(-maxf(x,0.)/5.))))
 
 func _life(c: float) -> float:
 	return smoothstep(-48.0,-29.0,c)*(1.0-smoothstep(-12.0,6.0,c))
@@ -54,10 +71,11 @@ func _ocean(x: float,z: float,t: float) -> Vector4:
 	var inside:=_ramp(-23.,-.5,z)
 	var bank:=(.16+.84*offshore.x)*(1.-.94*inside.x)
 	var bz:=.84*offshore.y*(1.-.94*inside.x)-(.16+.84*offshore.x)*.94*inside.y
-	var xbank:=x-(6.*sin(2.15*id)+7.*sin(1.7*id+.71))
-	var outer:=_ramp(24.,85.,absf(xbank))
+	var geo:=_reef(x)
+	var xbank:=geo.x-(6.*sin(2.15*id)+7.*sin(1.7*id+.71))
+	var outer:=_ramp(24.0,85.,absf(xbank))
 	var side:=1.-.85*outer.x
-	var sx:=-.85*outer.y*signf(xbank)
+	var sx:=-.85*outer.y*signf(xbank)*geo.y
 	var v := (9.65*f-4.1*e)*ca.y
 	var dv := (-19.3*w*d*f+0.2214*(d-7.8)*e)*ca.y
 	var p := 0.075*x-0.11*z+t*0.68
@@ -101,21 +119,42 @@ func sample_surface(x: float,z: float,t: float) -> Dictionary:
 	return {"h":a.x,"n":Vector3(-a.y,1.0,-a.z).normalized(),"v":_velocity(x,z,t,a),"steepness":Vector2(a.y,a.z).length(),"breaking":a.w}
 
 func _lip_life(x:float,id:int,c:float) -> float:
+	x=_reef(x).x
 	var peak:=6.*sin(2.15*id)+7.*sin(1.7*id+.71)
 	var age:=c-.22*(sqrt((x-peak)*(x-peak)+9.)-3.)
-	return _life(age)*(1.-.85*smoothstep(24.,85.,absf(x-peak)))
+	# A late-peeling shoulder still runs out of water at the inside bank.
+	# Spend the overturning sheet here; the bulk below it continues as swash.
+	return _life(age)*(1.-smoothstep(-26.,-8.,c))*(1.-.85*smoothstep(24.0,85.,absf(x-peak)))
 
-func _lip_vertex(x: float,u: float,ca: Vector3,life: float,h: float,endh: float,toe: float) -> Vector3:
-	var arc := sin(PI*u)
-	return Vector3(x,lerpf(h,endh,u*u)+ca.y*1.35*arc*life,ca.x+toe*(0.78*arc+u))
+# Reef sections pitch by different amounts. The toe is a travelling curve, not
+# a uniform line painted parallel to the crest. Giants throw a wider lip.
+func _throw(x:float,id:int,scale:float,life:float) -> float:
+	return sqrt(scale)*life*(6.85+1.25*sin(.145*x+1.73*id))
+
+# A breaking point advances outwards from the peak. The tongue has a free
+# airborne end until its local drop has actually reached the trough.
+func _pitch(x:float,id:int,c:float)->float:
+	var bx:=_reef(x).x-6.*sin(2.15*id)-7.*sin(1.7*id+.71)
+	var age:=c-.31*(sqrt(bx*bx+9.)-3.)+1.5*sin(.14*x+id)
+	return smoothstep(-48.,-25.,age)
+
+func _lip_vertex(x: float,u: float,ca: Vector3,life: float,h: float,endp: Vector4,toe: float) -> Vector3:
+	var arc:=sin(PI*u)
+	var dz:=toe*(u+.95*arc*(0.6+(1.-0.6)*sin(.5*PI*u))-1.)
+	var y:=lerpf(h,endp.x,u*u*(2.-u))+ca.y*3.6*u*(1.-u)*(1.-u)*life
+	# Match displaced face *and* gradient; the last centimetres plunge below
+	# the surface, so there is no coincident geometry or visible hard rim.
+	var join:=smoothstep(.76,1.,u)
+	y=lerpf(y,endp.x+endp.z*dz-.12*life,join)
+	return Vector3(x,y,ca.x+toe+dz)
 
 func lip_at(x: float,u: float,t: float,offset: int=0) -> Vector3:
 	var id:=_id(0.0,REEF,t)+offset
 	var ca:=_crest(x,t,id)
 	var life:=_lip_life(x,id,ca.x)
 	if life<=.001: return Vector3(x,0.,ca.x)
-	var toe := 4.8*sqrt(ca.y)*life
-	return _lip_vertex(x,u,ca,life,sample_height(x,ca.x,t),sample_height(x,ca.x+toe,t),toe)
+	var toe := _throw(x,id,ca.y,life)
+	return _lip_vertex(x,u*_pitch(x,id,ca.x),ca,life,sample_height(x,ca.x,t),_ocean(x,ca.x+toe,t),toe)
 
 func shell_contact(point: Vector3,t: float,radius: float) -> bool:
 	var id:=_id(point.x,point.z,t)
@@ -123,17 +162,18 @@ func shell_contact(point: Vector3,t: float,radius: float) -> bool:
 	var life:=_lip_life(point.x,id,ca.x)
 	if life<0.01:
 		return false
-	var toe := 4.8*sqrt(ca.y)*life
+	var toe := _throw(point.x,id,ca.y,life)
 	var r := maxf(radius,0.0)+0.18*life
-	if point.z<ca.x-r or point.z>ca.x+toe*1.38+r:
+	if point.z<ca.x-r or point.z>ca.x+toe*1.55+r:
 		return false
 	var h := sample_height(point.x,ca.x,t)
-	var endh := sample_height(point.x,ca.x+toe,t)
-	if point.y<endh-r or point.y>h+ca.y*1.35*life+r:
+	var endp:=_ocean(point.x,ca.x+toe,t)
+	if point.y<endp.x-r-.15*life or point.y>h+ca.y*1.35*life+r:
 		return false
 	var last := Vector3(point.x,h,ca.x)
+	var reach:=_pitch(point.x,id,ca.x)
 	for i in range(1,13):
-		var next := _lip_vertex(point.x,i/12.0,ca,life,h,endh,toe)
+		var next := _lip_vertex(point.x,i/12.0,ca,life,h,endp,toe)
 		var diff := next-last
 		var along := clampf((point-last).dot(diff)/maxf(diff.length_squared(),0.000001),0.0,1.0)
 		if point.distance_squared_to(last+along*diff)<=r*r:
@@ -145,18 +185,19 @@ func tube_amount(point:Vector3,t:float) -> float:
 	var id:=_id(point.x,point.z,t)
 	var ca:=_crest(point.x,t,id)
 	var life:=_lip_life(point.x,id,ca.x)
-	var toe:=4.8*sqrt(ca.y)*life
+	var toe:=_throw(point.x,id,ca.y,life)
 	var from_root:=point.z-ca.x
 	if life<.1 or from_root<=0. or from_root>=toe:
 		return 0.
 	var floor_y:=sample_height(point.x,point.z,t)
 	if point.y<=floor_y: return 0.
 	var h:=sample_height(point.x,ca.x,t)
-	var endh:=sample_height(point.x,ca.x+toe,t)
+	var endp:=_ocean(point.x,ca.x+toe,t)
 	var last:=Vector3(point.x,h,ca.x)
 	# Intersect the actual parametric sheet above the head, not wave energy.
+	var reach:=_pitch(point.x,id,ca.x)
 	for i in range(1,13):
-		var next:=_lip_vertex(point.x,i/12.,ca,life,h,endh,toe)
+		var next:=_lip_vertex(point.x,reach*i/12.,ca,life,h,endp,toe)
 		if last.z<=point.z and next.z>=point.z:
 			var roof:=lerpf(last.y,next.y,(point.z-last.z)/maxf(.00001,next.z-last.z))-.18*life
 			if point.y>=roof: return 0.
@@ -166,7 +207,7 @@ func tube_amount(point:Vector3,t:float) -> float:
 
 func _ride_z(x:float,t:float,id:int) -> float:
 	var ca:=_crest(x,t,id)
-	return ca.x+.70*4.8*sqrt(ca.y)*_lip_life(x,id,ca.x)
+	return ca.x+3.36*sqrt(ca.y)*_lip_life(x,id,ca.x)
 
 ## Navigable pocket centre, local dy/dx in XZ and shoreward phase speed.
 ## Infinity means there is no breaking shoulder close enough to aim for.

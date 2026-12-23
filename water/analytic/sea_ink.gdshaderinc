@@ -1,12 +1,13 @@
-// Opaque water: the colour through a thin, backlit edge is intentionally independent
-// of the reflection off its front. No depth copy, screen read or transparent water pass.
+// The bulk stays opaque. Only the small overturning sheet transmits its background;
+// no screen read, refraction texture or added draw is required.
 uniform sampler2D capillary : repeat_enable,filter_linear_mipmap;
 uniform sampler2D skydome : source_color,repeat_disable,filter_linear;
-uniform vec3 deep_blue : source_color = vec3(.014,.093,.173);
-uniform vec3 atlantic : source_color = vec3(.025,.298,.390);
-uniform vec3 glass : source_color = vec3(.112,.689,.660);
-uniform vec3 sunlight : source_color = vec3(1.,.89,.67);
-uniform vec3 spray_white : source_color = vec3(.91,.967,.92);
+uniform sampler2D lather : repeat_enable,filter_linear_mipmap;
+uniform vec3 deep_blue : source_color = vec3(.018,.114,.238);
+uniform vec3 atlantic : source_color = vec3(.018,.350,.430);
+uniform vec3 glass : source_color = vec3(.16,.88,.70);
+uniform vec3 sunlight : source_color = vec3(1.,.88,.59);
+uniform vec3 spray_white : source_color = vec3(.95,.99,.96);
 uniform vec4 wake_marks[6];
 uniform float wet_speed=0.;
 // Normal, vertical openness/crest, and active breaking are supplied by the actual wave.
@@ -14,9 +15,11 @@ varying vec3 sea_p;
 varying vec3 sea_n;
 varying vec2 crest_break;
 varying float crossed_depth;
+varying vec2 landing;
 #ifdef V3_LIP
 varying float lip_visibility;
 varying float sheet_u;
+varying float over_bulk;
 #endif
 const vec3 SEA_SUN = vec3(-.25,.285,-.925);
 void fragment(){
@@ -26,78 +29,96 @@ void fragment(){
  vec3 eye=normalize(INV_VIEW_MATRIX[3].xyz-sea_p);
  vec3 base=normalize(sea_n);
 
- vec2 flow=vec2(sea_p.x+.14*sea_p.y,sea_p.z-.48*sea_p.y);
- // Existing mipmapped static grain, shared with the artistic V2 surface. This
- // never receives a simulation upload; the two bands do not translate together.
- vec4 fine=texture(capillary,flow*vec2(.072,.116)+sea_time*vec2(.008,-.020));
- vec4 swell=texture(capillary,(flow.yx*vec2(.021,-.031))+sea_time*vec2(.009,.004));
- vec2 slope=(fine.rg-.5)*.135+(swell.gr-.5)*.112;
- vec3 n=normalize(base+vec3(slope.x,0.,slope.y));
- float nv=abs(dot(n,eye));
- float fres=.042+.86*pow(1.-nv,4.);
- vec3 refl=reflect(-eye,n);
- // Preblurred stereographic projection of the original Atlantic skydome.
- // No inverse trig or 2.5k texture reads per covered water pixel.
- vec2 sky_uv=.5+.5*refl.xz/(1.+max(0.,refl.y));
- vec3 sky=texture(skydome,sky_uv).rgb;
- // A long reflected ray grazes other water before reaching the sky. A soft
- // ocean-coloured horizon prevents a black land stripe along a wave's trough.
- sky=mix(vec3(.18,.37,.45),sky,smoothstep(.02,.48,refl.y));
- float crest=clamp(crest_break.x,0.,1.);
- float breaking=clamp(crest_break.y,0.,1.);
- float back=clamp(.5-.5*dot(eye,SEA_SUN),0.,1.);
- float lightface=smoothstep(-.46,.72,dot(base,SEA_SUN));
- float shallow=1.-smoothstep(0.,18.,max(0.,-sea_p.z));
- vec3 body=mix(deep_blue,atlantic,.48+.41*lightface+.11*shallow);
- // Taller swells are the optical lens. Transmission rises through the thin
- // concave shoulder, interrupted by drifting filaments, not a flat cyan band.
- float screen_slope=length(base.xz);
- float vein=clamp(.24+.54*swell.a+.22*fine.r,0.,1.);
- float path=crest*(.33+.67*crest)*(.53+.47*back)*(.78+.36*vein);
- body=mix(body,atlantic,.29*screen_slope*vein);
- body=mix(body,glass,clamp(.13*shallow+.85*path,0.,1.));
- // Read the sand through a thin wash at the water's edge; open water stays opaque.
- float shoal=1.-smoothstep(.06,1.9,crossed_depth);
- body=mix(body,mix(vec3(.29,.48,.46),vec3(.50,.67,.58),swell.a),shoal*.8);
- // Looking into an upright face sees transmitted water, not white sky.
- float reflectivity=fres*smoothstep(-.10,.34,refl.y)*(.18+.82*smoothstep(.15,.80,abs(base.y)));
- vec3 ink=mix(body,sky,reflectivity);
- float sun=max(dot(refl,normalize(SEA_SUN)),0.);
- float flash=smoothstep(.990,.9997,sun)*(.35+.37*fine.r);
- ink=mix(ink,sunlight,clamp(.13*smoothstep(.93,.994,sun)+flash,0.,.94));
- // Sheet-aligned ribs: small entrained filaments are stretched down the rising
- // face, distinct from horizontal capillaries. Scattering breaks up smoothly;
- // the deep face keeps a little structure even below the brightest sun path.
- float wall=smoothstep(.16,.68,screen_slope);
- vec2 down_face=vec2(.109*sea_p.x+.095*(swell.r-.5),.031*sea_p.y+.014*sea_p.z-.018*sea_time);
- vec4 ribbon=texture(capillary,down_face);
- float strings=smoothstep(.24,.75,.22*ribbon.b+.43*ribbon.r+.35*ribbon.a);
- float wisps=smoothstep(.37,.79,.69*strings+.31*swell.a);
- ink=mix(ink,glass,wall*wisps*(.073+.25*crest));
- ink=mix(ink,deep_blue,wall*(1.-strings)*(.11+.12*crest));
- // Irregular open cells on breaking crests; deep faces remain undisturbed.
- float noise=.56*fine.a+.27*swell.b+.17*fine.r;
- float foam=smoothstep(.62,.95,noise+.32*breaking)*smoothstep(.28,.92,breaking);
- float windcap=smoothstep(.40,.74,.38*ribbon.b+.39*fine.a+.23*swell.r+.07*crest);
- foam=max(foam,.74*crest*windcap*(1.-smoothstep(.19,.64,screen_slope)));
+ // The water reads at two scales: a broad clear face and the veins of exact
+ // whitewater where the airborne sheet falls. Both follow physics, not camera UV.
+ vec2 flow=vec2(sea_p.x+.12*sea_p.y,sea_p.z-.73*sea_p.y);
  #ifdef V3_LIP
-  // Longitudinal tick marks on a vertical sheet otherwise stretch into enormous
-  // stripes. Sheet space is continuous through its turn, with the original
-  // world-space sample restored at both seams.
-  float curtain=smoothstep(.03,.24,sheet_u)*(1.-smoothstep(.70,.97,sheet_u));
-  vec4 film=texture(capillary,vec2(.079*sea_p.x+.006*sea_time,1.14*sheet_u-.035*sea_time));
-  float plume=smoothstep(.38,.87,film.b*.4+film.a*.6);
-  ink=mix(ink,glass,curtain*(.12+.30*plume));
-  foam=mix(foam,.18*plume*breaking,curtain);
+   // On the falling limb z and height decrease together. Projecting it on
+   // the sea plane stretches cellular foam into vertical columns. Unroll the
+   // material by distance along the arc instead, including its underside.
+   flow=vec2(sea_p.x+.08*sea_p.z,15.*sheet_u+.17*sea_p.x);
  #endif
- float swash=(1.-smoothstep(.08,.27,crossed_depth)) * smoothstep(.005,.055,crossed_depth);
- foam=max(foam,swash*smoothstep(.15,.80,noise));
+ vec4 fine=texture(capillary,flow*vec2(.068,.102)+sea_time*vec2(.006,-.018));
+ vec3 eddy=texture(lather,flow*vec2(.128,.110)+sea_time*vec2(.008,-.027)).rgb;
+ vec2 slope=(fine.rg-.5)*.11+vec2(eddy.b-.50,eddy.g-.5)*.095;
+ float orientation=base.y/(abs(base.y)+.06);
+ vec3 n=normalize(base+orientation*vec3(slope.x,0.,slope.y));
+ float nv=abs(dot(n,eye));
+ float fres=.032+.85*pow(1.-nv,4.);
+ vec3 refl=reflect(-eye,n);
+ vec3 sky=texture(skydome,.5+.5*refl.xz/(1.+max(0.,refl.y))).rgb;
+ sky=mix(vec3(.13,.33,.41),sky,smoothstep(.03,.52,refl.y));
+ float crest=clamp(crest_break.x,0.,1.), breaking=clamp(crest_break.y,0.,1.);
+ float lightface=smoothstep(-.40,.75,orientation*dot(base,SEA_SUN));
+ float back=clamp(.5-.5*dot(eye,SEA_SUN),0.,1.);
+ float slope_len=length(base.xz);
+ float shoal=1.-smoothstep(.10,2.4,crossed_depth);
+ // Optical gradient in metres: navy trough, bottle-green wall, then jade
+ // transmission through the high face. Do not mix white sky onto its front.
+ float upper=crest*crest*(.74+.26*eddy.g);
+ vec3 body=mix(deep_blue,atlantic,.13+.38*lightface+.26*upper);
+ body=mix(body,glass,upper*(.49+.43*back));
+ body=mix(body,mix(vec3(.14,.43,.42),vec3(.39,.64,.56),eddy.g),shoal*.82);
+ float reflectivity=fres*smoothstep(-.09,.29,refl.y)*(.24+.76*smoothstep(.1,.85,abs(base.y)));
+ vec3 ink=mix(body,sky,reflectivity);
+ vec2 film_uv=vec2(.087*sea_p.x+.11*eddy.b,sea_p.z*.038+sea_p.y*.113-sea_time*.032);
+ #ifdef V3_LIP
+   film_uv.y=sheet_u*1.25-sea_time*.052+.070*eddy.b;
+ #endif
+ vec3 film=texture(lather,film_uv).rgb;
+ float strain=smoothstep(.17,.8,slope_len);
+ // In-water filaments bend with sheet u: no downwards screen-space scratches.
+ ink=mix(ink,glass,strain*(.027+.15*upper)*smoothstep(.39,.69,film.b));
+ #ifdef V3_LIP
+   float crown=smoothstep(.045,.30,sheet_u)*(1.-smoothstep(.67,.97,sheet_u));
+   float transmission=crown*lip_visibility*(.53+.47*back)*(.61+.39*film.b);
+   ink=mix(ink,mix(glass,vec3(.68,.95,.79),film.r*.26),transmission*.48);
+ #endif
+ float sun=max(dot(refl,normalize(SEA_SUN)),0.);
+ float glint=.10*smoothstep(.93,.994,sun)+smoothstep(.991,.9998,sun)*(.28+.55*fine.r);
+ // A low sun shines through the *upper rim* as the viewing angle turns
+ // toward it; the whole wave must not glow a uniform tropical green.
+ float halo=smoothstep(.25,.97,dot(-eye,normalize(SEA_SUN)));
+ float rim=(1.-nv)*(1.-nv)*smoothstep(.19,.89,crest)*halo*(.48+.52*eddy.g);
+ ink=mix(ink,vec3(.78,.89,.67),rim*.46);
+ glint+=rim*rim*.22;
+ ink=mix(ink,sunlight,min(glint,.89));
+ // Advected open-cell foam: at reentry, then spreading seaward/shoalward
+ // behind the fold. Vary width and density. No solid white horizontal outline.
+ float lace=eddy.r*smoothstep(.22,.71,.64*fine.a+.36*film.g);
+ float edge=landing.x+1.25*(eddy.g-.50);
+ float power=clamp(landing.y,0.,1.);
+ float scour=(1.-smoothstep(.06,1.05+1.5*eddy.b,abs(edge)))*power;
+ float wash_zone=smoothstep(-.35,.35,edge)*(1.-smoothstep(.6,5.0,edge))*power;
+ #ifdef V3_LIP
+   // Impact belongs to the lower edge, not the whole curtain standing above it.
+   float touchdown=smoothstep(.70,.97,sheet_u);
+   scour*=touchdown;wash_zone*=touchdown;
+ #endif
+ float windcap=upper*(1.-smoothstep(.17,.67,slope_len))*smoothstep(.35,.76,eddy.g)*(.15+.65*lace);
+ float foam=max(windcap*.82,smoothstep(.22,.82,breaking)*smoothstep(.25,.78,lace)*.63);
+ #ifdef V3_LIP
+   float curl=smoothstep(.05,.4,sheet_u)*(1.-smoothstep(.58,.93,sheet_u));
+   foam*=1.-.78*curl;
+   float crown_shear=smoothstep(.08,.27,sheet_u)*(1.-smoothstep(.44,.67,sheet_u));
+   float patches=smoothstep(.34,.72,.69*eddy.g+.31*fine.a);
+   // A breaking tip entrains air before it lands. Use the actual free edge
+   // of the rolled sheet, not the stationary line of impact on the sea.
+   float free_edge=smoothstep(.70,1.0,UV.y)*(1.-smoothstep(.72,.96,sheet_u));
+   float finger=smoothstep(.26,.72,.56*film.r+.44*eddy.b);
+   float tips=free_edge*lip_visibility*finger;
+   foam=max(foam,max(tips*(.30+.68*film.g),crown_shear*lip_visibility*patches*(.18+.78*lace)));
+ #endif
+ foam=max(foam,scour*(.25+.30*lace+.22*film.g)*smoothstep(.23,.66,eddy.g));
+ foam=max(foam,wash_zone*lace*(.48+.38*film.g));
+ float swash=(1.-smoothstep(.05,.21,crossed_depth))*smoothstep(.001,.05,crossed_depth);
+ foam=max(foam,.63*swash*(.16+.42*lace+.23*fine.b)*smoothstep(.16,.60,eddy.g));
  // Paint only the path the board actually took. A turn leaves its old wake on the
  // previous rail; aborted rides drop disconnected marks instead of bridging across land.
  if(distance(sea_p.xz,focus)<17.){
   vec4 last=vec4(focus,sea_time,wet_speed);
   float best=3.,age=2.,energy=0.;
-  float spread_noise=.14*(swell.r-.5)+.09*(fine.a-.5);
+  float spread_noise=.14*(eddy.b-.5)+.09*(fine.a-.5);
   for(int k=0;k<6;k++){
    vec4 m=wake_marks[k];
    vec2 segment=m.xy-last.xy;
@@ -115,11 +136,26 @@ void fragment(){
   float width=.23+.80*age+spread_noise;
   float lateral=sqrt(best);
   float collar=1.-smoothstep(.07,.17+.28*age,abs(lateral-width));
-  float wash=(1.-smoothstep(.05,max(.11,width),lateral))*(.36+.56*fine.b+.18*swell.r);
+  float wash=(1.-smoothstep(.05,max(.11,width),lateral))*(.36+.56*fine.b+.18*eddy.g);
   float fade=smoothstep(.018,.11,age)*(1.-smoothstep(.36,1.08,age));
-  foam=max(foam,fade*energy*(.46+.54*noise)*max(wash,.74*collar));
+  foam=max(foam,fade*energy*max(wash*(.65+.35*eddy.r),collar*(.35+.60*eddy.r)));
  }
- ink=mix(ink,spray_white,clamp(foam*(.65+.35*lightface),0.,1.));
+ vec3 froth=mix(vec3(.30,.66,.68),spray_white,.38+.45*lightface+.17*eddy.g);
+ ink=mix(ink,froth,clamp(foam*1.12,0.,1.));
  float horizon=smoothstep(74.,460.,length(sea_p.xz-INV_VIEW_MATRIX[3].xz));
  ALBEDO=mix(ink,vec3(.31,.43,.48),.43*horizon);
+ #ifdef V3_LIP
+   // Physically thin at the fold, dense at reentry. Rendering only this local
+   // sheet after solid geometry admits the rider, lit opening and coast; an
+   // opaque height field still blocks anything genuinely behind solid water.
+   float edge_on=1.-nv;
+   float thin=smoothstep(.15,.38,sheet_u)*(1.-smoothstep(.50,.75,sheet_u));
+   float separation=smoothstep(.015,.42,over_bulk)*smoothstep(.035,.53,lip_visibility);
+   // Long paths through the wall absorb instead of showing the island in
+   // sharp focus. A little real transmission is confined to the rolled edge.
+   float transmitted=thin*(1.-edge_on*edge_on)*(.12+.14*back)*(1.-foam);
+   float darkside=(1.-thin)*(.34+.23*edge_on)*(1.-foam)*smoothstep(.07,.38,over_bulk);
+   ALBEDO=mix(ALBEDO,deep_blue,darkside);
+   ALPHA=(.985-transmitted)*separation*(1.-free_edge*smoothstep(.87,1.,UV.y)*(.24+.54*(1.-finger)));
+ #endif
 }

@@ -11,13 +11,19 @@ void vertex(){
  float x=focus.x+(UV.x-.5)*190.;
  float u=UV.y;
  vec3 n;
- vec4 p=v3_lip_with_normal(x,u,sea_time,offset,n);
+ float material_u;
+ vec4 p=v3_lip_with_normal(x,u,sea_time,offset,n,material_u);
+ u=material_u;
  sheet_u=u;
- vec4 bed=v3_ocean(p.xz,sea_time);
+ vec2 impact;
+ vec4 bed=v3_ocean_optics(p.xz,sea_time,impact);
+ landing=impact;
+ // A feather only where physical headroom closes removes coplanar glass rims.
+ over_bulk=p.y-bed.x;
  vec3 foot_n=normalize(vec3(-bed.y,1.,-bed.z));
  float join=max(1.-smoothstep(.0,.13,u),smoothstep(.66,1.,u));
- if(dot(foot_n,n)<0.) n=-n;
- sea_n=mix(n,foot_n,join);
+ // Preserve the rolling normal underneath the overhang; a forced flip makes a seam.
+ sea_n=normalize(mix(n,foot_n*(dot(foot_n,n)<0. ? -1. : 1.),join));
  crossed_depth=20.;
  sea_p=p.xyz;
  crest_break=vec2((.38+.58*(1.-u))*p.w,p.w*(.14+.80*smoothstep(.57,1.,u)));

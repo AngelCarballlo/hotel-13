@@ -13,7 +13,9 @@ void vertex(){
  // positions independent of the detail/wake UVs so neither swims with the camera.
  vec2 xz=focus+uv*(vec2(33.,24.)+vec2(130.,158.)*a2+vec2(690.)*a6*a6);
  xz.y=min(xz.y,18.);
- vec4 w=v3_ocean(xz,sea_time);
+ vec2 impact;
+ vec4 w=v3_ocean_optics(xz,sea_time,impact);
+ landing=impact;
  sea_n=normalize(vec3(-w.y,1.,-w.z));
  sea_p=vec3(xz.x,w.x,xz.y);
  // Only a nearshore optical depth approximation, not a second collision field.
