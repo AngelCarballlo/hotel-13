@@ -46,6 +46,11 @@ jobs:
           test "$(head -c4 .build/web/index.pck)" = GDPC
           printf '{"source_sha":"%s","godot":"%s","renderer":"gl_compatibility","threads":false}\n' "$SOURCE_SHA" "$(godot --version)" > .build/web/build-info.json
           touch .build/web/.nojekyll
+      - name: Cache de dependencias de navegador
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: surf-browser-pip-ubuntu24-playwright1.62-pillow13
       - name: Probar el canvas y el audio por HTTP local en Chromium
         shell: bash
         run: |
@@ -75,6 +80,7 @@ jobs:
           name: mar-de-fondo-web-${{ env.SOURCE_SHA }}
           path: .build/web/
           include-hidden-files: true
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
