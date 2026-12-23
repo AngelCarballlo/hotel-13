@@ -416,8 +416,10 @@ func _step(dt: float, t: float) -> void:
 		# Board-relative: left/right carve, up pumps, down brakes. The camera
 		# can move freely without ever re-aiming a held input.
 		var stick := _stick()
-		var turn := signf(stick.x) * smoothstep(0.04, 1.0, absf(stick.x))
-		intent = heading.rotated(Vector3.UP, -turn * 1.25) * absf(turn)
+		# The gesture already removes touch slop. Set a single progressive
+		# rail angle; weighting its length again squares small corrections.
+		var turn := stick.x
+		intent = heading.rotated(Vector3.UP, -turn * 0.54) if absf(turn) > 0.02 else Vector3.ZERO
 	if state != &"walk": _read_water(t)
 	if _requested_jump > 0.0:
 		if state == &"surf" and _can_launch() and _jump_window > 0.0:
@@ -931,12 +933,29 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	_pump_load = move_toward(_pump_load,0.0,dt*0.8)
 	_speed_trim = move_toward(_speed_trim,0.0,dt*2.0)
+	# Reuse the landing substep's one surface query to spot the receiving
+	# face during descent. Flatten the spin before impact, not in one frame.
+	var steps := 1
+	var spot_landing := 0.0
+	if _intentional_flight and _air_for > 0.10 and velocity.y < 1.0:
+		var gap := position.y - float(_field.sample_height(position.x, position.z, t))
+		var descent := maxf(0.0, -velocity.y)
+		if gap < 0.64 + descent * dt: steps = 3
+		spot_landing = 1.0 - smoothstep(0.10, 0.42, maxf(0.0, gap) / maxf(1.0, descent))
 	if easy_handling:
 		# Free spin in the air; let go and the nose comes back to the travel line.
 		var stick_x := _stick().x
-		var yaw := -signf(stick_x)*smoothstep(0.1,1.0,absf(stick_x))*7.5*dt
+		var yaw := -signf(stick_x)*smoothstep(0.1,1.0,absf(stick_x))*7.5*dt if _intentional_flight else 0.0
 		if is_zero_approx(yaw) and _flat(velocity).length_squared() > 4.0:
-			yaw = heading.signed_angle_to(_flat(velocity).normalized(),Vector3.UP)*(1.0-exp(-5.0*dt))
+			# Holding a rail over a crest is still a carve, not a spin trick.
+			# Stay lined up with the airborne path; allow a modest nose set
+			# for the next face, without applying thrust to the flight.
+			var course := _flat(velocity).normalized()
+			if not _intentional_flight: course = course.rotated(Vector3.UP, -stick_x * 0.33)
+			yaw = heading.signed_angle_to(course,Vector3.UP)*(1.0-exp(-5.0*dt))
+		if spot_landing > 0.0 and _flat(velocity).length_squared() > 4.0:
+			var spot := heading.signed_angle_to(_flat(velocity).normalized(), Vector3.UP)
+			yaw = lerpf(yaw, clampf(spot * 9.0, -7.5, 7.5) * dt, spot_landing)
 		heading = heading.rotated(Vector3.UP,yaw).normalized()
 		lean = lerpf(lean, stick_x, 1.0-exp(-6.0*dt))
 	else: _turn(intent, 3.65, 8.0, dt)
@@ -946,13 +965,6 @@ func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 		var settle := 1.0-exp(-8.0*dt)
 		_pitch_rate = lerpf(_pitch_rate,-3.3*_physical_pitch,settle)
 		_bank_rate = lerpf(_bank_rate,-3.3*_physical_bank,settle)
-	# Only spend extra probe queries approaching the bulk after a deliberate
-	# high aerial. Initial launch and ordinary trim run at their usual step.
-	var steps := 1
-	if _intentional_flight and _air_for>.10 and velocity.y<1.0:
-		var bulk_y:float = _field.sample_height(position.x,position.z,t)
-		if position.y-bulk_y < .64+maxf(0.0,-velocity.y)*dt:
-			steps = 3
 	var sub_dt := dt/steps
 	for i in steps:
 		_air_contact_step(sub_dt,t-dt+sub_dt*(i+1))
@@ -1020,7 +1032,6 @@ func _air_contact_step(dt:float,t:float) -> void:
 		_begin_fall(t, impact, alignment, "landing")
 		return
 	if easy_handling:
-		if travel > 2.0: heading = _flat(tangent).normalized()
 		_physical_pitch *= 0.3
 	last_landing = {"time": t, "position": position, "clean": true, "impact": impact, "alignment": alignment, "quality": clean_angle, "reason": "landing"}
 	landing_compression = clampf(impact / 6.0, 0.25, 1.0)

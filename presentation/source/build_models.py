@@ -151,6 +151,8 @@ def wing_mark(g,rings,trunk,side):
 def build_rider():
     g=Geo()
     torso=[(.0,.805,.024,.056,.073),(.0,.836,.023,.122,.103),(0,.88,.019,.157,.126),(0,.923,.017,.162,.126),(0,.977,.012,.143,.111),(0,1.043,.005,.123,.093),(0,1.103,.001,.128,.097),(0,1.174,-.001,.151,.108),(0,1.224,-.008,.163,.117),(0,1.268,-.006,.169,.123),(0,1.299,-.003,.173,.121),(0,1.334,0,.181,.116),(0,1.371,.002,.197,.106),(0,1.406,.005,.196,.091),(0,1.434,.006,.160,.073),(0,1.451,.007,.103,.057),(0,1.463,.003,.052,.044)]
+    # A swimmer's tapered rib cage and defined deltoids keep their shapes at ride distance.
+    torso=[(x,y,z,rx*(1+.064*sat((y-1.11)/.17)-.055*sat((1.10-y)/.08)),rz*(1+.055*sat((y-1.13)/.16))) for x,y,z,rx,rz in torso]
     def suit_tone(p,n):
         x,y,z=p
         # The wetsuit reads as a single sculpt, with continuous blue-black
@@ -158,10 +160,10 @@ def build_rider():
         v=sat((y-.90)/.50)
         edge=abs(n[0])
         base=mix_hex('1C3B4B','507889',.14+.38*v+.23*edge)
-        hem=1.332-.094*(abs(x)/.2)**1.4+.026*(z/.13)
+        hem=1.257-.063*(abs(x)/.2)**1.4+.026*(z/.13)
         yoke=sat((y-hem)/.049)
         collar=sat((y-1.428)/.034)
-        return mix_hex(mix_hex(base,mix_hex('C4664D','F0936D',.38+.28*edge),yoke), '305362', collar)
+        return mix_hex(mix_hex(base,mix_hex('C85A3F','FFAB78',.40+.40*edge),yoke), '305362', collar)
     trunk=lambda p:seq(p[1],[(.84,'Hips'),(.963,'Hips'),(1.09,'Spine'),(1.185,'Spine'),(1.266,'Chest')])
     def dip(i,t):
         strength=max(0,1-abs(i-11)/4)
@@ -222,7 +224,7 @@ def build_rider():
     for s,k in [('L',-1),('R',1)]:
         arm=lambda p,s=s:seq(p[1],[(.878,'Hand'+s),(.922,'ForeArm'+s),(1.095,'ForeArm'+s),(1.167,'UpperArm'+s),(1.391,'UpperArm'+s),(1.438,'Chest')])
         ar=[(.382,.858,-.023,.031,.026),(.378,.907,-.022,.032,.029),(.363,.952,-.014,.037,.036),(.344,1.028,-.006,.043,.043),(.323,1.093,.006,.046,.045),(.302,1.142,.012,.044,.043),(.282,1.196,.012,.047,.048),(.254,1.261,.008,.055,.057),(.23,1.318,.002,.058,.061),(.205,1.373,.003,.063,.065),(.188,1.411,.004,.061,.061),(.17,1.432,.005,.040,.043)]
-        arms=[(k*x,y,z,rx,rz) for x,y,z,rx,rz in ar]
+        arms=[(k*x,y,z,rx*(1+.10*sat((y-1.16)/.18)),rz*(1+.10*sat((y-1.16)/.18))) for x,y,z,rx,rz in ar]
         def arm_tone(p,n):
             y=p[1]; outer=sat(k*n[0])
             neoprene=mix_hex('254B5D','4B7890',.18+.31*outer+sat((y-1.06))*.6)
@@ -230,7 +232,7 @@ def build_rider():
             cuff=1-sat((abs(y-.915)-.009)/.014)
             shoulder=sat((y-(1.192-.094*outer))/.048)
             return mix_hex(mix_hex(neoprene,coral,shoulder),'6C9C9C',.49*cuff)
-        loft(g,arms,24,arm,lambda *unused:arm_tone)
+        loft(g,arms,20,arm,lambda *unused:arm_tone)
         # Hand with knuckles, coloured wet cuff, separate thumb and tapering digits.
         hand='Hand'+s
         loft(g,[(.402*k,.785,-.035,.030,.025),(.399*k,.806,-.03,.034,.029),(.391*k,.84,-.023,.036,.028),(.384*k,.873,-.024,.029,.024),(.378*k,.898,-.024,.031,.026)],12,hand,'skin')
@@ -253,7 +255,7 @@ def build_rider():
             knee=(1-sat(abs(y-.47)/.14))*sat(-n[2])
             ankle=1-sat((abs(y-.135)-.010)/.016)
             return mix_hex(mix_hex(base,'1C3342',.63*knee),'598487',.62*ankle)
-        loft(g,legs,24,leg,lambda *unused:leg_tone)
+        loft(g,legs,20,leg,lambda *unused:leg_tone)
         foot='Foot'+s
         loft(g,[(.112*k,.001,-.054,.043,.103),(.113*k,.012,-.056,.047,.115),(.112*k,.031,-.052,.049,.121),(.111*k,.048,-.034,.044,.105),(.111*k,.071,.001,.037,.065),(.111*k,.099,.009,.032,.040)],16,foot,'skin')
         # Five tapered toe tips carve out the formerly oval forefoot. The tips
@@ -343,12 +345,12 @@ def build_rider():
         line=[];sizes=[]
         for j in range(17):
             t=j/16; phase=TAU*(strand/3+t*1.62)
-            rad=.017*(1-.63*t)
-            line.append((.014+.040*t+rad*math.cos(phase),1.647-.129*t,
-                .141+.050*math.sin(t*PI*.72)+rad*math.sin(phase)))
+            rad=.020*(1-.63*t)
+            line.append((.014+.040*t+rad*math.cos(phase),1.647-.173*t,
+                .141+.061*math.sin(t*PI*.72)+rad*math.sin(phase)))
             sizes.append((.020-.011*t,.018-.010*t))
         along(g,line,sizes,'Head',tone,7)
-    for y,x,z,rad in [(1.638,.019,.15,.034),(1.528,.053,.182,.014)]:
+    for y,x,z,rad in [(1.638,.019,.15,.034),(1.485,.053,.193,.014)]:
         along(g,[(x,y+.004,z),(x+.002,y-.005,z+.002)],[rad,rad],'Head','clay',10)
     # Ear helix and upper lip shadow complete the profile in the tube camera.
     for k in (-1,1):
