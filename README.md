@@ -2,12 +2,18 @@
 
 Simulador de surf 3D de Gherkin Games. Sandbox de surf en Godot 4.8: sin puntuación, cronómetro ni objetivos obligatorios. Empieza caminando en la arena, entra en el agua y rema para coger las olas a tu ritmo.
 
-Arrastra hacia el mar con un dedo o el ratón. Gira en diagonal para coger la ola. Al subir a la tabla aparece un círculo bajo el dedo mientras pulsas.
+Arrastra hacia el mar con un dedo o el ratón (o usa WASD, flechas o el mando) para caminar y remar. La tabla coge las olas sola en cuanto hay profundidad y velocidad.
 
-- **Gira** con movimientos cortos para afinar la línea o lleva el dedo al borde para cerrar el giro. El centro te sigue en los arrastres largos. Suelta para dejar correr la tabla.
-- **Frena** apuntando en sentido contrario a tu avance. Para volver sobre la ola, traza un arco en diagonal.
-- **Salta** sin levantar el dedo entre maniobras. Vuelve al centro, espera a que el surfista se agache, apunta y suelta. También puedes empezar con una pulsación quieta. Vuelve al centro para cancelar el salto.
-- **Impúlsate** soltando desde la postura agachada sin apuntar, aprovechando la pendiente de la ola.
+Sobre la tabla los controles son **relativos a la tabla**, no a la cámara:
+
+- **Gira** llevando el dedo a izquierda o derecha. Suelta para seguir en línea.
+- **Bombea** hacia arriba para ganar velocidad; **frena** hacia abajo.
+- **Salta** con un toque corto, con un segundo dedo, con el botón derecho o con Espacio (mantenlo para saltar más).
+- **En el aire** gira a izquierda o derecha. Al soltar, la tabla vuelve a la línea de avance para caer limpia.
+
+Solo te tira un labio que te caiga encima o un aterrizaje brutal. Hay olas con cresta en todo el mar: picos repartidos a lo largo de la costa y series hasta unos 400 m mar adentro. El tubo con labio que cae sigue estando en el arrecife.
+
+La simulación estricta anterior (caídas por canto y clavada, olas solo en el arrecife) sigue disponible con `godot --path . -- --free-surf`.
 
 Pulsa pausa arriba a la derecha para ajustar el sonido o volver a la playa.
 

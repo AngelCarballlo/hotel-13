@@ -35,7 +35,7 @@ const CoastalState = preload("res://water/v2/coastal_state.gd")
 var _source: RefCounted
 ## Denser far field so open-sea crests are drawn, not just simulated.
 var whole_sea := false
-const OPEN_ROW := 5.0
+const OPEN_ROW := 8.0
 const OPEN_FAR := -430.0
 var _parts: Array[Section] = []
 var _array_mesh: ArrayMesh
@@ -70,7 +70,7 @@ func configure(source: RefCounted, surface: ShaderMaterial, shore: ShaderMateria
 	# directly from 16.5 m to 42 m undersampled the curved outgoing shoulder.
 	var ring := PackedFloat64Array([.0,1.,2.,3.2,4.7,6.6,8.7,10.8,12.7,14.7,17.,20.5,30.5,60.,260.,1320.])
 	if whole_sea:
-		ring = PackedFloat64Array([.0,1.,2.,3.2,4.7,6.6,8.7,10.8,12.7,14.7,17.,20.5,25.,30.5,38.,47.,58.,71.,87.,106.,130.,170.,260.,1320.])
+		ring = PackedFloat64Array([.0,1.,2.,3.2,4.7,6.6,8.7,10.8,12.7,14.7,17.,20.5,30.5,44.,62.,86.,125.,260.,1320.])
 	_xs.clear()
 	for i in range(ring.size()-1,0,-1): _xs.append(-ring[i])
 	_xs.append_array(ring)
