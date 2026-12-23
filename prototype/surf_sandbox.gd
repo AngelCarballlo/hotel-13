@@ -1,0 +1,77 @@
+extends Node3D
+## Standalone vertical slice, launched via surf_sandbox.tscn; does not spawn the V2 solver.
+const FIELD = preload("res://water/v3/wave_field.gd")
+const SEA = preload("res://water/analytic/sea_view.gd")
+const BED = preload("res://water/v2/coast_bed.gd")
+const COAST = preload("res://coast/coast.gd")
+const RIDER = preload("res://prototype/analytic_surf_controller.gd")
+const VISUAL = preload("res://presentation/surfer_visual.gd")
+const CAMERA = preload("res://prototype/reef_chase.gd")
+const SOUND = preload("res://coast/surf_audio.gd")
+const MENU = preload("res://ui/pause_menu.gd")
+var field = FIELD.new()
+var coast = COAST.new()
+var rider = RIDER.new()
+var surfer = VISUAL.new()
+var chase = CAMERA.new()
+var sea = SEA.new()
+var sound = SOUND.new()
+var pause_menu = MENU.new()
+var sim_time := 0.0
+
+func _ready() -> void:
+	if OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args():
+		Engine.physics_ticks_per_second = 30
+		Engine.max_physics_steps_per_frame = 2
+	coast.linea = true
+	coast.set_bed_sampler(BED.height)
+	rider.set_wave_field(field)
+	rider.set_ground_height(coast.sample_ground)
+	rider.easy_handling = true
+	rider.position = Vector3(0, BED.height(0, 20.5), 20.5)
+	for node in [coast, sea, rider, chase, sound, pause_menu]: add_child(node)
+	rider.add_child(surfer)
+	surfer.set_arcade_pose(true)
+	chase.probe_open_swells = true
+	chase.set_arcade_framing(true)
+	chase.current = true
+	chase.reset_chase(rider.position, Vector3.FORWARD, &"walk")
+	chase.set_surface_height(func(at:Vector2)->float: return maxf(BED.height(at.x,at.y),field.sample_height(at.x,at.y,sim_time)))
+	chase.set_shell_probe(func(p:Vector3,radius:float,lead:float)->bool: return field.shell_contact(p,sim_time+lead,radius))
+	rider.water_entry.connect(sound.board_entry)
+	pause_menu.zoom_changed.connect(chase.set_zoom_factor)
+	chase.set_zoom_factor(pause_menu.zoom_factor)
+	pause_menu.board_selected.connect(rider.set_board_profile)
+	rider.set_board_profile(pause_menu.board)
+	pause_menu.muted_toggled.connect(sound.set_muted)
+	pause_menu.paused_toggled.connect(func(paused:bool)->void: rider.set_controls_enabled(not paused))
+	pause_menu.restart_requested.connect(func()->void:
+		get_tree().paused = false
+		get_tree().reload_current_scene())
+	step_simulation(0.0)
+
+func _physics_process(dt:float)->void: step_simulation(dt)
+
+func step_simulation(dt:float)->void:
+	sim_time += dt
+	var forward:Vector3 = chase.steering_heading()
+	forward.y = 0.
+	rider.set_camera_heading(forward.normalized())
+	if dt > 0.: rider.advance(dt, sim_time)
+	var p:Vector3 = rider.position
+	var v:Vector3 = rider.velocity
+	sea.advance(sim_time, p, v, rider.state == &"surf" and rider.physical_wetted_fraction > .01)
+	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress,rider.deck_submergence,rider.physical_planing,rider.slow_surf_time)
+	surfer.apply_pose(dt,rider.state,v,maxf(rider.charge,rider.lip_crouch),rider.surface_normal,rider.lean)
+	chase.set_wave_context(rider.tube_amount,rider.surface_normal)
+	chase.set_rider_anchor(surfer.camera_anchor_world())
+	chase.advance(dt,p,v,rider.state,rider.heading)
+	coast.track_rider(p,v,rider.state)
+	coast.apply_time(sim_time)
+	pause_menu.first_ride.observe(dt,rider.state,rider.jump_armed)
+	sound.set_motion_context(p,rider.lean,rider.charge)
+	sound.advance(dt,rider.state,v.length(),rider.tube_amount)
+
+func _input(e:InputEvent)->void:
+	if (e is InputEventScreenTouch or e is InputEventMouseButton or e is InputEventKey) and e.pressed:
+		sound.start()

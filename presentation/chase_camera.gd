@@ -14,6 +14,7 @@ var _last_target := Vector3.ZERO
 var _focus_speed := Vector3.ZERO
 var _focus := Vector3.ZERO
 var _tube := 0.0
+var probe_open_swells := false
 var _set_size := 0.0
 var _set_goal := 0.0
 var _set_probe_in := 0.0
@@ -150,7 +151,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var pivot: Vector3 = _body if _has_body else target_position+Vector3.UP*.88
 	var carried_eye := global_position + (pivot - _last_pivot)
 	_last_pivot = pivot
-	var track_shell := (not _arcade_framing or _tube > .02 or _avoid_mix > .02 or _avoid_hold > 0.0) and _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
+	var track_shell := (probe_open_swells or not _arcade_framing or _tube > .02 or _avoid_mix > .02 or _avoid_hold > 0.0) and _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
 	var side_eye := p
 	if track_shell:
 		# A lip can start *at* the rider. Retracting alone would produce a first-person cut.
