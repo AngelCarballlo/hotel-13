@@ -18,8 +18,8 @@ const ABSORPTION := Vector3(.55, .21, .115)
 static func create(kind: StringName, linea := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = LINEA[kind] if linea else SHADERS[kind]
+	mat.set_shader_parameter("grain_atlas",load(GRAIN))
 	if not linea:
-		mat.set_shader_parameter("grain_atlas", load(GRAIN))
 		mat.set_shader_parameter("coast_sky", load(SKY))
 	mat.set_shader_parameter("vertex_hydro", true)
 	mat.set_shader_parameter("fresnel_ior", IOR)

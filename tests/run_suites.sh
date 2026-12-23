@@ -23,7 +23,7 @@ suite() {
   case "$test" in
     tests/hydro_trace_v2.gd) run 120 "$test" -- 32f20ebac3fce6acdafb5a808bac534b041d3eb0df874d72bdad8ae00e586e72 >"$log" || rc=1 ;;
     tests/sandbox_play.gd) { run 180 "$test" && run 180 "$test" -- --compact; } >"$log" || rc=1 ;;
-    tests/camera_arcade_framing.gd|tests/surf_contact_audio.gd|tests/adaptive_scale.gd|tests/qa_pause.gd|tests/pause_board_resolution.gd) run 120 "$test" >"$log" || rc=1 ;;
+    tests/spray_v2_contract.gd|tests/surf_breaking_contact.gd|tests/water_v2_render_row.gd|tests/camera_arcade_framing.gd|tests/surf_contact_audio.gd|tests/adaptive_scale.gd|tests/qa_pause.gd|tests/pause_board_resolution.gd) run 120 "$test" >"$log" || rc=1 ;;
     tests/surf_calm_reversal.gd|tests/surf_flat_cruise.gd|tests/swell_train.gd|tests/giant_cuff.gd|tests/camera_large_set.gd|tests/surf_giant_face_entry.gd|tests/surf_local_remount.gd|tests/plunging_impact_scale.gd|tests/rider_golden_trace.gd) run 120 "$test" >"$log" || rc=1 ;;
     tests/swell_train_live.gd|tests/water_train_mesh_fit.gd) { run 180 "$test" -- --free-surf && run 180 "$test" -- --compact --free-surf; } >"$log" || rc=1 ;;
     tests/surf_jump_landing.gd) { run 120 "$test" && run 120 "$test" -- compact; } >"$log" || rc=1 ;;

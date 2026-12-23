@@ -29,6 +29,7 @@ func _run() -> void:
 		quiet_and_pause()
 		break_power_and_runoff()
 		wake_distance_and_cleanup()
+		partial_wet_rail()
 		hard_budget_and_replay()
 		surface_probe_budget()
 		local_packet_budget()
@@ -142,6 +143,25 @@ func wake_distance_and_cleanup() -> void:
 		"a discontinuity not annotated by the caller still cannot draw a wake across the level")
 	for fx in [sixty, thirty, drifting, parked]:
 		fx.free()
+
+func partial_wet_rail() -> void:
+	var fx=made.new()
+	fx.linea=true
+	root.add_child(fx)
+	fx.configure_water(flat,func(_x:float,_z:float)->Vector3:return Vector3.ZERO)
+	var worst:=0.
+	# Falling spray and a fast, partly wetted rail share the fixed pool.
+	for i in 145:
+		var at:=Vector3(i/30.*10.,.05,-20.)
+		fx.step(1./30.,at,Vector3.RIGHT*10.,1. if i<100 else .18,0)
+		if i<112: continue
+		var gap:=INF
+		for fleck in fx.inspect(true).particles:
+			if fleck.kind==WAKE and fleck.alpha>.15:
+				gap=minf(gap,at.distance_to(fleck.position))
+		worst=maxf(worst,gap)
+	check(worst<2.8,"the visible wake starts within one board length of the tail during partial planing")
+	fx.free()
 
 func hard_budget_and_replay() -> void:
 	var a = create_fx()

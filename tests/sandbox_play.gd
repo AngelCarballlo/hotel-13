@@ -51,7 +51,10 @@ func run() -> void:
 	var start: float = world.sim_time
 	var origin := root.get_visible_rect().size * 0.55
 	var target := origin + Vector2.UP * 160.0
+	var spawn: Vector3 = rider.position
+	var max_spawn_depth := 0.0
 	var entered := false
+	var met_face := false
 	var accepted := true
 	for frame in range(ceili(65.0/dt)):
 		if frame == 0:
@@ -59,12 +62,23 @@ func run() -> void:
 			drag(target)
 		if not entered and rider.state == &"swim":
 			entered = true
-			touch(target,false)
+		if not met_face and entered and rider.state == &"surf" and world.sim_time-start <= 7.0:
+			var sea = world.water_v2.coastal
+			var p:Vector3 = rider.position
+			var crest:float = sea.plunge.local_crest(p.x,p.z,world.sim_time).x
+			if absf(crest-p.z)<9.0 and sea.surface_at(p.x,crest)-sea.surface_at(p.x,crest+17.0)>7.0 and sea.surface_at(p.x,p.z)>2.0:
+				met_face = true
+				touch(target,false)
+		if frame == ceili(7.0/dt) and not met_face: touch(target,false)
 		if not world.step_simulation(dt,true):
 			accepted = false
 			break
+		if frame % Engine.physics_ticks_per_second == 0:
+			max_spawn_depth = maxf(max_spawn_depth,world.water_v2.coastal.face_at(spawn.x,spawn.z).z)
 		if frame % 120 == 0: await process_frame
 	check(entered, "walking into the sea transitions to paddling")
+	check(met_face, "one held touch from the dry beach reaches a normal-set face in seven seconds")
+	check(max_spawn_depth < 0.01, "the unattended spawn remains dry as normal and giant sets pass")
 	check(accepted and world.sim_time-start >= 64.9, "session continues past 60 seconds")
 	check(rider.begin_pointer(5,origin,root.get_visible_rect().size), "controls still accept input after former time limit")
 	rider.cancel_input()

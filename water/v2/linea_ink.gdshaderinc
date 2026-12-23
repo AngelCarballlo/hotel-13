@@ -1,112 +1,88 @@
-// Surf-poster daylight using the actual surface normal, water depth, open lip
-// and the transported impact footprint. World-sized strokes; no color reduction,
-// camera buffer, animated hash, fine normal noise or fake wave geometry.
-uniform vec4 abyss : source_color=vec4(.055,.218,.36,1.);
-uniform vec4 blue : source_color=vec4(.078,.391,.53,1.);
-uniform vec4 jade : source_color=vec4(.13,.617,.665,1.);
-uniform vec4 mint : source_color=vec4(.395,.777,.726,1.);
-uniform vec4 mist : source_color=vec4(.64,.803,.775,1.);
-uniform vec4 spume : source_color=vec4(.928,.955,.843,1.);
-uniform vec4 honey : source_color=vec4(.995,.885,.650,1.);
-uniform float whitecaps=0.;
+// Surface, shoal and plunging lip share one wind field and light palette.
 void fragment() {
-	vec3 v=normalize(INV_VIEW_MATRIX[3].xyz-world_p);
-	vec3 n=normalize(face_normal);
-	float depth=max(0.,hydro_length);
-	float roof=roof_contact;
-	float aeration=breaker_data.r;
-	float free_lip=0.;
-	float tip=0.;
-#ifdef V2_LIP
-	free_lip=sheet_contact?sea_detached_film(sheet_distances.x,hydro_length,beach_flow):1.;
-	depth=mix(max(0.,sheet_distances.y),3.0,free_lip);
-	roof=free_lip*(1.-breaker_data.a);
-	tip=smoothstep(.74,.97,breaker_data.b)*free_lip*smoothstep(.018,.28,aeration);
-#else
+	float depth=water_light.x;
+	float free_lip=water_light.y;
+	float roof=water_light.z;
+#ifndef V2_LIP
 	if(hydro_length>=0. && depth<.008){discard;}
 #endif
+	vec3 view=normalize(INV_VIEW_MATRIX[3].xyz-world_p);
+	vec3 n=normalize(face_normal);
 	vec2 p=world_p.xz+world_p.y*vec2(.17,-.53);
-	// Broad oblique ripples follow the water. Subpixel ripples vanish at distance.
-	float stroke=sin(.83*p.x+2.10*p.y-ocean_time*1.03+.70*sin(.22*p.x+.51*p.y-ocean_time*.31));
-	float crosswave=sin(-.42*p.x+.94*p.y+ocean_time*.69);
-	float near_ripple=1.-smoothstep(.17,.8,length(fwidth(p)));
-	vec3 bend=vec3(.032*crosswave,0.,.057*stroke)*near_ripple;
-	vec3 normal=normalize(n+bend);
-	vec3 sun=normalize(vec3(-.257,.285,-.953));
-	float light=dot(normal,sun)*.5+.5;
-	float steep=1.-clamp(normal.y,0.,1.);
-	float eye=abs(dot(v,normal));
-	// Navy pool, jade shoulder, a luminous thin lip rather than a solid flat wall.
-	vec3 ink=mix(abyss.rgb,blue.rgb,.36+.58*light);
-	ink=mix(ink,jade.rgb,smoothstep(.43,.88,light)*.6+.12*(1.-roof));
-	ink=mix(ink,mint.rgb,(1.-smoothstep(.2,4.2,depth))*.65);
-	ink=mix(ink,jade.rgb,.55*free_lip*(1.-roof));
-	ink=mix(ink,mint.rgb,(.22+.42*light)*free_lip*(1.-roof)*smoothstep(.12,.89,breaker_data.b));
-	ink=mix(ink,abyss.rgb,.57*roof);
-	// Long reflections graduate toward the horizon; no speckling or screen dithering.
-	float horizon=1.-smoothstep(.025,.43,eye);
-	vec3 refl=reflect(-v,normal);
-	ink=mix(ink,mist.rgb,horizon*(.38+.10*light)*(1.-.7*roof));
-	float sunlit=dot(refl,sun);
-	float glow=smoothstep(.978,.999,sunlit)*(.66+.34*near_ripple)*(1.-.72*free_lip);
-	ink=mix(ink,honey.rgb,glow*(.36+.32*smoothstep(.24,.76,stroke))*(1.-roof));
-	// A big, diffuse subsurface ribbon gives the face depth, not contour lines.
-	// Curving, broken sky streaks on the moving face: a long taper, not a row
-	// of equally spaced stripes. Outside the cuff they flatten with the swell.
-	float swept=p.y*1.35+p.x*.19+world_p.y*.45-ocean_time*.53;
-	float packet=sin(.44*p.x+.19*p.y+sin(.22*p.x-.36*p.y)+ocean_time*.22);
-	float folded=sin(swept+.89*sin(p.x*.31+.16*p.y)+.79*packet);
-	float taper=.10+.24*smoothstep(-.64,.72,packet);
-	float broken=smoothstep(-.5,.57,packet)*smoothstep(-.7,.50,sin(p.x*.51+p.y*.27+ocean_time*.19));
-	float streak=(1.-smoothstep(taper*.20,taper+.10,abs(folded)))*broken;
-	float broad=(.5+.5*crosswave)*(.5+.5*stroke);
-	float lit_cuff=clamp(.38+.55*steep+.07*horizon,0.,1.);
-	ink=mix(ink,jade.rgb,.19*broad*near_ripple);
-	ink=mix(ink,mint.rgb,lit_cuff*(.12*broad+.63*streak)*near_ripple*(1.-.52*roof)*(1.-.62*free_lip));
-	float ribbon=smoothstep(.10,.64,steep)*(1.-smoothstep(.65,.94,steep));
-	ink=mix(ink,mint.rgb,ribbon*(.08+.07*crosswave)*(1.-.62*roof));
-	vec2 where=(world_p.xz+vec2(32.,38.))/vec2(64.,40.);
-	vec2 edge=min(where,1.-where)*vec2(textureSize(impact_foam,0));
-	float impact=texture(impact_foam,where).r*clamp(min(edge.x,edge.y),0.,1.);
-	float shore=smoothstep(.012,.047,depth)*(1.-smoothstep(.067,.20,depth));
-	float shore_surge=smoothstep(.24,1.65,abs(beach_flow));
-	float breaking=max(smoothstep(.012,.42,impact),smoothstep(.015,.39,aeration)*(1.-.78*roof));
-	#ifdef V2_LIP
-	// Entrainment travels along the curling lip. Keep the falling curtain
-	// translucent in colour: broad white bands flatten the entire aperture.
-	float fold=breaker_data.b;
-	float wisps=.50+.24*sin(.37*world_p.x-.16*world_p.z+ocean_time*.48)
-		+.16*sin(.77*world_p.x+.13*world_p.y-ocean_time*.29)+.10*crosswave;
-	// Light crosses a short path at the free edge and a longer path through
-	// the heavy fold. Use real sheet thickness and viewing angle, not a stripe.
-	float path_m=max(0.,hydro_length)/max(.25,eye);
-	float transmitted=exp(-1.6*path_m);
-	float skylight=clamp(.53+.47*normal.y,0.,1.);
-	vec3 deep_fold=mix(abyss.rgb,blue.rgb,.17+.43*skylight);
-	vec3 edge_light=mix(jade.rgb,mist.rgb,.12+.48*skylight);
-	vec3 lit_sheet=mix(deep_fold,edge_light,transmitted);
-	ink=mix(ink,lit_sheet,free_lip*(.55+.28*smoothstep(.15,.83,fold)));
-	float fine_edge=smoothstep(.86+.055*wisps,1.,fold);
-	float film=smoothstep(.03,.63,aeration)*free_lip;
-	float mist_edge=film*(.06+.55*fine_edge)*(.57+.43*wisps);
-	ink=mix(ink,mix(jade.rgb,mist.rgb,.43+.28*light),mist_edge);
-	float knot=smoothstep(.49,.84,wisps)*smoothstep(.96,1.,fold);
-	ink=mix(ink,spume.rgb,film*(.06*fine_edge+.36*knot));
-#else
-	float fillet=clamp(breaking*.83+tip*.60+shore*(.59+.34*shore_surge),0.,1.);
-	// Broken whitewater riding the top of every standing crest.
-	float ragged=.5+.3*sin(.71*world_p.x+.23*world_p.z+ocean_time*.9)+.2*sin(.29*world_p.x-ocean_time*.6);
-	float high=world_p.y+(ragged-.5)*1.4;
-	float cap=whitecaps*smoothstep(3.3,4.4,high)*(1.-smoothstep(.07,.22,steep))
-		*smoothstep(.45,.85,ragged)*(1.-smoothstep(70.,190.,length(INV_VIEW_MATRIX[3].xyz-world_p)));
-	fillet=clamp(fillet+cap*.72,0.,1.);
-	float cut=.05*stroke+.055*crosswave;
-	ink=mix(ink,mist.rgb,smoothstep(.15,.55,fillet+cut)*.83);
-	ink=mix(ink,spume.rgb,smoothstep(.46,.79,fillet+cut));
+	// The existing tile contains directional slopes, transported foam and air
+	// pockets. A single filtered lookup supplies all of them at the right LOD.
+	float drift=sin(dot(p,vec2(.11,.14))+ocean_time*.24);
+	vec2 atlas_uv=(p+vec2(.65*drift+.24*ocean_time,.34*drift-.15*ocean_time))*vec2(.092,.074);
+#ifdef V2_LIP
+	// Unfold the vertical jet into its own flowing coordinates. Do not
+	// project a whole vertical face onto one horizontal texel.
+	atlas_uv=vec2(.102*world_p.x+.014*world_p.z,.044*world_p.y-.039*world_p.z)+vec2(.035*drift,-.019*ocean_time);
+#endif
+	vec4 sea=texture(grain_atlas,atlas_uv);
+	vec2 grad=2.*sea.rg-1.;
+	float detail=1.-smoothstep(.25,1.35,length(fwidth(p)));
+	vec3 normal=normalize(n+detail*vec3(.17*grad.x,0.,.20*grad.y));
+	vec3 ink=body_ink.rgb;
+	float sun_dot=dot(reflect(-view,normal),LINEA_SUN);
+	float sky=1.-smoothstep(.04,.64,abs(dot(view,normal)));
+	ink=mix(ink,mist.rgb,.39*sky*(1.-.77*roof));
+	float glint=smoothstep(.981,.999,sun_dot)*(.22+.39*sea.r*detail);
+	ink=mix(ink,honey.rgb,(.105*smoothstep(.95,.996,sun_dot)+glint)*(1.-.82*roof));
+	// Intermittent high-value threads travel THROUGH the thinning curtain.
+	// Keep them after sheet extinction and below foam: a wet, fibrous wall
+	// instead of a uniform navy roof. The lower face remains much darker.
+	float fibres=clamp(.65*sea.r+.35*sea.a,0.,1.);
+	float eddy=clamp(.44+.25*grad.y+.18*grad.x+.13*drift,0.,1.);
+	float veil=smoothstep(.48,.83,fibres)*smoothstep(.20,.78,sea.a);
+	ink=mix(ink,mint.rgb,detail*(.19*smoothstep(.53,.87,eddy)+(.10+.58*veil)*body_ink.a));
+
+	// Both meshes sample the same deposited impact and shoal colours. No
+	// painted seam at touchdown. Foam winds around openings rather than erasing
+	// the underlying gradient with one solid white strip.
+	vec2 uv=(world_p.xz+vec2(32.,38.))/vec2(64.,40.);
+	vec2 edge=min(uv,1.-uv)*vec2(textureSize(impact_foam,0));
+	float inside=clamp(min(edge.x,edge.y),0.,1.);
+	float impact=0.;
+	if (inside>0.) {impact=texture(impact_foam,uv).r*inside;}
+	float surge=smoothstep(.24,1.65,abs(beach_flow));
+	float strand=depth+(.035*drift+.025*grad.y)*detail;
+	float lace=smoothstep(.008,.045,depth)*(1.-smoothstep(.048,.22,strand));
+	float foam=max(smoothstep(.015,.40,impact),smoothstep(.014,.40,breaker_data.r)*(1.-.78*roof));
+	float ragged=.39*sea.a+.32*sea.r+.29*(.5+.5*drift);
+	float cap=water_light.w*smoothstep(.29,.76,ragged);
+	foam=clamp(.83*foam+lace*(.57+.32*surge)+.79*cap+.29*body_ink.a*veil*whitecaps,0.,1.);
+#ifdef V2_LIP
+	// Bubbles entrained by the breaker become wispy bright edges, not a
+	// single opaque white strip. They taper and merge on touchdown.
+	float edge_air=smoothstep(.64,.99,breaker_data.b)*smoothstep(.014,.42,breaker_data.r);
+	float tattered=clamp(.18+.86*sea.b+.26*sea.a,0.,1.);
+	foam=mix(foam,edge_air*tattered,free_lip);
+#endif
+	float openings=(.58*eddy+.42*sea.b-.46)*detail;
+	ink=mix(ink,mist.rgb,.81*smoothstep(.10,.51,foam+.23*openings));
+	ink=mix(ink,spume.rgb,smoothstep(.46,.79,foam+.45*openings));
+#ifndef V2_LIP
+	// Only the water touching a wetted board receives these marks. A steep
+	// passing face or distant tube can't acquire the board's silhouette.
+	if (abs(hull_point.y)<.29 && hull_point.z> -1.17 && hull_point.z < 2.85 && abs(hull_point.x)<.93) {
+		vec2 ellipse=hull_point.xz*vec2(2.42,.89);
+		float r2=dot(ellipse,ellipse);
+		float contact=1.-smoothstep(.055,.22,abs(hull_point.y));
+		ink=mix(ink,abyss.rgb,.57*contact*(1.-smoothstep(.43,1.08,r2)));
+		// Show water separating at the rails until the shed foam takes over.
+		// This is limited to the tail's immediate, still-wet surface, not a
+		// long V glued to the board that swings sideways when the player turns.
+		float aft=hull_point.z;
+		float beam=.22+.20*max(0.,aft);
+		float edge_lace=abs(abs(hull_point.x)-beam);
+		float rail=(1.-smoothstep(.018,.075+.10*max(0.,aft),edge_lace))
+			*smoothstep(-.43,.57,aft)*(1.-smoothstep(.95,2.85,aft));
+		ink=mix(ink,spume.rgb,rail*rail_wash*(.53+.47*sea.b)*(1.-smoothstep(.10,.29,abs(hull_point.y))));
+	}
 #endif
 	ALBEDO=ink;
 #ifdef V2_SHOAL
 	float w=mapped_hydro?smoothstep(-6.,-2.5,world_p.z):1.;
-	ALPHA=mix(1.,mix(.19,1.,max(smoothstep(.012,.76,depth),smoothstep(.26,.7,fillet))),w);
+	ALPHA=mix(1.,mix(.19,1.,max(smoothstep(.012,.76,depth),smoothstep(.26,.7,foam))),w);
 #endif
 }

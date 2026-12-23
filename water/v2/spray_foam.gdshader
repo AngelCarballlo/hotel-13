@@ -36,6 +36,14 @@ void fragment() {
 		float gap=smoothstep(.10,.30,abs(arc+.13*y-.19*sin(3.*y)));
 		float tail=1.-smoothstep(.42,.93,p.y);
 		float mark=skin*mix(.45,1.,gap)*tail;
+		if(foam_data.b>.5) {
+			// A bright turbulent core with tapering holes, not isolated dashes.
+			float winding=p.x+.27*y*y+(foam_data.g-.5)*.24;
+			float fade=1.-smoothstep(.47,1.,abs(p.y));
+			float lobe=(1.-smoothstep(.27,.96,abs(winding)))*fade;
+			float holes=smoothstep(.04,.31,abs(winding-.23*sin(4.6*y+6.28*foam_data.g)));
+			mark=lobe*(.42+.58*holes);
+		}
 		ALBEDO=mix(vec3(.44,.77,.76),vec3(.92,.97,.86),smoothstep(.12,.75,mark));
 		ALPHA=foam_data.r*clamp(mark*1.25,0.,.85);
 	} else {
