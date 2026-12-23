@@ -114,9 +114,14 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var compression := clampf(.24*smoothstep(2,9,speed) + .64*tuck + .10*descent + .05*absf(_turn)
 		+ .48*_landing + .27*_landing_follow + .80*_charge, 0, 1.18)
 	# A grounded weight shift and slightly asymmetrical stance, not a held A-pose.
-	var carve := smoothstep(2.0,9.0,speed)*(1.0-_air)*surf if _arcade_pose else 0.0
-	var body_roll := -(.21+.11*carve)*_turn + .12*clampf(surface_normal.x,-.75,.75)
-	var world_up_local := (global_basis.orthonormalized().transposed()*Vector3.UP).normalized()
+	var carve := smoothstep(1.0,7.0,speed)*(1.0-_air)*surf
+	var local_frame := global_basis.orthonormalized().transposed()
+	var local_flow := local_frame*velocity
+	# Look down the actual line before the shoulders follow; do not spin the head on a skid.
+	var look := clampf(atan2(-local_flow.x,maxf(-local_flow.z,1.0)),-.62,.62)*carve
+	var rail_load := _turn*carve
+	var body_roll := -.19*_turn-.21*rail_load+.10*clampf((local_frame*surface_normal).x,-.75,.75)
+	var world_up_local := (local_frame*Vector3.UP).normalized()
 	var slope := acos(clampf(world_up_local.y,-1.0,1.0))
 	# Keep the torso in the hollow while the rail follows a steep face. The soles still bind to the deck.
 	var rail_stance := surf * (1.0-_air) * (1.0-_wipe)
@@ -127,9 +132,13 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var balance := smoothstep(.08,.72,slope)*rail_stance
 	var righting := Quaternion(Vector3.UP,world_up_local) if world_up_local.y > -.93 else Quaternion.IDENTITY
 	var righting_hips := Quaternion.IDENTITY.slerp(righting,.60*balance)
-	compression += .22*balance
-	var hips := Vector3(.045*_turn, .803 - .283*compression + .008*sin(_breath), .008+.030*compression)
-	hips = righting_hips*hips.lerp(Vector3(.015,.44,-.055),settle)
+	compression += .55*balance+.24*carve+.23*absf(rail_load)
+	var hips := Vector3(.032+.116*rail_load, .804-.269*compression+.007*sin(_breath), -.067*carve+.055*compression)
+	hips = hips.lerp(Vector3(.015,.44,-.055),settle)
+	# Correct balance about the belt, not the board origin: rotating a long
+	# vertical lever flung the pelvis across the deck and straightened the outside leg.
+	var pivot := Vector3.UP*hips.y*.72
+	hips = pivot+righting_hips*(hips-pivot)
 	var hips_walk := Vector3(.024*cos(_phase)*step, .865+.023*absf(cos(_phase))*step, .012)
 	hips = hips.lerp(hips_walk,_walk)
 	hips = hips.lerp(Vector3(.010*cos(_phase),.192+.008*cos(_phase*2),.12),_prone)
@@ -140,9 +149,9 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	hips = hips.lerp(Vector3(.11+.58*spill,.77-.89*spill,.23*spill),_wipe)
 	_skeleton.set_bone_pose_position(_bones.Hips,hips)
 
-	var hiprot := _rot(-.12-.15*compression,-1.27,body_roll*.68)
-	var chestrot := _rot(-.20-.38*compression,-.85-.13*_turn,body_roll)
-	var headrot := _rot(-.06+.10*compression,-.22-.26*_turn,body_roll*.34)
+	var hiprot := _rot(-.10-.12*compression,-1.18+.14*rail_load,body_roll*.52)
+	var chestrot := _rot(-.30-.36*compression,-.69+.38*look-.20*rail_load,body_roll)
+	var headrot := _rot(-.075+.13*compression,-.19+.78*look-.37*rail_load,body_roll*.26)
 	chestrot = chestrot.slerp(_rot(.055,-.78,body_roll),ascent*.80)
 	chestrot = chestrot.slerp(_rot(-.58,-.77,body_roll),tuck*.58+descent*.33)
 	headrot = headrot.slerp(_rot(-.17,-.28,body_roll*.25),descent*.75+_landing_follow*.20)
@@ -197,7 +206,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var old_knee := Vector3(.78,0,-.17+sg*.21)
 		# Lead knee follows the nose; rear knee opens towards the tail. Turning
 		# the legs in exactly one plane made both shins read as one at chase distance.
-		var carving_knee := Vector3(1.0,.03,-.64) if side<0 else Vector3(.33,.06,.85)
+		var carving_knee := Vector3(.68+.21*rail_load,.03,-.84) if side<0 else Vector3(.52+.20*rail_load,.06,.73)
 		var knee := old_knee.lerp(carving_knee,rail_stance).lerp(Vector3(sg*.08,.05,-1),_walk)
 		knee = knee.lerp(Vector3(.82,.43,-.50 if side<0 else .44),settle)
 		knee = knee.lerp(Vector3(.92,.44,-.69 if side<0 else .63),tuck)
@@ -217,9 +226,11 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var reach := Vector3(.10 if side<0 else -.055,(-.145 if side<0 else -.267)+rhythm+sg*_turn*.115,(.415-.040*compression)*sg)
 		# Point the forward hand down the line; the trailing hand counterweights
 		# across the rail. Wrists receive the lean slightly before elbows lock.
-		var carving_reach := Vector3(.28,-.078+rhythm,-.34) if side<0 else Vector3(-.25,-.23+rhythm,.30)
+		var carving_reach := Vector3(.25,-.16+rhythm,-.37) if side<0 else Vector3(-.30,-.26+rhythm,.27)
 		carving_reach += Vector3(.08,-.09,.025*sg)*_charge
-		carving_reach.y += sg*_turn*(.13+.045*carve)
+		carving_reach.y += sg*rail_load*.24
+		carving_reach.z += rail_load*.095
+		carving_reach.x += sg*rail_load*.075
 		reach = reach.lerp(carving_reach,rail_stance)
 		reach.x += .13*_turn
 		var wrist := shoulder + Quaternion.IDENTITY.slerp(righting,.70*balance)*reach
@@ -238,7 +249,9 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		var p := cyc
 		var recover := maxf(0.0,sin(p))
 		var stroke_amp := 1.0 if _paddling else .88
-		var paddlew := Vector3(sg*(.265+.139*recover),.102+.342*recover,-.33-.405*cos(p)*stroke_amp)
+		var pull := maxf(-sin(p),0.0)
+		# Fingers dig below the rail during the pull, then clear it with a high bent elbow.
+		var paddlew := Vector3(sg*(.258+.123*recover+.068*pull),.119+.249*recover-.166*pull,-.32-.46*cos(p)*stroke_amp)
 		wrist = wrist.lerp(paddlew,_prone)
 		elbow = elbow.lerp(Vector3(.56*sg,.22+.95*recover,.03),_prone)
 		# Different lead/trail arms keep the silhouette alive and visibly
