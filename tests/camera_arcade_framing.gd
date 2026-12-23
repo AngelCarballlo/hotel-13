@@ -59,6 +59,13 @@ func _run() -> void:
 	print("Arcade eye clearance %.2fm, peak pan %.1f deg/s, portrait misses %d, 2x boom %.1fm" % [clearance, peak_turn, misses, zoomed])
 	if clearance < .10 or misses or peak_turn > 170. or zoomed < 9.0:
 		failures.append("Fast turn or landing clipped the frame, water, or lens")
+	# A lip correction slides the rendered eye sideways. A thumb already
+	# steering across this wave must keep the same reference axes.
+	var input_before := cam.steering_heading()
+	cam.global_position += Vector3(3.0, .8, -.4)
+	cam.look_at(position + Vector3.UP, Vector3.UP)
+	if input_before.length() < .9 or cam.steering_heading().distance_to(input_before) > .0001:
+		failures.append("Occlusion correction changed the thumb steering frame")
 	# A fresh arcade scene starts on board, so there is no one-frame carrying pose.
 	var visual_script = load("res://presentation/surfer_visual.gd")
 	var visual: Node3D = visual_script.new()

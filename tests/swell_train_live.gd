@@ -36,7 +36,10 @@ func run() -> void:
 			ok=false
 			break
 		var elapsed:float=w.sim_time-origin
-		if elapsed>33 and elapsed<46 and frame%roundi(hz/10.)==0:
+		# Use physical swell phase: public free play starts with a train
+		# approaching; the historical strict replay starts at phase zero.
+		var swell_time:float=w.sim_time-w.water_v2.coastal.plunge.origin
+		if swell_time>33 and swell_time<46 and frame%roundi(hz/10.)==0:
 			# A fixed probe can see a >12 m/s change; board and spray must
 			# receive the material derivative, not a hard-clipped Eulerian one.
 			for z in range(-65,-22,2):
@@ -45,9 +48,12 @@ func run() -> void:
 				var s:Vector4=field.coastal.face_at(0,z)
 				var old:Vector4=field.coastal.previous_face(0,z)
 				var slope:float=(field.sample_height(0,z+step,w.sim_time)-field.sample_height(0,z-step,w.sim_time))/(2.*step)
-				var vertical:float=(s.x-old.x)/field.coastal.step_seconds+s.y*slope
+				var current:Vector3=field.sample_velocity(0,z,w.sim_time)
+				var slope_x:float=(field.sample_height(step,z,w.sim_time)-field.sample_height(-step,z,w.sim_time))/(2.*step)
+				var vertical:float=(s.x-old.x)/field.coastal.step_seconds+current.z*slope+current.x*slope_x
+				if absf(Vector2(current.x,current.z).length()-absf(s.y))>.001: ok=false
 				max_material_speed=maxf(max_material_speed,absf(vertical))
-				if absf(field.sample_velocity(0,z,w.sim_time).y-vertical)>.01: ok=false
+				if absf(current.y-vertical)>.01: ok=false
 		for i in xs.size():
 			var state:Vector4=w.water_v2.coastal.face_at(xs[i],zs[i])
 			var good:bool=state.z>.8 and w.water_v2.wave_energy(xs[i],zs[i],w.sim_time)>.30

@@ -55,8 +55,11 @@ func _is_giant(id:int) -> bool:
 
 func _scale(t:float,centre:float,id:int) -> float:
 	if id<=0: return _opening_scale(t,centre)
-	if _is_giant(id): return 5.2+.22*sin(id*2.17)
-	return 2.32+.09*sin(id*2.17)
+	var deep:=5.2+.22*sin(id*2.17) if _is_giant(id) else 2.32+.09*sin(id*2.17)
+	# Behind the sandbank the depth-limited bore loses pressure head
+	# approaching the swash; its roof and bulk dissipate together.
+	var shoreward:=smoothstep(-36.,-11.,centre) if whole_sea else 0.
+	return deep*(1.-.44*shoreward)
 
 func _stretch(id:int) -> float:
 	return 1.0 if id<=0 else (3.85 if _is_giant(id) else 2.25)
@@ -88,14 +91,37 @@ func crest_scale(x:float,t:float,offset:=0) -> float:
 	var id := _active_id(head)+offset
 	return _scale(t,_centre(head,id),id)
 
+const PEAK_X := -7.0
+const BANK_K := TAU/76.0
+const BOW := 2.45
+
+# For a propagating front z=c(x,t), its horizontal normal is (-dc/dx,1).
+func _across(x:float,id:int) -> float:
+	return (.025+BOW*BANK_K*sin(BANK_K*(x-PEAK_X)))*(TRAIN_SPEED_RATIO if id>0 else 1.)
+
+func across_at(x:float,z:float,t:float) -> float:
+	var col:=_column(x,t)
+	return _across(x,_nearest_packet(z,col.lead_z,col.next_z,col.divide))*weight_at(z)
+
 func _lead(x:float,t:float,pocket:float) -> float:
 	# Shoreward at the peak, trailing at the shoulders: a finite swell packet
 	# meets the reef at an angle instead of an unbounded line of equal phase.
+	if whole_sea:
+		# Refraction advances the peak and bends the front continuously into
+		# its two shoulders; the wavelength is the existing sandbank spacing.
+		return _travel(t)-.025*x-BOW*(1.-cos(BANK_K*(x-PEAK_X)))-57.0
 	return _travel(t)-.085*x+.45*sin(.21*x)-4.2*(1.0-pocket)-57.0
 
 # Stagger the release along the bank. Adjacent slices are in different
 # stages of the same event, even when the deep-water crest is almost straight.
 func age(x:float,z0:float,id:=0) -> float:
+	if whole_sea and id>0:
+		# The centre touches the reef first. Rounded waiting distance gives
+		# a single continuous ridge and two independently travelling mouths.
+		var lateral:=x-PEAK_X
+		var distance:=sqrt(lateral*lateral+9.)-3.
+		var onset:=-60. if _is_giant(id) else -39.
+		return (z0-onset-minf(distance,28.)*.78)/(SPEED*TRAIN_SPEED_RATIO)
 	var grade := tanh(x*.078)
 	if id>0:
 		# A larger swell feels the bottom earlier: launch its lip offshore
@@ -313,6 +339,8 @@ func roll(sheet,s,dt:float,t:float) -> void:
 	# Sink the attachment into the falling face and throw it out from below
 	# the crest. Scaling a little-wave crown above a giant made a separate dome.
 	var root_drop := (1.78 if giant else 1.16)*joint
+	var cross:=_across(x,id) if whole_sea else 0.0
+	var direction:=Vector3(cross,0.,1.).normalized()
 	var fall := maxf(0.0,a-lerpf(1.95,1.58,bank))*bank
 	var drop := 4.905*fall*fall
 	var wet := false
@@ -362,14 +390,14 @@ func roll(sheet,s,dt:float,t:float) -> void:
 			entrainment=maxf(entrainment,dry_jet*load)
 		var impact := gap<=0.0 and b>2.0 and fall>.15
 		if impact and not wet and s.strength>sheet.ACTIVE:
-			var v := Vector3(0,-9.81*fall,c+1.6*sin_b)
+			var v := direction*(c+1.6*sin_b)+Vector3.DOWN*9.81*fall
 			# Locate the actual intersection, not the first submerged mesh
 			# vertex: that used to make each splash jump by one full facet.
 			var frac := clampf(previous_gap/maxf(.0001,previous_gap-gap),.0,1.)
 			var hit_z := lerpf(previous_z,z,frac)
 			var base:Vector4 = sheet._sample(x,hit_z)
 			sheet._touchdown(s,Vector4(hit_z,base.x,base.x,0),v,base.z,0.0,fall,dt)
-			sheet.breaking_sample.emit(Vector3(x,base.x,hit_z),Vector3(0,0,c),.5*1025.0*.07*v.y*v.y*dt)
+			sheet.breaking_sample.emit(Vector3(x,base.x,hit_z),direction*c,.5*1025.0*.07*v.y*v.y*dt)
 			wet = true
 		previous_gap=gap
 		previous_z=z
@@ -391,13 +419,17 @@ func roll(sheet,s,dt:float,t:float) -> void:
 			outer.y = lerpf(back_y-.09,top,(1.0-decay)*detached_fraction*smoothstep(.0,.32,u)*smoothstep(.0,.72,open))
 			# Join the two faces at the free edge as the shoulder tapers.
 			var blend := smoothstep(.0,.45,angle-b)
+			# The back feeds a thick root, not a solid wedge across the
+			# overhead roof. As the jet turns away from the rising face it
+			# becomes a sheet of the same local normal thickness as its tip.
+			if whole_sea: blend*=1.0-smoothstep(-.25,.25,b)
 			outer = (p+Vector3(0,tangent.x,-tangent.y)*thickness).lerp(outer,blend)
 			if j==0: outer = p
 		inner[j]=p
 		outer_points[j]=outer
 		inner_contact[j]=Vector2(p.y-floor_y,maxf(0.0,floor_y-bed.call(x,p.z)))
 		outer_contact[j]=sheet._water_distance(outer)
-		velocities[j]=Vector3(0,2.1*cos_b-9.81*fall*q*q,c+2.5*sin_b)
+		velocities[j]=direction*(c+2.5*sin_b)+Vector3.UP*(2.1*cos_b-9.81*fall*q*q)
 		low_z=minf(low_z,minf(p.z,outer.z))
 		high_z=maxf(high_z,maxf(p.z,outer.z))
 	s.inner = inner

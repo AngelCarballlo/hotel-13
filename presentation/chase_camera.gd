@@ -31,6 +31,8 @@ var _body := Vector3.ZERO
 var _has_body := false
 var _avoid_mix := 0.0
 var _avoid_hold := 0.0
+var _forecast_in := 0.0
+var _forecast_danger := false
 var _was_wiping_out := false
 var _remount_view_for := 0.0
 var _free_eye := Vector3.ZERO
@@ -52,6 +54,13 @@ func set_zoom_factor(value:float)->void:
 
 func set_arcade_framing(enabled: bool) -> void:
 	_arcade_framing = enabled
+
+# An orbit around a closing lip changes the shot, not the thumb's steering axes.
+func steering_heading() -> Vector3:
+	if not _arcade_framing or not _has_body:
+		return -global_basis.z
+	var to_body := _body-_free_eye
+	return _flat(to_body+(_focus-_body).limit_length(to_body.length()*.16))
 
 func set_wave_context(tube: float, surface_normal: Vector3) -> void:
 	_tube = clampf(tube,0.0,1.0)
@@ -84,6 +93,8 @@ func reset_chase(target_position: Vector3, heading: Vector3 = Vector3.FORWARD, s
 	_set_probe_in=0.0
 	_avoid_mix = 0.0
 	_avoid_hold=0.0
+	_forecast_in=0.0
+	_forecast_danger=false
 	_roof_mix=0.0
 	_roof_hold=0.0
 	_was_wiping_out = state == &"wipeout"
@@ -139,7 +150,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var pivot: Vector3 = _body if _has_body else target_position+Vector3.UP*.88
 	var carried_eye := global_position + (pivot - _last_pivot)
 	_last_pivot = pivot
-	var track_shell := not _arcade_framing and _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
+	var track_shell := (not _arcade_framing or _tube > .02 or _avoid_mix > .02 or _avoid_hold > 0.0) and _shell_sampler.is_valid() and (state==&"surf" or state==&"swim" or state==&"air")
 	var side_eye := p
 	if track_shell:
 		# A lip can start *at* the rider. Retracting alone would produce a first-person cut.
@@ -162,8 +173,14 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 		look_shift.y=clampf(look_shift.y,-.18,.85)
 		var raised := look_shift + Vector3.UP*.52
 		# A fast curtain can pass completely between the present and horizon.
-		var approaching := bool(_shell_sampler.call(pivot+Vector3.UP*.28,.42,.3))
-		var danger := approaching or _unobstructed(pivot,p,0.0,.22)<.97 or _unobstructed(pivot+look_shift,p+look_shift,horizon,.41)<.97 or _unobstructed(pivot+raised,p+raised,horizon,.33)<.97
+		# Predict the slow-moving shoulder at 8 Hz on the sandbox rig; keep
+		# the actual chest-to-lens check below on every physics tick.
+		_forecast_in -= dt
+		if not _arcade_framing or _forecast_in <= 0.0:
+			_forecast_in = .125
+			var approaching := bool(_shell_sampler.call(pivot+Vector3.UP*.28,.42,.3))
+			_forecast_danger = approaching or _unobstructed(pivot,p,0.0,.22)<.97 or _unobstructed(pivot+look_shift,p+look_shift,horizon,.41)<.97 or _unobstructed(pivot+raised,p+raised,horizon,.33)<.97
+		var danger := _forecast_danger
 		if danger: _avoid_hold=.72
 		else: _avoid_hold=maxf(0.0,_avoid_hold-dt)
 		var protect := danger or _avoid_hold>0 or _tube>.22
@@ -175,6 +192,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	else:
 		_avoid_mix=0.0
 		_avoid_hold=0.0
+		_forecast_in=0.0
 	# Analytic critical damping with independent vertical inertia filters short chop.
 	# Carry most horizontal travel, then damp the relative error. A stationary-target
 	# spring alone accumulates metres of lag in a fast, narrow barrel.
@@ -256,6 +274,9 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 func _unobstructed(pivot: Vector3, eye: Vector3, lead: float, margin: float) -> float:
 	var distance := pivot.distance_to(eye)
 	var count := clampi(ceili(distance/.20),4,32)
+	# The sandbox breaks in broad swells. Check both ends of a sparse boom
+	# and reserve the fine march for the close-range reference solver.
+	if _arcade_framing: count = mini(count,6)
 	for k in range(1,count+1):
 		var u := float(k)/count
 		var point := pivot.lerp(eye,u)
@@ -355,6 +376,11 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		rear += 1.1*open_rig
 		height += 0.95*open_rig
 		side *= 0.45
+		if state == &"surf":
+			var shoulder := smoothstep(.10,.60,_tube)
+			side -= 6.5*shoulder
+			rear += 4.5*shoulder
+			height += 1.65*shoulder
 	var right := forward.cross(Vector3.UP)
 	var pivot:=target+Vector3.UP*focus_height
 	var camera_pos:=pivot+(-forward*rear+Vector3.UP*(height-focus_height)+right*side)*_zoom
