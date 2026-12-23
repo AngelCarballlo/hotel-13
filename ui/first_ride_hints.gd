@@ -5,8 +5,8 @@ extends PanelContainer
 enum Tip { MOVE, CROUCH, JUMP }
 const COPY := [
 	"Arrastra hacia el mar. Gira en diagonal para coger la ola.",
-	"Gira a los lados; arriba bombea, abajo frena. Mantén el centro para agacharte.",
-	"Toca, o suelta agachado, para saltar. En el aire, gira a los lados.",
+	"Gira a los lados; arriba acelera, abajo frena. Sube la ola con velocidad para volar.",
+	"En el aire, gira a fondo a un lado para rotar.",
 ]
 const DISPLAY_SECONDS := 3.8
 const PREF_KEY := "first_ride_hints"

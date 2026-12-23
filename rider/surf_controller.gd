@@ -119,8 +119,7 @@ var _has_lane := false
 var _haptic_sent := false
 # Keyboard / gamepad stick and jump button (easy handling only).
 var _key_axis := Vector2.ZERO
-var _key_jump := false
-var _key_charge := 0.0
+var _ride_for := 0.0 # Time on the face since the last touchdown.
 
 func _init() -> void:
 	_bed.ground = _ground_y
@@ -255,13 +254,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if taken: get_viewport().set_input_as_handled()
 
 func _input(event: InputEvent) -> void:
-	# A second finger (or right click) jumps while the first one steers.
-	if easy_handling and _gesture.active() and event.device != InputEvent.DEVICE_ID_EMULATION:
-		var second: bool = event is InputEventScreenTouch and event.pressed and event.index != _gesture.pointer_id
-		var right: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
-		if second or right:
-			ollie()
-			return
 	# Capture only the owner while pressed, including a release over the HUD.
 	if not _gesture.active() or event.device == InputEvent.DEVICE_ID_EMULATION: return
 	var id: int = _gesture.pointer_id
@@ -288,8 +280,6 @@ func _stick() -> Vector2:
 func _read_keys(dt: float) -> void:
 	if not easy_handling or not _enabled or not is_inside_tree():
 		_key_axis = Vector2.ZERO
-		_key_jump = false
-		_key_charge = 0.0
 		return
 	var axis := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
 	var wasd := Vector2(
@@ -297,14 +287,8 @@ func _read_keys(dt: float) -> void:
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
 	_key_axis = (axis + wasd).limit_length()
 	if not _gesture.active(): _gesture_forward = _camera_forward
-	var held := Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
-	if held: _key_charge = minf(1.0, _key_charge + dt / 0.45)
-	elif _key_jump:
-		ollie(maxf(0.55, _key_charge))
-		_key_charge = 0.0
-	_key_jump = held
 
-## Immediate jump request (space bar, tap or second finger). The launch itself
+## Scripted jump request (no player binding). The launch itself
 ## still needs the board to be touching water.
 func ollie(strength := 0.65) -> void:
 	if not _enabled or not _jump_charge_contact(): return
@@ -327,6 +311,7 @@ func _state(next: StringName) -> void:
 	var previous := state
 	state = next
 	if next!=&"air": _intentional_flight = false
+	if next==&"surf": _ride_for = 0.0
 	deck_submergence = 0.0
 	_last_step_direction = Vector3.ZERO
 	var continuous_ride := (previous == &"surf" and next == &"air") or (previous == &"air" and next == &"surf")
@@ -419,7 +404,7 @@ func _step(dt: float, t: float) -> void:
 		# The gesture already removes touch slop. Set a single progressive
 		# rail angle; weighting its length again squares small corrections.
 		var turn := stick.x
-		intent = heading.rotated(Vector3.UP, -turn * 0.54) if absf(turn) > 0.02 else Vector3.ZERO
+		intent = heading.rotated(Vector3.UP, -turn * 0.95) if absf(turn) > 0.02 else Vector3.ZERO
 	if state != &"walk": _read_water(t)
 	if _requested_jump > 0.0:
 		if state == &"surf" and _can_launch() and _jump_window > 0.0:
@@ -868,7 +853,7 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 			var return_z := -.85 if position.z > -170.0 else .85
 			var return_dir := Vector3(-signf(bearing.x)*.53,0.0,return_z)
 			steer = bearing.lerp(return_dir,lateral_edge).normalized()*maxf(0.75,steer.length())
-	var turn_gain := lerpf(1.34,1.05,barrel) if easy_handling else 1.0
+	var turn_gain := lerpf(1.55,1.15,barrel) if easy_handling else 1.0
 	_turn(steer, turn_gain * slew * lerpf(0.64, 1.03, smoothstep(1.6, 7.0, speed)) * lerpf(1.0,0.82,barrel), lerpf(5.3,7.0,barrel)*turn_gain, dt)
 	# A loaded trailing fin yaws a coasting hull toward its water-relative
 	# course. Without this, releasing the gesture freezes the nose while the
@@ -887,7 +872,10 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 			var fin_yaw := clampf(shared_slip*3.1,-1.7,1.7) * load
 			heading = heading.rotated(Vector3.UP,fin_yaw*dt).normalized()
 	_integrate_physical_water(dt, t, false)
+	if easy_handling: _arcade_drive(dt)
 	if _resolve_shore(t): return
+	_ride_for += dt
+	if easy_handling and _crest_launch(t): return
 	# Only the underlying bulk counts as contact. Hysteresis avoids repeatedly
 	# entering air due to one sampled patch drying near a crest or a tube seam.
 	_physical_dry_for = _physical_dry_for + dt if _bulk.depth_weight < 0.035 else 0.0
@@ -930,6 +918,42 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 		_support_rate = velocity.y
 		_state(&"swim")
 
+## Arcade ride: the rails take the velocity where the nose points and the
+## board never stalls. Pumping (up) raises the cruise; braking (down) cuts it.
+func _arcade_drive(dt: float) -> void:
+	if _bulk.hit < 2: return
+	var v := _flat(velocity)
+	if v.length() > 0.5:
+		var error := v.signed_angle_to(heading, Vector3.UP)
+		if absf(error) < 2.2: v = v.rotated(Vector3.UP, error * (1.0 - exp(-3.5 * dt)))
+	var trim := -_stick().y
+	if trim > -0.35:
+		var cruise := 7.5 + 4.5 * clampf(trim, 0.0, 1.0)
+		v += heading * clampf(cruise - v.dot(heading), 0.0, 6.5 * dt)
+	elif v.length() > 2.5:
+		v = v.move_toward(v.normalized() * 2.5, 5.0 * dt)
+	velocity.x = v.x
+	velocity.z = v.z
+
+## No jump button: riding up a face with speed and reaching where it rounds
+## off throws the board into the air, faster meaning higher.
+func _crest_launch(t: float) -> bool:
+	var v := _flat(velocity)
+	var speed := v.length()
+	if _ride_for < 0.6 or speed < 5.5 or -_stick().y < -0.35 or tube_amount > 0.2: return false
+	var dir := v / speed
+	if dir.dot(heading) < 0.7: return false
+	var here: float = _field.sample_height(position.x, position.z, t)
+	var rise: float = here - _field.sample_height(position.x - dir.x * 1.6, position.z - dir.z * 1.6, t)
+	if rise < 0.26: return false
+	var ahead: float = _field.sample_height(position.x + dir.x * 1.6, position.z + dir.z * 1.6, t) - here
+	if ahead > rise * 0.45 or not _can_launch(): return false
+	_requested_jump = clampf((speed - 4.0) / 6.0, 0.45, 1.0)
+	_jump_direction = heading
+	_take_off(t)
+	_requested_jump = 0.0
+	return state == &"air"
+
 func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	_pump_load = move_toward(_pump_load,0.0,dt*0.8)
 	_speed_trim = move_toward(_speed_trim,0.0,dt*2.0)
@@ -945,7 +969,7 @@ func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	if easy_handling:
 		# Free spin in the air; let go and the nose comes back to the travel line.
 		var stick_x := _stick().x
-		var yaw := -signf(stick_x)*smoothstep(0.1,1.0,absf(stick_x))*7.5*dt if _intentional_flight else 0.0
+		var yaw := -signf(stick_x)*smoothstep(0.55,1.0,absf(stick_x))*6.5*dt if _intentional_flight else 0.0
 		if is_zero_approx(yaw) and _flat(velocity).length_squared() > 4.0:
 			# Holding a rail over a crest is still a carve, not a spin trick.
 			# Stay lined up with the airborne path; allow a modest nose set
@@ -1148,7 +1172,7 @@ func _take_off(t: float) -> void:
 		var push := smoothstep(1.35,5.0,speed)
 		upward += packed*push*(1.34 + .85*lip + 1.05*aerial)
 	if easy_handling and _intentional_flight:
-		upward += 1.25 + 0.65*_requested_jump
+		upward = minf((upward + 1.25 + 0.65*_requested_jump) * 1.3, 15.0)
 	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * (0.62 + aerial * 0.45)
 	# The jump adds an impulse to the ridden face. Replacing hull velocity
 	# with a world-space target makes a descending giant swell launch the

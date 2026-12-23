@@ -137,8 +137,8 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 		direction = direction.lerp(travel,smoothstep(1.0,8.0,speed)*0.34).normalized()
 	var goal_yaw := atan2(-direction.x,-direction.z)
 	var difference := angle_difference(_yaw,goal_yaw)
-	var yaw_step := difference * (1.0-exp(-(4.6 if riding else 3.8)*dt))
-	var yaw_limit := (2.6 if riding else 1.82)*dt
+	var yaw_step := difference * (1.0-exp(-(5.4 if riding else 3.8)*dt))
+	var yaw_limit := (3.2 if riding else 1.82)*dt
 	_yaw += clampf(yaw_step,-yaw_limit,yaw_limit)
 	var forward := Vector3(-sin(_yaw),0,-cos(_yaw))
 	var right := forward.cross(Vector3.UP)
@@ -200,11 +200,11 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	var shift := target_position-_last_target
 	_last_target = target_position
 	var carry_horizontal := lerpf(.84,.98,_tube)
-	var carried := Vector3(shift.x*carry_horizontal,shift.y*lerpf(.23,.82,_set_size),shift.z*carry_horizontal)
+	var carried := Vector3(shift.x*carry_horizontal,shift.y*(.92 if state==&"air" else lerpf(.23,.82,_set_size)),shift.z*carry_horizontal)
 	var baseline := _free_eye+carried
-	_focus += Vector3(shift.x*.90,shift.y*lerpf(.38,.86,_set_size),shift.z*.90)
+	_focus += Vector3(shift.x*.90,shift.y*(.95 if state==&"air" else lerpf(.38,.86,_set_size)),shift.z*.90)
 	var hp := _step_spring(baseline,_spring_speed,p,6.8,dt)
-	var vp := _step_spring(baseline,_spring_speed,p,4.7,dt)
+	var vp := _step_spring(baseline,_spring_speed,p,8.0 if state==&"air" else 4.7,dt)
 	_free_eye = Vector3(hp[0].x,vp[0].y,hp[0].z)
 	global_position = _free_eye.lerp(side_eye,_avoid_mix)
 	_spring_speed = Vector3(hp[1].x,vp[1].y,hp[1].z)
@@ -382,6 +382,13 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 			side -= 6.5*shoulder
 			rear += 4.5*shoulder
 			height += 1.65*shoulder
+	# Arcade sense of speed: wider lens when fast, step back for big air.
+	if _arcade_framing and (state == &"surf" or state == &"air"):
+		var open_lens := 1.0-smoothstep(.06,.42,_tube)
+		angle += 7.0*run*open_lens
+		if state == &"air":
+			rear += 1.2*open_lens
+			angle += 3.0*open_lens
 	var right := forward.cross(Vector3.UP)
 	var pivot:=target+Vector3.UP*focus_height
 	var camera_pos:=pivot+(-forward*rear+Vector3.UP*(height-focus_height)+right*side)*_zoom

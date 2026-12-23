@@ -7,8 +7,8 @@ Arrastra hacia el mar con un dedo o el ratón (o usa WASD, flechas o el mando) p
 Sobre la tabla los controles son **relativos a la tabla**, no a la cámara:
 
 - **Gira** llevando el dedo a izquierda o derecha. Suelta para seguir en línea.
-- **Bombea** hacia arriba para ganar velocidad; **frena** hacia abajo.
-- **Salta** con un toque corto, con un segundo dedo, con el botón derecho o con Espacio (mantenlo para saltar más).
+- **Acelera** hacia arriba; **frena** hacia abajo. La tabla mantiene velocidad de crucero sola.
+- **Saltos sin botón:** sube la cara de una ola con velocidad y al llegar a la cresta sales volando.
 - **En el aire** gira a izquierda o derecha. Al soltar, la tabla vuelve a la línea de avance para caer limpia.
 
 Solo te tira un labio que te caiga encima o un aterrizaje brutal. Hay olas con cresta en todo el mar: picos repartidos a lo largo de la costa y series hasta unos 400 m mar adentro. El tubo con labio que cae sigue estando en el arrecife.

@@ -71,6 +71,8 @@ func drag(id: int, point: Vector2, floating := false) -> void:
 				_offset = radial.normalized() * radius
 			else:
 				_offset = _offset.limit_length(radius)
+			# Arcade stick trails the thumb, so reversing answers at once.
+			if easy: _offset = _offset.limit_length(radius)
 			origin = point - _offset
 			pixels = _offset.length()
 		var inner := _slop * RECENTER_RATIO
@@ -90,6 +92,9 @@ func advance(dt: float, may_charge: bool) -> void:
 		neutral_time = neutral_time + step if not _steering_engaged else 0.0
 		if _steering_engaged:
 			return
+	# Arcade: a held thumb only ever steers. Jumps come from the wave.
+	if easy:
+		return
 	if may_charge:
 		_eligible_hold += step
 	else:
@@ -128,11 +133,9 @@ func release(id: int, point: Vector2) -> Dictionary:
 	if not active() or id != pointer_id: return {}
 	drag(id, point)
 	var jump := {}
-	if easy and mode == Mode.PENDING:
-		jump = {"strength": 0.55, "direction": Vector2.UP}
-	elif jump_armed() and (easy or _offset.length() >= _jump_span):
+	if not easy and jump_armed() and _offset.length() >= _jump_span:
 		var direction := _offset.normalized() if _offset.length() >= _jump_span else Vector2.UP
-		jump = {"strength": maxf(charge,0.42) if easy else charge, "direction": direction}
+		jump = {"strength": charge, "direction": direction}
 	cancel()
 	return jump
 
