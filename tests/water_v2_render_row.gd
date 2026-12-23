@@ -31,5 +31,28 @@ func _initialize() -> void:
 			var s := field.face_at(xs[i],z)
 			worst = maxf(worst,row[i].distance_to(Vector2(s.x,s.z)))
 			worst = maxf(worst,row[i].distance_to(lazy[i]))
+	# The batch path must preserve the float32 point-sampled height and depth,
+	# including tides beyond the opening set and both ends of a packet.
+	field.plunge = preload("res://water/v2/plunging_wave.gd").new()
+	var zs := PackedFloat64Array([-730., -419., -242., -149., -120., -68., -38., -9., -3., 12., 20.])
+	var beds := PackedFloat64Array()
+	for z in zs:
+		for x in xs: beds.append(Bed.height(x,z))
+	var atlas := PackedVector2Array()
+	atlas.resize(beds.size())
+	for wide in [false,true]:
+		field.plunge.whole_sea = wide
+		for seconds in [2.,19.,60.,270.]:
+			field.plunge.origin = field.tick * field.step_seconds - seconds
+			if not field.render_atlas_into(xs,zs,beds,atlas):
+				quit(1)
+				return
+			for iz in zs.size():
+				var expected := field.render_row(xs,zs[iz],beds,iz*xs.size())
+				for ix in xs.size():
+					if atlas[iz*xs.size()+ix]!=expected[ix]:
+						printerr("Atlas/row mismatch x=",xs[ix]," z=",zs[iz]," age=",seconds)
+						quit(1)
+						return
 	print("V2 row matches gameplay point sampling; max error=",worst)
 	quit(0 if worst < 0.00005 else 1)

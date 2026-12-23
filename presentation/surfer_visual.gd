@@ -38,6 +38,14 @@ func _ready() -> void:
 	_board = BOARD_MODEL.instantiate()
 	_board.name = "Salitre"
 	add_child(_board)
+	# Imported glTF pigments are linear. Let the Compatibility vertex shader
+	# lift them into its sRGB lighting space just once per vertex, not per pixel.
+	for prop in [model, _board]:
+		var surface := ShaderMaterial.new()
+		surface.shader = preload("res://presentation/saltwash.gdshader")
+		surface.set_shader_parameter("roughness", .78 if prop == model else .47)
+		var mesh: MeshInstance3D = prop.find_children("*","MeshInstance3D",true,false)[0]
+		mesh.material_override = surface
 	_bind.resize(_skeleton.get_bone_count())
 	for i in _skeleton.get_bone_count():
 		_bones[String(_skeleton.get_bone_name(i))] = i

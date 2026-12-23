@@ -50,7 +50,9 @@ func sample_ground(x: float, z: float) -> float:
 func _light() -> void:
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = SKY_SHADER
-	sky_mat.set_shader_parameter("horizon", load("res://coast/linea/atlantic.svg" if linea else SKY_TEXTURE))
+	var panorama: Texture2D = load("res://coast/linea/atlantic.jpg" if linea else SKY_TEXTURE)
+	sky_mat.set_shader_parameter("horizon", panorama)
+	sky_mat.set_shader_parameter("vertical_scale", .5*panorama.get_width()/panorama.get_height())
 	var sky := Sky.new()
 	sky.radiance_size = Sky.RADIANCE_SIZE_256 if linea else Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
@@ -59,8 +61,8 @@ func _light() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#d6e5e3")
-	env.ambient_light_energy = 0.67
+	env.ambient_light_color = Color("#e1edff") if linea else Color("#d6e5e3")
+	env.ambient_light_energy = 0.93 if linea else 0.67
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.fog_enabled = true
@@ -73,7 +75,7 @@ func _light() -> void:
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.name = "LateSun"
-	sun.light_color = Color("#ffe4bb")
+	sun.light_color = Color("#ffe8cd") if linea else Color("#ffe4bb")
 	sun.light_energy = 1.08
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
@@ -92,7 +94,10 @@ func _light() -> void:
 func _sand() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://coast/linea/sand.gdshader") if linea else SAND_SHADER
-	mat.set_shader_parameter("grain_map",SAND_TEXTURE)
+	if linea:
+		mat.set_shader_parameter("drift",preload("res://coast/linea/drifts.svg"))
+	else:
+		mat.set_shader_parameter("grain_map",SAND_TEXTURE)
 	# Exact z=0 vertices keep the sloping seabed from swallowing the waterline.
 	var rows := PackedFloat32Array([-210., -70.])
 	if _bed_sampler.is_valid():
@@ -110,18 +115,47 @@ func _sand() -> void:
 	var normals := PackedVector3Array()
 	var tangents := PackedFloat32Array()
 	var indices := PackedInt32Array()
+	var stride := cols + 1
+	var total := stride * rows.size()
+	verts.resize(total)
+	normals.resize(total)
+	tangents.resize(total * 4)
+	indices.resize(cols * (rows.size()-1) * 6)
+	var spacing := 624.0 / cols
 	for row in rows.size():
 		var z := rows[row]
-		for col in cols+1:
+		for col in stride:
 			var x := lerpf(-312.,312.,float(col)/cols)
-			verts.append(Vector3(x,sample_ground(x,z),z))
-			var dx := sample_ground(x+.25,z)-sample_ground(x-.25,z)
-			var dz := sample_ground(x,z+.25)-sample_ground(x,z-.25)
-			normals.append(Vector3(-2.*dx,1.,-2.*dz).normalized())
-			tangents.append_array(PackedFloat32Array([1.,0.,0.,1.]))
+			var a := row*stride+col
+			verts[a] = Vector3(x,sample_ground(x,z),z)
+			tangents[a*4] = 1.
+			tangents[a*4+3] = 1.
 			if col<cols and row<rows.size()-1:
-				var a := row*(cols+1)+col
-				indices.append_array(PackedInt32Array([a,a+1,a+cols+1,a+1,a+cols+2,a+cols+1]))
+				var k := (row*cols+col)*6
+				indices[k] = a
+				indices[k+1] = a+1
+				indices[k+2] = a+stride
+				indices[k+3] = a+1
+				indices[k+4] = a+stride+1
+				indices[k+5] = a+stride
+	# Differentiate the baked mesh rather than resampling the bed four more
+	# times per vertex. Weight the slopes, since offshore rows are farther apart.
+	for row in rows.size():
+		var prev := maxi(0,row-1)
+		var next := mini(rows.size()-1,row+1)
+		var back := rows[row]-rows[prev]
+		var fore := rows[next]-rows[row]
+		for col in stride:
+			var a := row*stride+col
+			var left := maxi(0,col-1)
+			var right := mini(cols,col+1)
+			var dx := (verts[row*stride+right].y-verts[row*stride+left].y)/(spacing*(right-left))
+			var dz := (verts[next*stride+col].y-verts[prev*stride+col].y)/(back+fore)
+			if back>0. and fore>0.:
+				var incoming := (verts[a].y-verts[prev*stride+col].y)/back
+				var outgoing := (verts[next*stride+col].y-verts[a].y)/fore
+				dz = (fore*incoming+back*outgoing)/(back+fore)
+			normals[a] = Vector3(-dx,1.,-dz).normalized()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts

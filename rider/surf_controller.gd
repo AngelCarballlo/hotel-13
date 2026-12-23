@@ -895,9 +895,14 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 		return
 	var deck_depth := _physical_deck_depth(t)
 	deck_submergence = deck_depth
-	if easy_handling and deck_depth > 0.12:
-		# Lift a buried deck back out instead of letting the nose pearl.
-		velocity.y = move_toward(velocity.y, clampf(deck_depth*6.0, 1.0, 5.0), dt*30.0)
+	if easy_handling and deck_depth > 0.11:
+		# A loaded board has to follow a moving incline, not a fixed vertical
+		# speed. Correct only its inward normal velocity relative to the bulk;
+		# the player keeps their tangent, and the surface never pulls them down.
+		var flow := _bulk.flow_sum / _bulk.depth_weight
+		var distance := (deck_depth - 0.11) * _raw_normal.y
+		var relative_normal := (velocity - flow).dot(_raw_normal)
+		velocity += _raw_normal * maxf(0.0, minf(distance * 9.0, 1.5) - relative_normal)
 		_pitch_rate = lerpf(_pitch_rate, -3.0*(_physical_pitch-0.18), 1.0-exp(-10.0*dt))
 	var exposure := smoothstep(PEARL_DECK_DEPTH,PEARL_FULL_DEPTH,deck_depth)
 	_pearling_exposure = _pearling_exposure + exposure * dt if exposure > 0.0 else 0.0
@@ -993,7 +998,8 @@ func _air_contact_step(dt:float,t:float) -> void:
 	# effective added mass takes *inward normal* momentum only. Continue
 	# with the remaining normal speed; no positive bounce or height snap.
 	var water_impulse := HULL_MASS*impact
-	if _intentional_flight:
+	if _intentional_flight or (easy_handling and _air_for >= 0.18):
+		# Falling off a crest displaces the same water as a button-triggered jump.
 		var inward := maxf(0.0,-(velocity-flow).dot(_raw_normal))
 		var absorbed := inward*lerpf(.18,.66,clean_angle)
 		# A well aligned planing hull can dissipate the remaining entry

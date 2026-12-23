@@ -37,6 +37,26 @@ uniform bool sheet_contact = false;
 varying vec2 sheet_distances;
 #endif
 
+#ifdef V2_LINEA
+uniform vec4 abyss : source_color=vec4(.038,.177,.30,1.);
+uniform vec4 blue : source_color=vec4(.065,.359,.50,1.);
+uniform vec4 jade : source_color=vec4(.105,.620,.63,1.);
+uniform vec4 mint : source_color=vec4(.48,.82,.71,1.);
+uniform vec4 mist : source_color=vec4(.67,.827,.82,1.);
+uniform vec4 spume : source_color=vec4(.947,.969,.874,1.);
+uniform vec4 honey : source_color=vec4(1.,.865,.61,1.);
+uniform float whitecaps=0.;
+
+const vec3 LINEA_SUN=vec3(-.250158,.277411,-.927610);
+varying vec4 body_ink; // RGB optical colour; A sunlit shoulder
+varying vec4 water_light; // depth, detached film, roof, whitecap
+#ifndef V2_LIP
+// Transform the real surface into board space at the vertices, not per pixel.
+uniform mat4 hull_from_world;
+uniform float rail_wash = 0.;
+varying vec3 hull_point;
+#endif
+#endif
 varying vec3 world_p;
 varying vec3 face_normal;
 varying vec4 breaker_data;
@@ -128,6 +148,12 @@ void vertex() {
 #endif
 	world_p=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
 	face_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
+#ifdef V2_LINEA
+#ifndef V2_LIP
+	hull_point=(hull_from_world*vec4(world_p,1.)).xyz;
+#endif
+	#include "res://water/v2/linea_light.gdshaderinc"
+#endif
 }
 
 #ifdef V2_LINEA

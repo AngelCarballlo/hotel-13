@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dnqh23i7c5w1j"
-path="res://.godot/imported/atlantic.svg-11547848d62cab0ff96659683f0fd6e3.ctex"
+uid="uid://c35w2bjvk8rc2"
+path="res://.godot/imported/drifts.svg-54b400c86a9e27f366d68446ba408ecb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://coast/linea/atlantic.svg"
-dest_files=["res://.godot/imported/atlantic.svg-11547848d62cab0ff96659683f0fd6e3.ctex"]
+source_file="res://coast/linea/drifts.svg"
+dest_files=["res://.godot/imported/drifts.svg-54b400c86a9e27f366d68446ba408ecb.ctex"]
 
 [params]
 
@@ -24,7 +24,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

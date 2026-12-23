@@ -37,7 +37,7 @@ class ReentryPulse:
 var reentry_mixing_m2_s := 0.65
 var _reentries: Array[ReentryPulse] = []
 var tick := 0
-var _strips: Array[RefCounted] = []
+var _strips: Array[Hydro] = []
 var _hints := PackedFloat64Array()
 var _k := PackedFloat64Array()
 var _u_scale := PackedFloat64Array()
@@ -220,7 +220,7 @@ func _prepare_render_columns(xs_world: PackedFloat64Array) -> void:
 func _prepare_render_incident(t: float, ramp: float) -> void:
 	_render_edge_delta.resize(strip_count)
 	for i in strip_count:
-		_render_edge_delta[i] = _strips[i].surface_y(Z0) - _incident(i, Z0, t, ramp)
+		_render_edge_delta[i] = _strips[i].surface_between(0,0.0) - _incident(i, Z0, t, ramp)
 
 
 func _sample_render_transects(z: float, t: float, ramp: float) -> void:
@@ -228,8 +228,10 @@ func _sample_render_transects(z: float, t: float, ramp: float) -> void:
 		_render_heights.resize(strip_count)
 	if z >= Z0:
 		# Same float32 height as _strip_at(), without sampling momentum.
+		var cell := (z-Z0)/DZ
+		var ix := mini(floori(cell),CELLS-2)
 		for i in strip_count:
-			_render_heights[i] = _strips[i].surface_y(z)
+			_render_heights[i] = _strips[i].surface_between(ix,cell-ix)
 	else:
 		var attach := 1.0 - smoothstep(0.0, TRANSITION, Z0 - z)
 		for i in strip_count:
@@ -266,18 +268,13 @@ func render_atlas_into(xs: PackedFloat64Array, zs: PackedFloat64Array, beds: Pac
 		else:
 			for ix in m:
 				_render_background[offset+ix] = beds[offset+ix]
-	for ix in m:
-		var x := xs[ix]
-		var k := ix
-		for iz in n:
-			var water := _render_background[k]
-			if plunge:
-				var weight := _render_weights[iz]
-				water = plunge.face(x, zs[iz], t, water, 0.0, weight, true).x if weight > 0.0 else Vector2(water,0.0).x
-			var bed := beds[k]
-			var depth := maxf(0.0, water-bed)
-			output[k] = Vector2(bed+depth, depth)
-			k += m
+	if plunge:
+		for ix in m:
+			plunge.render_column_into(xs[ix],t,zs,_render_weights,_render_background,beds,output,ix,m)
+	else:
+		for k in output.size():
+			var depth:=maxf(0.0,_render_background[k]-beds[k])
+			output[k]=Vector2(beds[k]+depth,depth)
 	return true
 
 
@@ -334,8 +331,10 @@ func surface_at(x: float,z: float, known_bed := NAN) -> float:
 	var y0: float
 	var y1: float
 	if z >= Z0:
-		y0 = _strips[i].surface_y(z)
-		y1 = _strips[i+1].surface_y(z)
+		var cell := (z-Z0)/DZ
+		var ix := mini(floori(cell),CELLS-2)
+		y0 = _strips[i].surface_between(ix,cell-ix)
+		y1 = _strips[i+1].surface_between(ix,cell-ix)
 	else:
 		var ramp := smoothstep(0.0,PERIOD*0.72,t)
 		var attach := 1.0-smoothstep(0.0,TRANSITION,Z0-z)
@@ -348,7 +347,7 @@ func surface_at(x: float,z: float, known_bed := NAN) -> float:
 
 
 func _offshore_surface(i: int,z: float,t: float,ramp: float,attach: float) -> float:
-	var edge: float = _strips[i].surface_y(Z0)
+	var edge: float = _strips[i].surface_between(0,0.0)
 	return _incident(i,z,t,ramp) + attach*(edge-_incident(i,Z0,t,ramp))
 
 

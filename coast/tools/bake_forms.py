@@ -135,8 +135,8 @@ def palm(x,z,height,tilt,heading,scale=1,about=0):
     root=v(x,elevation(x,z)-.06,z); axis=v(cos(heading),0,sin(heading)); cross=v(-sin(heading),0,cos(heading))
     L=height; lay=tilt>3.; R=.033*(min(8.5,L*tilt*.44) if lay else L)
     def path(t):return root+v(0,L*((1-np.exp(-4.2*t))/(1-np.exp(-4.2))+.037*sin(t*pi*2) if lay else t),0)+axis*L*tilt*(.13*t+.87*t**1.95)+cross*L*.040*sin(t*pi/1.2)
-    ring_count=16 if lay else 12
-    n=10
+    ring_count=14 if lay else 8
+    n=9 if lay else 7
     rows,normals,colors,weights=[],[],[],[]
     for j in range(ring_count+1):
         t=j/ring_count
@@ -172,7 +172,7 @@ def palm(x,z,height,tilt,heading,scale=1,about=0):
             return crown+d*(length*t+w*abs(u)*.37)+side*(lateral*length*t*t+offset)+v(
                 0,length*(lift*sin(t*pi*.89)-drop*t*t)-w*(.36+.36*t)*u*u,0)
         rows,normals,colors,weights=[],[],[],[]
-        steps=13 if L>5 or lay else 10
+        steps=11 if lay else (8 if L>5 else 7)
         for k in range(steps+1):
             t=k/steps; us=(-1.,0.,1.)
             rows.append([leaf(t,u) for u in us])

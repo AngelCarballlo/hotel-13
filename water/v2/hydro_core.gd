@@ -396,5 +396,9 @@ func surface_y(z: float) -> float:
 		return NAN
 	var clamped := clampf(pos,0.0,_bed.size()-1)
 	var i := mini(floori(clamped),_bed.size()-2)
-	var w := clamped-i
+	return surface_between(i,clamped-i)
+
+
+## Caller already located the same two cells on this transect's lattice.
+func surface_between(i:int,w:float) -> float:
 	return Vector2(lerpf(_bed[i],_bed[i+1],w)+lerpf(_h[i],_h[i+1],w),0.0).x

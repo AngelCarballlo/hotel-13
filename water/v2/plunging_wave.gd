@@ -109,7 +109,6 @@ class Column:
 	var stamp:=INF
 	var origin_stamp:=INF
 	var pocket:=0.0
-	var wave_pocket:=0.0
 	var lead_z:=0.0
 	var speed:=0.0
 	var next_z:=0.0
@@ -119,11 +118,41 @@ class Column:
 	var left:=0.0
 	var right:=0.0
 	var stretch:=1.0
-	var age:=0.0
-	var growth:=0.0
 	var pitch:=0.0
 	var height:=0.0
 	var width:=0.0
+	var back_width:=42.0
+	var taper:=2.0
+	var trough:=0.0
+	var has_roller:=false
+	var roller_z:=0.0
+	var roller_width:=1.0
+	var roller_height:=0.0
+
+	func level_at(z:float) -> float:
+		var d := (z-centre)/stretch
+		# A broad back, rounded shoulder, accelerating drop and tangent toe.
+		var h := 0.0
+		if d<0.0:
+			h = exp(-d*d/back_width)
+		else:
+			var u := clampf(d/width,0.0,1.0)
+			# Cosine shoulder has zero slope at crest and toe. Warp the phase
+			# to steepen the upper face without introducing a sharp wall.
+			var phase := u + 0.82*pitch*u*(1.0-u)
+			h = 0.5+0.5*cos(PI*phase)
+		var level := height*h - trough*exp(-pow((d-3.0)/6.0,2))
+		# When the lip catches the trough it pushes up a broad travelling
+		# roller. This is part of the same navigable surface, not a row of
+		# overlay particles. The pulse spreads, loses height and runs ashore.
+		if has_roller and d>2.0 and d<13.0:
+			var r := (d-roller_z)/roller_width
+			level+=roller_height*exp(-r*r)
+		# At the divide between packets both asymmetric tails ease to flat
+		# with zero slope. This keeps normals and material velocity continuous.
+		var edge:=minf(z-left,right-z)
+		if edge<taper: level*=smoothstep(0.0,taper,edge)
+		return level
 
 # Retain fixed mesh and sheet columns; a moving board cannot grow the
 # dictionary indefinitely. New keys after the cap reuse a scratch record.
@@ -146,6 +175,18 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 	if weight < 0.0:
 		weight = weight_at(z)
 	if weight<=0.0: return Vector2(background,current)
+	var col:=_column(x,t)
+	var id:=_nearest_packet(z,col.lead_z,col.next_z,col.divide)
+	if col.sample_id!=id: _prepare_packet(col,x,t,id)
+	var level:=col.level_at(z)
+	var y := lerpf(background,level,.94*weight)
+	if height_only:
+		return Vector2(y,0.0)
+	var phase_speed := col.speed*(TRAIN_SPEED_RATIO if id>0 else 1.0)
+	var drift := phase_speed*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
+	return Vector2(y,lerpf(current,drift,.94*weight))
+
+func _column(x:float,t:float) -> Column:
 	if x!=_last_x:
 		_last_x=x
 		_last=_columns.get(x)
@@ -166,75 +207,65 @@ func face(x:float,z:float,t:float,background:float,current:float, weight := -1.0
 		col.next_z=_train_lead(col.lead_z)-LENGTH
 		col.divide=(col.lead_z+col.next_z)*.5
 		col.sample_id=2147483647
-	var pocket:=col.wave_pocket
-	# Nearest of the slower initial crest and its faster successor. Once the
-	# first crest has left the coast this reduces to one regular repeat.
-	var id:=_nearest_packet(z,col.lead_z,col.next_z,col.divide)
-	if id!=col.sample_id:
-		col.sample_id=id
-		# Giant groundswells span a longer bank than the short first peak:
-		# a long shoulder feeds the moving pocket instead of forming a cone.
-		pocket = smoothstep(-66.0,-29.0,x)*(1.0-smoothstep(7.0,41.0,x)) if _is_giant(id) else col.pocket
-		if whole_sea: pocket = maxf(pocket,_peaks(x))
-		col.wave_pocket=pocket
-		var centre:=_centre(col.lead_z,id)
-		col.centre=centre
-		col.stretch=_stretch(id)*(lerpf(.58,1.0,pocket) if id>0 else 1.0)
-		col.left=col.divide if id==0 else centre-.5*(OPENING_SPACING if id<0 else LENGTH)
-		col.right=col.divide if id==1 else centre+.5*(OPENING_SPACING if id<=0 else LENGTH)
-		col.age=age(x,centre,id)
-		col.growth=(smoothstep(-48.0,-28.0,centre) if id<=0 else smoothstep(-108.0,-50.0,centre))*pocket
-		# Out at sea there is no reef to stand the swell up: keep a crest anyway.
-		if whole_sea: col.growth = maxf(col.growth,.5*pocket)
-		var scale:=_scale(t,centre,id)
-		var set_strength:=smoothstep(.48,.88,scale)
-		col.pitch=smoothstep(-1.9,.45,col.age)*pocket*set_strength
-		var spent:=smoothstep(2.18,3.75,col.age)*pocket
-		var shoulder_swell:=.95*(1.0-pocket)*smoothstep(-38.0,-20.0,centre)
-		if id>0:
-			# Outside the jet the same set travels as a rounded, open shoulder.
-			shoulder_swell=(1.0-pocket)*(1.55+1.25*smoothstep(-98.0,-48.0,centre))*(.90+.10*sin(.045*x))
-			scale=lerpf(minf(2.0 if _is_giant(id) else 1.65,scale),scale,pocket)
-		col.height=(1.05+3.95*col.growth+shoulder_swell)*(1.0-.76*spent)*scale
-		col.width=lerpf(11.0,6.6,col.pitch)+spent*4.0
-		if whole_sea: col.width = minf(col.width,8.0+spent*4.0)
-	var d:=(z-col.centre)/col.stretch
-	var a:=col.age
-	var growth:=col.growth
-	var pitch:=col.pitch
-	var height:=col.height
-	var width:=col.width
-	# A broad back, rounded shoulder, accelerating drop and tangent toe.
-	var h := 0.0
-	if d<0.0:
-		h = exp(-d*d/lerpf(42.0,31.0,pitch))
-	else:
-		var u := clampf(d/width,0.0,1.0)
-		# Cosine shoulder has zero slope at crest and toe. Warp the phase
-		# to steepen the upper face without introducing a sharp wall.
-		var phase := u + 0.82*pitch*u*(1.0-u)
-		h = 0.5+0.5*cos(PI*phase)
-	var level := height*h - .46*growth*col.stretch*exp(-pow((d-3.0)/6.0,2))
-	# When the lip catches the trough it pushes up a broad travelling
-	# roller. This is part of the same navigable surface, not a row of
-	# overlay particles. The pulse spreads, loses height and runs ashore.
-	if a>1.92 and a<4.6 and d>2.0 and d<13.0 and pocket>.02:
-		var after := a-1.92
-		var run := 5.1+1.50*after
-		var r := (d-run)/(.82+.55*after)
-		var pulse := .53*pocket*smoothstep(.0,.42,after)*(1.0-smoothstep(.64,2.68,after))
-		level+=pulse*col.stretch*exp(-r*r)
-	# At the divide between packets both asymmetric tails ease to flat
-	# with zero slope. This keeps normals and material velocity continuous.
-	var edge:=minf(z-col.left,col.right-z)
-	var taper:=2.0*col.stretch
-	if edge<taper: level*=smoothstep(0.0,taper,edge)
-	var y := lerpf(background,level,.94*weight)
-	if height_only:
-		return Vector2(y,0.0)
-	var phase_speed := col.speed*(TRAIN_SPEED_RATIO if id>0 else 1.0)
-	var drift := phase_speed*level/(maxf(2.4,-.17*z)+maxf(level,0.0))
-	return Vector2(y,lerpf(current,drift,.94*weight))
+	return col
+
+func _prepare_packet(col:Column,x:float,t:float,id:int) -> void:
+	col.sample_id=id
+	# Giant groundswells span a longer bank than the short first peak:
+	# a long shoulder feeds the moving pocket instead of forming a cone.
+	var pocket := smoothstep(-66.0,-29.0,x)*(1.0-smoothstep(7.0,41.0,x)) if _is_giant(id) else col.pocket
+	if whole_sea: pocket = maxf(pocket,_peaks(x))
+	var centre:=_centre(col.lead_z,id)
+	col.centre=centre
+	col.stretch=_stretch(id)*(lerpf(.58,1.0,pocket) if id>0 else 1.0)
+	col.left=col.divide if id==0 else centre-.5*(OPENING_SPACING if id<0 else LENGTH)
+	col.right=col.divide if id==1 else centre+.5*(OPENING_SPACING if id<=0 else LENGTH)
+	var wave_age:=age(x,centre,id)
+	var growth:=(smoothstep(-48.0,-28.0,centre) if id<=0 else smoothstep(-108.0,-50.0,centre))*pocket
+	# Out at sea there is no reef to stand the swell up: keep a crest anyway.
+	if whole_sea: growth = maxf(growth,.5*pocket)
+	var scale:=_scale(t,centre,id)
+	var set_strength:=smoothstep(.48,.88,scale)
+	col.pitch=smoothstep(-1.9,.45,wave_age)*pocket*set_strength
+	var spent:=smoothstep(2.18,3.75,wave_age)*pocket
+	var shoulder_swell:=.95*(1.0-pocket)*smoothstep(-38.0,-20.0,centre)
+	if id>0:
+		# Outside the jet the same set travels as a rounded, open shoulder.
+		shoulder_swell=(1.0-pocket)*(1.55+1.25*smoothstep(-98.0,-48.0,centre))*(.90+.10*sin(.045*x))
+		scale=lerpf(minf(2.0 if _is_giant(id) else 1.65,scale),scale,pocket)
+	col.height=(1.05+3.95*growth+shoulder_swell)*(1.0-.76*spent)*scale
+	col.width=lerpf(11.0,6.6,col.pitch)+spent*4.0
+	if whole_sea: col.width = minf(col.width,8.0+spent*4.0)
+	col.back_width=lerpf(42.0,31.0,col.pitch)
+	col.taper=2.0*col.stretch
+	col.trough=.46*growth*col.stretch
+	var after := wave_age-1.92
+	col.has_roller=wave_age>1.92 and wave_age<4.6 and pocket>.02
+	if col.has_roller:
+		col.roller_z=5.1+1.50*after
+		col.roller_width=.82+.55*after
+		col.roller_height=.53*pocket*smoothstep(.0,.42,after)*(1.0-smoothstep(.64,2.68,after))*col.stretch
+
+## Atlas rows are visited in order; one prepared packet serves every texel
+## up to the next packet boundary, identified exactly as for board contacts.
+func render_column_into(x:float,t:float, zs:PackedFloat64Array, weights:PackedFloat64Array,
+		background:PackedFloat64Array,beds:PackedFloat64Array,output:PackedVector2Array,
+		k:int,stride:int) -> void:
+	var col:=_column(x,t)
+	for iz in zs.size():
+		var z:=zs[iz]
+		var water:=background[k]
+		var w:=weights[iz]
+		if w>0.0:
+			var id:=_nearest_packet(z,col.lead_z,col.next_z,col.divide)
+			if id!=col.sample_id: _prepare_packet(col,x,t,id)
+			water=lerpf(water,col.level_at(z),.94*w)
+		# face() returns a float32 Vector2 before the physical depth clamp.
+		water=Vector2(water,0.0).x
+		var b:=beds[k]
+		var depth:=maxf(0.0,water-b)
+		output[k]=Vector2(b+depth,depth)
+		k+=stride
 
 func roll(sheet,s,dt:float,t:float) -> void:
 	var x:float = s.x

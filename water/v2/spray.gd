@@ -346,14 +346,23 @@ func _board_path(position: Vector3, velocity: Vector3, travel: Vector3, wetted: 
 	var face := drift.normalized()
 	var rail := Vector3(-face.z,0,face.x)
 	var generated := distance*power
+	# A fast board planes on small wetted patches. Aerated water is optically
+	# bright well before full loading; keep droplets on the original flux.
+	var white := sqrt(power) if linea else power
+	var spacing := .51 if linea else STATION_M
+	var wake_distance := distance*white
 	var old_wake := _wake_credit
-	_wake_credit += generated
-	var wake_steps := floori(_wake_credit/STATION_M)
-	_wake_credit -= float(wake_steps)*STATION_M
+	_wake_credit += wake_distance
+	var wake_steps := floori(_wake_credit/spacing)
+	_wake_credit -= float(wake_steps)*spacing
 	for i in wake_steps:
-		var u := clampf((STATION_M*(i+1)-old_wake)/generated,0.0,1.0)
-		var at := _last_board.lerp(position,u) - face*.28 + rail*.13*_side
-		_mark(Kind.WAKE,at,-face+rail*.22*_side,power)
+		var u := clampf((spacing*(i+1)-old_wake)/wake_distance,0.0,1.0)
+		var at := _last_board.lerp(position,u) - face*.62 + rail*.18*_side
+		var mark := _mark(Kind.WAKE,at,-face+rail*.29*_side,white,FoamPool.ORDINARY,true)
+		if linea and mark != null:
+			# The two displaced rails spread apart behind the actual board
+			# path, including during a carve. No extra emitters or probes.
+			mark.drift += rail*_side*lerpf(.72,2.1,power)
 		_side *= -1.0
 	var old_rail := _rail_credit
 	_rail_credit += generated
@@ -371,10 +380,14 @@ func _board_path(position: Vector3, velocity: Vector3, travel: Vector3, wetted: 
 		out += Vector3.UP*_rng.randf_range(1.10,1.58)*lerpf(.72,1.48,power)
 		_drop_at(Kind.RAIL,at,_water_flow(at)*.57+out,power)
 
-func _claim(kind: int, foam_pool := FoamPool.ORDINARY) -> Fleck:
+func _claim(kind: int, foam_pool := FoamPool.ORDINARY, rail_path := false) -> Fleck:
 	var begin := int(START[kind])
 	var end := begin+int(POOL[kind])
 	var reentry := foam_pool!=FoamPool.ORDINARY
+	if linea and kind==Kind.WAKE:
+		# A shower settling behind the rider must not starve the live stern.
+		if rail_path: end-=12
+		else: begin=end-12
 	if kind==Kind.WHITEWATER:
 		if reentry:
 			begin=end-REENTRY_RESERVE
@@ -413,14 +426,16 @@ func _drop_at(kind: int, pos: Vector3, velocity: Vector3, power: float) -> void:
 	var fine := smoothstep(.47,1.0,p.variant)
 	p.life = lerpf(.99,1.48,fine) if kind == Kind.CREST else .74
 	p.radius = _rng.randf_range(.032,.073)*lerpf(1.0,3.4,fine) if kind == Kind.CREST else _rng.randf_range(.028,.056)
+	if linea and kind == Kind.RAIL:
+		p.radius *= lerpf(1.1,2.35,power)
 	p.strength = power*_rng.randf_range(.55,.89)
 	p.extent = fine
 
-func _mark(kind: int, pos: Vector3, axis: Vector3, strength: float, foam_pool := FoamPool.ORDINARY) -> Fleck:
+func _mark(kind: int, pos: Vector3, axis: Vector3, strength: float, foam_pool := FoamPool.ORDINARY, rail_path := false) -> Fleck:
 	var floor_y := _water_y(pos)
 	if not is_finite(floor_y):
 		return null
-	var p := _claim(kind,foam_pool)
+	var p := _claim(kind,foam_pool,rail_path)
 	if p == null:
 		return null
 	var wake := kind == Kind.WAKE
@@ -434,6 +449,9 @@ func _mark(kind: int, pos: Vector3, axis: Vector3, strength: float, foam_pool :=
 	p.life = lerpf(1.08,1.56,p.seed) if wake else lerpf(.86,1.66,p.seed)
 	p.radius = lerpf(.125,.216,p.seed) if wake else lerpf(.15,.33,p.seed)
 	p.extent = lerpf(.46,.69,p.seed) if wake else p.radius*1.16
+	if linea and wake:
+		p.radius *= lerpf(1.15,2.45,strength)
+		p.extent *= lerpf(1.13,1.66,strength)
 	p.strength = strength*lerpf(.65,.94,p.seed)
 	return p
 
@@ -510,7 +528,7 @@ static func _proximity(point: Vector3, focus: Vector3) -> float:
 
 static func _opacity(p: Fleck) -> float:
 	var t := p.age/p.life
-	return p.strength*smoothstep(0.0,.13,t)*(1.0-smoothstep(.51,1.0,t))
+	return p.strength*smoothstep(0.0,.045 if p.kind==Kind.WAKE else .13,t)*(1.0-smoothstep(.51,1.0,t))
 
 func _publish() -> void:
 	var visible_drops := 0

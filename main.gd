@@ -15,7 +15,8 @@ const AUDIO := preload("res://coast/surf_audio.gd")
 const PAUSE := preload("res://ui/pause_menu.gd")
 const PERF := preload("res://ui/perf_overlay.gd")
 
-const BEACH_START := Vector3(0.0,0.42,6.0)
+# Just beyond the last run-up mesh row; a stationary player stays on dry sand.
+const BEACH_START := Vector3(0.0,1.435,20.5)
 
 var sim_time := 0.0
 var ocean: OCEAN
@@ -89,8 +90,10 @@ func _ready() -> void:
 		mat.set_shader_parameter("pixel_art",pixel_art)
 	coast.set_bed_sampler(BED.height)
 	water_v2.coastal.plunge = preload("res://water/v2/plunging_wave.gd").new()
-	water_v2.coastal.plunge.origin = sim_time
 	water_v2.coastal.plunge.whole_sea = not "--free-surf" in OS.get_cmdline_user_args()
+	# The sandbox begins on dry sand, with a normal set already approaching the reef.
+	# Its clock, not the board, is advanced: the first face meets a paddler leaving shore.
+	water_v2.coastal.plunge.origin = sim_time - (14.75 if water_v2.coastal.plunge.whole_sea else 0.0)
 	ocean.whole_sea = water_v2.coastal.plunge.whole_sea
 	for mat in _water_materials:
 		mat.set_shader_parameter("whitecaps",1.0 if ocean.whole_sea else 0.0)
@@ -116,7 +119,8 @@ func _ready() -> void:
 	rider.set_wave_field(water_v2)
 	rider.enable_physical_water(water_v2.fluid_segments)
 	rider.set_ground_height(coast.sample_ground)
-	rider.position = BEACH_START
+	# Keep the original conditions of the strict reference replays.
+	rider.position = BEACH_START if easy else Vector3(0.0,0.42,6.0)
 	for node in [coast,ocean,breaker,spray,rider,chase,sound,pause_menu]:
 		add_child(node)
 	breaker.breaking_sample.connect(spray.emit_break)
@@ -222,6 +226,9 @@ func _perf_record(stage: int, started: int) -> void:
 		_perf.record(stage,Time.get_ticks_usec()-started)
 
 
+# Keep the shaded footprint off the mesh until the physical hull is wet.
+const DRY_HULL := Transform3D(Basis.IDENTITY, Vector3(0, -8192, 0))
+var _hull_was_wet := true
 var _guide_visible := false
 
 # Draw behind the menu without adding a touch target. The dot marks neutral
@@ -267,6 +274,14 @@ func _apply_world(delta:float, hold_water_uploads := false) -> void:
 	var effects_started := _perf_time()
 	for mat in _water_materials:
 		mat.set_shader_parameter("ocean_time",sim_time)
+	var hull_wet := state == &"surf" and rider.physical_wetted_fraction > .01
+	if hull_wet or _hull_was_wet:
+		var frame: Transform3D = rider.global_transform.affine_inverse() if hull_wet else DRY_HULL
+		var wash := sqrt(clampf(rider.physical_planing,0.,1.)) if hull_wet else 0.
+		for i in 2:
+			_water_materials[i].set_shader_parameter("hull_from_world",frame)
+			_water_materials[i].set_shader_parameter("rail_wash",wash)
+	_hull_was_wet = hull_wet
 	impact_foam.step(delta,water_v2.coastal)
 	spray.step(delta,p,v,rider.physical_planing if state==&"surf" else 0.0,_continuity)
 	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress,
