@@ -2,6 +2,7 @@ extends SceneTree
 # Expected error is intentionally induced at the second 1/120 s sub-step of
 # a true 1/60 s main.tscn physics update. No production modification required.
 const MAIN := preload("res://main.tscn")
+const Hydro := preload("res://water/v2/hydro_core.gd")
 
 
 class SecondStepFault extends "res://water/v2/hydro_core.gd":
@@ -19,7 +20,7 @@ func _run() -> void:
 	var world := MAIN.instantiate()
 	root.add_child(world)
 	var field: Object = world.get_water_v2()
-	var strips: Array[RefCounted] = field.coastal.get("_strips")
+	var strips: Array[Hydro] = field.coastal.get("_strips")
 	var original: Object = strips[-1]
 	var fault := SecondStepFault.new()
 	if not fault.setup(original.get("_bed"), original.get("_z0"), original.get("_dz"), original.get("_dt")):
