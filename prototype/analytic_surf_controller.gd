@@ -6,6 +6,8 @@ var _crush := 0.0
 var _packed_field := false
 var _rail_axis := Vector3.ZERO
 var lip_crouch := 0.0
+var rail_compression:float:
+	get: return _pump_load*.55
 var _lip_warning := false
 var _pocket := 0.0
 var _probe_at := 0.0
@@ -13,11 +15,44 @@ var _has_pocket := false
 var _has_line:=false
 var _line_at:=-1.
 var _line:=Vector3(INF,0.,0.)
+var _rail_sign:=0.
+var _cut_for:=0.
+var _clock:=0.
+var _grip_time:=0.
+var _last_touch:=Vector2.ZERO
+var _upstroke_start:=Vector2.ZERO
+var _upstroke_at:=-1.
+var _upstroke_last:=-1.
+var _flick_span:=35.
 
 func begin_pointer(id:int,point:Vector2,viewport_size:Vector2) -> bool:
 	var began:=super.begin_pointer(id,point,viewport_size)
-	if began: _rail_axis=heading
+	if began:
+		_rail_axis=heading
+		_grip_time=_clock;_last_touch=point;_upstroke_at=-1.;_upstroke_last=-1.
+		_flick_span=clampf(minf(viewport_size.x,viewport_size.y)*.075,26.,52.)
+		_rail_sign=0.
 	return began
+
+func drag_pointer(id:int,point:Vector2)->void:
+	if id!=_gesture.pointer_id:return
+	var anchor:=_gesture_forward
+	super.drag_pointer(id,point)
+	_gesture_forward=anchor # a held thumb does not change compass as the camera turns
+	var motion:=point-_last_touch
+	if state==&"surf" and _clock-_grip_time>.24 and motion.y < -.8 and -motion.y > absf(motion.x)*.65:
+		if _upstroke_at<0. or _clock-_upstroke_at>.18 or _clock-_upstroke_last>.085:
+			_upstroke_at=_clock;_upstroke_start=_last_touch
+		_upstroke_last=_clock
+	elif motion.y>2. or absf(motion.x)>_flick_span*.4: _upstroke_at=-1.
+	_last_touch=point
+
+func end_pointer(id:int,point:Vector2,cancelled:=false)->void:
+	if id!=_gesture.pointer_id:return
+	var flick:=not cancelled and state==&"surf" and _upstroke_at>=0. and _clock-_upstroke_at<=.20 and _clock-_upstroke_last<=.10 and _upstroke_start.y-point.y>=_flick_span
+	super.end_pointer(id,point,cancelled)
+	if flick:ollie(clampf((_upstroke_start.y-point.y)/(_flick_span*1.6),.55,1.))
+	_upstroke_at=-1.
 
 func set_wave_field(field) -> void:
 	super.set_wave_field(field)
@@ -38,6 +73,7 @@ func place_on_board(point:Vector3,direction:Vector3,speed:float,t:float,recoveri
 	_orient(1.)
 
 func _step(dt:float,t:float)->void:
+	_clock+=dt;_cut_for=maxf(0.,_cut_for-dt)
 	_read_keys(dt)
 	_gesture.advance(dt,state==&"surf")
 	charge=_gesture.charge
@@ -85,8 +121,20 @@ func _step(dt:float,t:float)->void:
 		# Point the rail; pulling behind the thumb anchor can cut back shoreward.
 		var bearing:=atan2(stick.x*1.45,-stick.y*.48)
 		var steer_target:=_rail_axis.rotated(Vector3.UP,-bearing) if stick.length_squared()>.015 else Vector3.ZERO
-		if not flight: steer_target=_face_bearing(steer_target,stick,t,planar.length())
-		_turn(steer_target,2.1 if not flight else .75,8.,dt)
+		if not flight and absf(stick.x)>.32:
+			if _rail_sign*stick.x<-.32:
+				_cut_for=.70
+			_rail_sign=signf(stick.x)
+		if _cut_for>0. and not flight:
+			# Cut back around the nose (or tail for a backward stroke);
+			# do not let the wave assistant send an outward drag into the beach.
+			if heading.dot(steer_target)<-.45:
+				steer_target=_rail_axis if stick.y<0. else -_rail_axis
+			_turn(steer_target,4.0,19.,dt)
+		else:
+			if not flight:steer_target=_face_bearing(steer_target,stick,t,planar.length())
+			_turn(steer_target,2.1 if not flight else .75,10.,dt)
+		lean=clampf(lean,-1.,1.)
 		var speed:=planar.length()
 		if not flight:
 			# Gravity contributes only along the rail. Carving redirects existing
@@ -94,21 +142,27 @@ func _step(dt:float,t:float)->void:
 			var tangent:=heading.slide(n).normalized()
 			speed+=(-9.81*tangent.y - .008*speed*speed) * dt
 			# An active loaded turn can be pumped on exit. Limit the energy to
-			# extending the rider's legs by 0.34 m; holding straight earns none.
+			# extending the rider's legs by 0.48 m; holding straight earns none.
 			var load:=smoothstep(.42,1.35,absf(_yaw_speed))*wave_energy
 			if speed>2.8 and load>.18:
 				_pump_load=minf(1.,_pump_load+2.6*dt*load)
 			elif _pump_load>0.:
 				var release:=minf(_pump_load,1.8*dt)
-				if stick.length_squared()>.08:
-					speed=sqrt(speed*speed+2.*9.81*.34*release)
+				speed=sqrt(speed*speed+2.*9.81*.48*release)
 				_pump_load-=release
 			var stroke:=maxf(0.,-stick.y)
-			speed+=stroke*maxf(0.,1.-speed/7.)*4.8*dt
+			speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
 			planar=heading*clampf(speed,0.,21.)+_flat(flow).limit_length(2.5)*(.16*dt)
 			if _requested_jump>0 and _jump_window>0:
 				_state(&"air");_air_for=0.;_intentional_flight=true
-				velocity.y=clampf(velocity.y,-1.5,4.)+lerpf(4.5,7.2,_requested_jump)
+				# Pop relative to the moving face. A rising wave must not swallow a
+				# jump, and a falling one must not fling the rider like a launch pad.
+				var wave_rate:=flow.y-n.dot(planar-_flat(flow))/maxf(.25,n.y)
+				# A breaking face can pass the hull faster than the rail can carry it.
+				# Keep normal takeoffs intact; steep faces still lift a rider without
+				# donating the entire passing wave speed as a 20-metre catapult.
+				var lift:=wave_rate if wave_rate<=3. else 3.+4.*tanh((wave_rate-3.)/4.)
+				velocity.y=lift+lerpf(5.5,9.3,_requested_jump)
 				_requested_jump=0.;flight=true
 		else:
 			_air_for+=dt;planar=planar.lerp(heading*speed,1.-exp(-.65*dt))
@@ -185,9 +239,13 @@ func _face_bearing(steer_target:Vector3,stick:Vector2,t:float,speed:float)->Vect
 			# The rail turns normally; no force or position is injected.
 			var along:=Vector3(1.,0.,_line.y).normalized()
 			var across:=Vector3(-along.z,0.,along.x)
-			var error:=_line.x+_line.z*(t-_line_at)-position.z
+			# High trim takes the pocket. Pointing below the screen horizon
+			# selects the low face; almost vertical input crosses the crest freely.
+			var trim:=3.2*smoothstep(-.30,.65,stick.y)
+			var error:=_line.x+trim+_line.z*(t-_line_at)-position.z
 			var share:=clampf((_line.z+error*1.65)*across.z/maxf(3.,speed),-.76,.90)
 			var rail_aim:=along*signf(steer_target.x)*sqrt(1.-share*share)+across*share
 			var assist:=smoothstep(.22,.62,absf(stick.x))*(1.-smoothstep(6.,9.,absf(error)))
+			assist*=1.-smoothstep(1.30,2.40,absf(stick.y)/absf(stick.x))
 			steer_target=steer_target.slerp(rail_aim,assist)
 	return steer_target

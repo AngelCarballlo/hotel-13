@@ -29,10 +29,13 @@ func _ready() -> void:
 	rider.set_ground_height(coast.sample_ground)
 	rider.easy_handling = true
 	rider.position = Vector3(0, BED.height(0, 20.5), 20.5)
+	pause_menu.pause_guide = "Arrastra hacia el mar para remar. Inclina el rumbo a un lado para tomar la ola. Para saltar, desliza hacia arriba y suelta."
 	for node in [coast, sea, rider, chase, sound, pause_menu]: add_child(node)
 	rider.add_child(surfer)
 	surfer.set_arcade_pose(true)
-	chase.probe_open_swells = true
+	chase.future_height = func(p:Vector3,lead:float)->float: return field.sample_height(p.x,p.z,sim_time+lead)
+	chase.pocket_air = func(p:Vector3)->float: return field.tube_amount(p,sim_time)
+	chase.pocket_line = func(x:float,z:float)->Vector3: return field.ride_line(x,z,sim_time)
 	chase.set_arcade_framing(true)
 	chase.current = true
 	chase.reset_chase(rider.position, Vector3.FORWARD, &"walk")
@@ -60,15 +63,14 @@ func step_simulation(dt:float)->void:
 	if dt > 0.: rider.advance(dt, sim_time)
 	var p:Vector3 = rider.position
 	var v:Vector3 = rider.velocity
-	sea.advance(sim_time, p, v, rider.state == &"surf" and rider.physical_wetted_fraction > .01)
+	sea.advance(sim_time, p, v, rider.state == &"surf" and rider.physical_wetted_fraction > .01, rider.lean)
 	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress,rider.deck_submergence,rider.physical_planing,rider.slow_surf_time)
-	surfer.apply_pose(dt,rider.state,v,maxf(rider.charge,rider.lip_crouch),rider.surface_normal,rider.lean)
+	surfer.apply_pose(dt,rider.state,v,maxf(maxf(rider.charge,rider.lip_crouch),rider.rail_compression),rider.surface_normal,rider.lean)
 	chase.set_wave_context(rider.tube_amount,rider.surface_normal)
 	chase.set_rider_anchor(surfer.camera_anchor_world())
 	chase.advance(dt,p,v,rider.state,rider.heading)
 	coast.track_rider(p,v,rider.state)
 	coast.apply_time(sim_time)
-	pause_menu.first_ride.observe(dt,rider.state,rider.jump_armed)
 	sound.set_motion_context(p,rider.lean,rider.charge)
 	sound.advance(dt,rider.state,v.length(),rider.tube_amount)
 

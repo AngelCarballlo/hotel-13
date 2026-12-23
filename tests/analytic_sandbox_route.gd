@@ -1,11 +1,11 @@
 extends SceneTree
-## Opt-in vertical slice: actual touch events from sand, no teleporting to a crest.
+## Public sandbox: actual touch events from sand, no teleporting to a crest.
 func _initialize() -> void: run.call_deferred()
 
 func run() -> void:
 	if change_scene_to_file(ProjectSettings.get_setting("application/run/main_scene")) != OK:
 		quit(1); return
-	var analytic := "--analytic-sea" in OS.get_cmdline_user_args()
+	var analytic := not "--legacy-sea" in OS.get_cmdline_user_args()
 	var expected := "res://prototype/surf_sandbox.tscn" if analytic else "res://main.tscn"
 	for frame in 8:
 		await process_frame
@@ -15,7 +15,7 @@ func run() -> void:
 	if world == null or world.scene_file_path != expected or root.get_node_or_null(NodePath(other)) != null or root.get_node_or_null("Launch") != null:
 		printerr("Expected exactly one sandbox: ", expected); quit(1); return
 	if not analytic:
-		print("Default sandbox only: ", world.scene_file_path); quit(0); return
+		print("Legacy sandbox only: ", world.scene_file_path); quit(0); return
 	world.set_physics_process(false)
 	world.sound.set_muted(true)
 	var hz := Engine.physics_ticks_per_second
@@ -27,6 +27,8 @@ func run() -> void:
 	var start: Vector3 = world.rider.position
 	var dry: bool = start.y > world.field.sample_height(start.x,start.z,world.sim_time)
 	var follow_pocket := "pocket" in OS.get_cmdline_user_args()
+	var clear_streak := 0.
+	var longest_clear := 0.
 	var commit_turn := false
 	var streak := 0.0
 	var longest := 0.0
@@ -42,19 +44,32 @@ func run() -> void:
 		root.push_input(drag, true)
 		world.step_simulation(1./hz)
 		if world.rider.state != &"surf":
-			streak = 0.0
+			streak = 0.0; clear_streak=0.
 			continue
 		first = minf(first,t); riding += 1
 		var p: Vector3 = world.rider.position
 		if follow_pocket:
 			streak = streak + 1./hz if world.field.tube_amount(p+Vector3.UP*.8,world.sim_time) > .04 else 0.
 			longest = maxf(longest,streak)
+			var clear:bool = streak>0. and not world.pause_menu.first_ride.visible
+			var torso:Vector3=world.surfer.camera_anchor_world()
+			var bounds:=root.get_visible_rect().grow(-2.)
+			for anchor:Vector3 in [p,torso+Vector3.UP*.50]:
+				clear=clear and not world.chase.is_position_behind(anchor) and bounds.has_point(world.chase.unproject_position(anchor))
+			if clear:
+				for i in range(1,20):
+					var ray:Vector3=torso.lerp(world.chase.global_position,i/20.)
+					if ray.y<world.field.sample_height(ray.x,ray.z,world.sim_time)-.05 or world.field.shell_contact(ray,world.sim_time,.045):
+						clear=false;break
+			clear_streak=clear_streak+1./hz if clear else 0.
+			longest_clear=maxf(longest_clear,clear_streak)
 		worst_draft = maxf(worst_draft,world.field.sample_height(p.x,p.z,world.sim_time)-p.y)
 	var x: float = world.rider.position.x-start.x
 	var ok := dry and first < 9.0 and riding > 5*hz and worst_draft < .30 and x*(-1. if left else 1.)>4.
 	print("Sandbox 3: dry=%s; first ride %.2fs; riding %.2fs; max draft %.3fm; alongshore %.1fm" % [dry,first,float(riding)/hz,worst_draft,x])
 	if follow_pocket:
 		print("Under the actual roof continuously: %.2fs" % longest)
-		ok = ok and longest >= 2.0
+		print("Unobstructed rider in barrel: %.2fs" % longest_clear)
+		ok = ok and longest >= 2.0 and longest_clear >= 2.0
 	world.queue_free(); await process_frame; await process_frame
 	quit(0 if ok else 1)

@@ -21,18 +21,24 @@ el=90-(np.arange(H)+.5)*180/H
 x,y=np.meshgrid(az,el)
 sun=np.array([-14.95,16.10])
 alt=sat(y/90)
-sky=blend(rgb('cdd8d8'),rgb('265784'),alt**.43)
-sky=blend(sky,rgb('80aec3'),.30*np.exp(-((y-10)/13)**2))
+sky=blend(rgb('c9dedf'),rgb('23557f'),alt**.43)
+sky=blend(sky,rgb('77adc4'),.23*np.exp(-((y-10)/13)**2))
 dist=np.sqrt(((x-sun[0])*np.cos(np.radians(y)))**2+(y-sun[1])**2)
 sky=blend(sky,rgb('ffe7bf'),.94*np.exp(-(dist/16)**1.43))
 angle=np.arctan2(y-sun[1],x-sun[0])
 rays=.11*sat(np.cos(8*angle+noise(x,y,.10))+.5)*np.exp(-dist/12)
 sky=blend(sky,rgb('fff1d2'),rays)
 for a in [(.65,1.9),(1.,.51)]:sky=blend(sky,rgb('fff9da'),a[0]*np.exp(-(dist/a[1])**2))
+# Wind shears a few high, backlit ice streamers away from the sun.
+# Broad, low-contrast strokes leave blue sky and the sea horizon open.
+dx=(x-sun[0]+180.)%360.-180.; dy=y-sun[1]
+veil=smooth((dy+3.)/13.)*np.exp(-((dy-18.)/23.)**2-((dx-12.)/41.)**2)
+filaments=smooth((fbm(dx*.11-.080*dy+.34*np.sin(dy*.11), dy*.11-.17*dx, .94)+.26)/.90)
+sky=blend(sky,rgb('fff1da'),.28*veil*filaments)
 # Sculpt each cloud from a set of irregular turrets. Rim faces the same sun
 # that lights the waves; silhouette and soft shadow are baked, not billboards.
 clouds=[(-173,12,14,4),(-143,20,20,8),(-108,10,19,4),(-81,23,27,9),
-        (-53,14,16,6),(-39,9,10,4),(-27,6,6,2.4),(-5,6.8,7.3,2.5),
+        (-55,18,23,5),(-35,10,8,2.4),(-5,6.8,7.3,2.5),
         (13,13,16,6),(37,10,8,2.6),(57,21,23,8),(94,13,13,4),
         (128,20,18,5),(157,10,13,4)]
 for cx,base,w,h in clouds:
@@ -53,12 +59,19 @@ for cx,base,w,h in clouds:
     face=sat(.31+3.1*gy-np.sign(sun[0]-cx)*2.45*gx+.56*yy+.10*turb)
     cloud=blend(rgb('8293a4'),rgb('fff3db'),face)
     rim=(1-smooth(body*2.7))*smooth(yy*1.75)*.83
-    cloud=blend(cloud,rgb('fff2da'),rim); sky[idx]=blend(sky[idx],cloud,alpha*.97)
+    cloud=blend(cloud,rgb('fff2da'),rim); sky[idx]=blend(sky[idx],cloud,gaussian_filter(alpha,.7)*.95)
 # Render folded ridgelines at successive distances. Real depth ordering makes
 # the landfall asymmetric in either direction. No separate objects in the game.
 theta=np.radians(az)
-centres=[(-61,15,28),(-42,8,24),(-78,9,13),(-13,3,6.8),
-         (67,21,23),(104,14,16),(143,16,17),(-143,14,22)]
+centres=[(-62,14,32),(-42,8,23),(-84,10,15),(-13,3,6.8),
+         (67,15,28),(91,10,16),(132,15,21),(-156,12,22)]
+# Softer blue ridge behind the green capes, separated by a marine haze.
+rear=np.zeros_like(az)
+for cx,w,h in [(-79,33,17),(104,27,18),(157,22,13),(-156,24,13)]:
+    da=(az-cx+180.)%360.-180.
+    rear+=h*np.exp(-((da/w)**2))* (.78+.12*np.cos(np.radians(az*13.))+.11*np.sin(np.radians(az*25.)))
+backmask=smooth((rear[None,:]-y)*4.)*smooth(rear[None,:]/2.)*smooth((y+.1)*5)
+sky=blend(sky,blend(rgb('b8cace'),rgb('839eac'),sat(y/14)),backmask*.90)
 def soft_noise(x,z,frequency,i):
     a=x*frequency; b=z*frequency; k=np.floor(a).astype(int); j=np.floor(b).astype(int)
     u=smooth(a-k); v=smooth(b-j); grid=grids[i]
@@ -90,10 +103,10 @@ for r in np.linspace(4,32,396):
     sunward=np.sin(np.radians(sun[0]-ax))
     facing=(.72*side_slope*sunward-.35*depth_slope+.75)/np.sqrt(1+.26*side_slope**2+.22*depth_slope**2)
     lit=smooth((facing+.36)/1.7)
-    pigment=blend(rgb('324e60'),rgb('809675'),lit)
+    pigment=blend(rgb('1e494a'),rgb('7d9a59'),lit)
     bare=smooth((abs(side_slope)+abs(depth_slope)-4.)/4)*smooth((ht-6)/12)
     pigment=blend(pigment,blend(rgb('536471'),rgb('bcb59a'),lit),bare*.29)
-    pigment=blend(pigment,rgb('abb9bc'),sat((r-12)/38)*.7+sat(1-ht/4)*.13)
+    pigment=blend(pigment,rgb('aec4c1'),sat((r-10)/25)*.46+sat(1-ht/4)*.11)
     for k,c in enumerate(cols): sky[cut[c]:limit[c],c]=pigment[k]
     limit[cols]=cut[cols]
 sky[y<-.12]=rgb('a7c0c1')

@@ -5,6 +5,7 @@ const SURFACE := preload("res://water/analytic/sea_surface.gdshader")
 const LIP := preload("res://water/analytic/sea_lip.gdshader")
 const SPRAY := preload("res://water/analytic/crest_spray.gdshader")
 const GRAIN := preload("res://water/v2/sea_grain.png")
+const FOAM := preload("res://water/analytic/lather.jpg")
 const SKY := preload("res://water/analytic/sky_reflection.jpg")
 var _materials:Array[ShaderMaterial]=[]
 var _mist:ShaderMaterial
@@ -45,6 +46,7 @@ func _ready() -> void:
 	mist.multimesh=mist_mesh
 	_mist=ShaderMaterial.new()
 	_mist.shader=SPRAY
+	_mist.set_shader_parameter("lather",FOAM)
 	mist.material_override=_mist
 	mist.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mist)
@@ -60,6 +62,7 @@ func _bind(node:GeometryInstance3D,label:String,shader:Shader)->void:
 	mat.shader=shader
 	mat.set_shader_parameter("capillary",GRAIN)
 	mat.set_shader_parameter("skydome",SKY)
+	mat.set_shader_parameter("lather",FOAM)
 	node.name=label
 	node.material_override=mat
 	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -67,7 +70,7 @@ func _bind(node:GeometryInstance3D,label:String,shader:Shader)->void:
 	add_child(node)
 	_materials.append(mat)
 
-func advance(t:float,focus:Vector3,velocity:Vector3,wet:bool=true)->void:
+func advance(t:float,focus:Vector3,velocity:Vector3,wet:bool=true,rail_load:float=0.)->void:
 	var xz:=Vector2(focus.x,focus.z)
 	var speed:=Vector2(velocity.x,velocity.z).length()
 	var stamp:=t-_stamp>=.19 or t<_stamp
@@ -82,6 +85,7 @@ func advance(t:float,focus:Vector3,velocity:Vector3,wet:bool=true)->void:
 		_stamp=t
 	_mist.set_shader_parameter("sea_time",t)
 	_mist.set_shader_parameter("focus",xz)
+	_mist.set_shader_parameter("board_rail",Vector4(velocity.x,velocity.z,clampf(rail_load,-1.,1.),minf(1.,speed*.13) if wet else 0.))
 	for mat in _materials:
 		mat.set_shader_parameter("sea_time",t)
 		mat.set_shader_parameter("focus",xz)

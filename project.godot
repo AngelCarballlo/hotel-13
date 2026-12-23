@@ -26,6 +26,7 @@ pointing/emulate_touch_from_mouse=false
 common/physics_ticks_per_second=60
 
 [rendering]
+driver/depth_prepass/enable.web=false
 lights_and_shadows/directional_shadow/size.web=1024
 lights_and_shadows/directional_shadow/size.mobile=1024
 renderer/rendering_method="gl_compatibility"
