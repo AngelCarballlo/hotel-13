@@ -188,7 +188,7 @@ func render_row_into(xs_world: PackedFloat64Array, z: float, beds: PackedFloat64
 			_prepare_render_incident(t, ramp)
 		_sample_render_transects(z, t, ramp)
 	var cached := offset >= 0 and beds.size() >= offset+count
-	var weight := Plunge.face_weight(z) if plunge else 0.0
+	var weight := plunge.weight_at(z) if plunge else 0.0
 	for j in count:
 		var x := xs_world[j]
 		var bed := beds[offset+j] if cached else Bed.height(x,z)
@@ -257,7 +257,7 @@ func render_atlas_into(xs: PackedFloat64Array, zs: PackedFloat64Array, beds: Pac
 		var z := zs[iz]
 		var offset := iz*m
 		var wet_row := not _strips.is_empty() and z <= Z0 + DZ*(CELLS-1)
-		_render_weights[iz] = Plunge.face_weight(z) if plunge else 0.0
+		_render_weights[iz] = plunge.weight_at(z) if plunge else 0.0
 		if wet_row:
 			_sample_render_transects(z, t, ramp)
 			for ix in m:

@@ -8,6 +8,7 @@ uniform vec4 mint : source_color=vec4(.395,.777,.726,1.);
 uniform vec4 mist : source_color=vec4(.64,.803,.775,1.);
 uniform vec4 spume : source_color=vec4(.928,.955,.843,1.);
 uniform vec4 honey : source_color=vec4(.995,.885,.650,1.);
+uniform float whitecaps=0.;
 void fragment() {
 	vec3 v=normalize(INV_VIEW_MATRIX[3].xyz-world_p);
 	vec3 n=normalize(face_normal);
@@ -93,6 +94,12 @@ void fragment() {
 	ink=mix(ink,spume.rgb,film*(.06*fine_edge+.36*knot));
 #else
 	float fillet=clamp(breaking*.83+tip*.60+shore*(.59+.34*shore_surge),0.,1.);
+	// Broken whitewater riding the top of every standing crest.
+	float ragged=.5+.3*sin(.71*world_p.x+.23*world_p.z+ocean_time*.9)+.2*sin(.29*world_p.x-ocean_time*.6);
+	float high=world_p.y+(ragged-.5)*1.4;
+	float cap=whitecaps*smoothstep(3.3,4.4,high)*(1.-smoothstep(.07,.22,steep))
+		*smoothstep(.45,.85,ragged)*(1.-smoothstep(70.,190.,length(INV_VIEW_MATRIX[3].xyz-world_p)));
+	fillet=clamp(fillet+cap*.72,0.,1.);
 	float cut=.05*stroke+.055*crosswave;
 	ink=mix(ink,mist.rgb,smoothstep(.15,.55,fillet+cut)*.83);
 	ink=mix(ink,spume.rgb,smoothstep(.46,.79,fillet+cut));

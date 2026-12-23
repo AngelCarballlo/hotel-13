@@ -90,6 +90,10 @@ func _ready() -> void:
 	coast.set_bed_sampler(BED.height)
 	water_v2.coastal.plunge = preload("res://water/v2/plunging_wave.gd").new()
 	water_v2.coastal.plunge.origin = sim_time
+	water_v2.coastal.plunge.whole_sea = not "--free-surf" in OS.get_cmdline_user_args()
+	ocean.whole_sea = water_v2.coastal.plunge.whole_sea
+	for mat in _water_materials:
+		mat.set_shader_parameter("whitecaps",1.0 if ocean.whole_sea else 0.0)
 	breaker.plunge = water_v2.coastal.plunge
 	ocean.configure(water_v2.coastal,_water_materials[0],_water_materials[1])
 	# The curling bank has support (-30,14); outside it the same navigable

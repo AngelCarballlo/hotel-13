@@ -734,10 +734,10 @@ func _integrate_physical_water(dt: float, t: float, flying: bool) -> void:
 				force += board_drive * (HULL_MASS * drive_force * brake_cut *
 					smoothstep(.015,.13,wet_bulk) * lerpf(.55,1.0,calm))
 				var outgoing := maxf(0.0,velocity.z) * smoothstep(-21.0,-9.0,position.z)
-				outgoing += minf(0.0,velocity.z) * (1.0-smoothstep(-130.0,-116.0,position.z))
+				outgoing += minf(0.0,velocity.z) * (1.0-smoothstep(-362.0,-344.0,position.z))
 				force -= Vector3.BACK * (HULL_MASS * outgoing * 1.25)
-				var side_drift := maxf(0.0,velocity.x) * smoothstep(25.0,43.0,position.x)
-				side_drift += minf(0.0,velocity.x) * (1.0-smoothstep(-49.0,-31.0,position.x))
+				var side_drift := maxf(0.0,velocity.x) * smoothstep(125.0,143.0,position.x)
+				side_drift += minf(0.0,velocity.x) * (1.0-smoothstep(-149.0,-131.0,position.x))
 				force -= Vector3.RIGHT * (HULL_MASS * side_drift * 1.35)
 			else:
 				force += heading * (HULL_MASS * minf(6.7,shortfall*3.0) * calm * smoothstep(.015,.13,wet_bulk))
@@ -853,7 +853,7 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 		# Guide an outgoing line into the next rideable face. The arcade
 		# course bends back before the shore, not through an invisible wall.
 		var shore := smoothstep(-24.0,-11.0,position.z)
-		var offshore := 1.0-smoothstep(-128.0,-114.0,position.z)
+		var offshore := 1.0-smoothstep(-360.0,-340.0,position.z)
 		var bearing := steer.normalized() if steer.length_squared() > .01 else heading
 		var edge := shore if bearing.z >= 0.0 else offshore
 		if edge > 0.0:
@@ -861,9 +861,9 @@ func _surf_physical(intent: Vector3, dt: float, t: float) -> void:
 			var return_dir := Vector3(side_sign*.84,0.0,-.55 if bearing.z >= 0.0 else .55)
 			steer = bearing.lerp(return_dir,edge).normalized()*maxf(0.75,steer.length())
 		bearing = steer.normalized() if steer.length_squared() > .01 else heading
-		var lateral_edge := smoothstep(19.0,43.0,position.x) if bearing.x >= 0.0 else 1.0-smoothstep(-49.0,-25.0,position.x)
+		var lateral_edge := smoothstep(120.0,145.0,position.x) if bearing.x >= 0.0 else 1.0-smoothstep(-145.0,-120.0,position.x)
 		if lateral_edge > 0.0:
-			var return_z := -.85 if position.z > -53.0 else .85
+			var return_z := -.85 if position.z > -170.0 else .85
 			var return_dir := Vector3(-signf(bearing.x)*.53,0.0,return_z)
 			steer = bearing.lerp(return_dir,lateral_edge).normalized()*maxf(0.75,steer.length())
 	var turn_gain := lerpf(1.34,1.05,barrel) if easy_handling else 1.0
