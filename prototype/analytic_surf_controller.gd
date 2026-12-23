@@ -24,6 +24,8 @@ var _upstroke_start:=Vector2.ZERO
 var _upstroke_at:=-1.
 var _upstroke_last:=-1.
 var _flick_span:=35.
+var _crest_rise := 0.0
+var _crest_lock := 0.0
 
 func _wave_jumps() -> bool: return false
 
@@ -76,6 +78,8 @@ func place_on_board(point:Vector3,direction:Vector3,speed:float,t:float,recoveri
 
 func _step(dt:float,t:float)->void:
 	_clock+=dt;_cut_for=maxf(0.,_cut_for-dt)
+	_crest_lock=maxf(0.,_crest_lock-dt)
+	if state!=&"surf": _crest_rise=0.
 	_read_keys(dt)
 	_gesture.advance(dt,state==&"surf")
 	charge=_gesture.charge
@@ -155,7 +159,16 @@ func _step(dt:float,t:float)->void:
 			var stroke:=maxf(0.,-stick.y)
 			speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
 			planar=heading*clampf(speed,0.,21.)+_flat(flow).limit_length(2.5)*(.16*dt)
+			# Launch only after climbing a steep face and unloading at its crest.
+			# Leave the barrel trim and existing cutback dynamics untouched.
+			var climb := tangent.y*speed
+			_crest_rise=maxf(climb,_crest_rise-9.0*dt)
+			if _crest_lock<=0. and speed>7.5 and _crest_rise>3.0 and climb<.8 and absf(stick.x)<.22 and stick.y<-.65 and tube_amount<.04 and h-ground>1.5:
+				_requested_jump=clampf(_crest_rise/7.0,.4,1.)
+				_jump_window=.1
 			if _requested_jump>0 and _jump_window>0:
+				_crest_lock=1.2
+				_crest_rise=0.
 				_state(&"air");_air_for=0.;_intentional_flight=true
 				# Pop relative to the moving face. A rising wave must not swallow a
 				# jump, and a falling one must not fling the rider like a launch pad.
