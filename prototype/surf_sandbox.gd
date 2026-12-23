@@ -29,7 +29,7 @@ func _ready() -> void:
 	rider.set_ground_height(coast.sample_ground)
 	rider.easy_handling = true
 	rider.position = Vector3(0, BED.height(0, 20.5), 20.5)
-	pause_menu.pause_guide = "Arrastra hacia el mar para remar. Inclina el rumbo a un lado para tomar la ola. Sube una cresta con velocidad para saltar de forma natural."
+	pause_menu.pause_guide = "Arrastra hacia el mar para remar. Inclina el rumbo a un lado para tomar la ola. Para saltar, desliza hacia arriba y suelta."
 	for node in [coast, sea, rider, chase, sound, pause_menu]: add_child(node)
 	rider.add_child(surfer)
 	surfer.set_arcade_pose(true)
