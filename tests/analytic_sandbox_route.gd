@@ -26,22 +26,35 @@ func run() -> void:
 	root.push_input(press, true)
 	var start: Vector3 = world.rider.position
 	var dry: bool = start.y > world.field.sample_height(start.x,start.z,world.sim_time)
+	var follow_pocket := "pocket" in OS.get_cmdline_user_args()
+	var commit_turn := false
+	var streak := 0.0
+	var longest := 0.0
 	var first := INF
 	var riding := 0
 	var worst_draft := 0.0
-	for tick in 16*hz:
+	for tick in (24 if follow_pocket else 16)*hz:
 		var t := float(tick)/hz
-		var target := Vector2.UP if t < 7.0 else Vector2(-.65 if left else .65,-.75)
+		commit_turn = commit_turn or (world.rider.state == &"swim" if follow_pocket else t >= 7.0)
+		var target := Vector2(-.65 if left else .65,-.75) if commit_turn else Vector2.UP
 		var drag := InputEventScreenDrag.new()
 		drag.index = 1; drag.position = centre + target.normalized()*minf(140,centre.y*.8)
 		root.push_input(drag, true)
 		world.step_simulation(1./hz)
-		if world.rider.state != &"surf": continue
+		if world.rider.state != &"surf":
+			streak = 0.0
+			continue
 		first = minf(first,t); riding += 1
 		var p: Vector3 = world.rider.position
+		if follow_pocket:
+			streak = streak + 1./hz if world.field.tube_amount(p+Vector3.UP*.8,world.sim_time) > .04 else 0.
+			longest = maxf(longest,streak)
 		worst_draft = maxf(worst_draft,world.field.sample_height(p.x,p.z,world.sim_time)-p.y)
 	var x: float = world.rider.position.x-start.x
 	var ok := dry and first < 9.0 and riding > 5*hz and worst_draft < .30 and x*(-1. if left else 1.)>4.
 	print("Sandbox 3: dry=%s; first ride %.2fs; riding %.2fs; max draft %.3fm; alongshore %.1fm" % [dry,first,float(riding)/hz,worst_draft,x])
+	if follow_pocket:
+		print("Under the actual roof continuously: %.2fs" % longest)
+		ok = ok and longest >= 2.0
 	world.queue_free(); await process_frame; await process_frame
 	quit(0 if ok else 1)

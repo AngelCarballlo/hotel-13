@@ -4,15 +4,16 @@ const float V3_PERIOD = 54.0;
 const float V3_SPEED = 5.1;
 const float V3_REEF = -22.0;
 const float V3_FIRST = -39.0;
+float v3_refract(float x){float d=max(0.,x);return .42*(d-5.*(1.-exp(-d/5.)));}
 float v3_id(float x,float z,float t) {
-    return floor((z - V3_FIRST - V3_SPEED*t + 0.52*(sqrt(x*x+49.0)-7.0)-.26*x)/V3_PERIOD+0.5);
+    return floor((z - V3_FIRST - V3_SPEED*t + 0.52*(sqrt(x*x+49.0)-7.0)-.26*x+v3_refract(x))/V3_PERIOD+0.5);
 }
 vec3 v3_crest(float x,float t,float id) {
     float bx=x-6.0*sin(2.15*id);float ax=sqrt(bx*bx+36.0), ph=.075*x+1.6*id;
-    float c = V3_FIRST+V3_SPEED*t+id*V3_PERIOD-.52*(ax-6.0)+.26*x+2.4*sin(ph);
+    float c = V3_FIRST+V3_SPEED*t+id*V3_PERIOD-.52*(ax-6.0)+.26*x+2.4*sin(ph)-v3_refract(x);
     float giant = 1.0-step(0.5,abs(mod(id+3.0,7.0)));
     float a = (1.0+1.25*giant)*(0.97+0.05*cos(id*2.4));
-    return vec3(c,a,-.52*bx/ax+.26+.18*cos(ph));
+    return vec3(c,a,-.52*bx/ax+.26+.18*cos(ph)-.42*(1.-exp(-max(x,0.)/5.)));
 }
 vec2 v3_ramp(float lo,float hi,float v) {
     float a=clamp((v-lo)/(hi-lo),0.0,1.0);return vec2(a*a*(3.0-2.0*a),6.0*a*(1.0-a)/(hi-lo));

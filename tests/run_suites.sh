@@ -21,7 +21,7 @@ suite() {
   export XDG_DATA_HOME="$LOGDIR/$name/data" XDG_CONFIG_HOME="$LOGDIR/$name/config"
   mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" || return 1
   case "$test" in
-    tests/analytic_sandbox_route.gd) { run 30 "$test" && run 30 "$test" -- --analytic-sea --compact left && run 30 "$test" -- --analytic-sea right; } >"$log" || rc=1 ;;
+    tests/analytic_sandbox_route.gd) { run 30 "$test" && run 30 "$test" -- --analytic-sea --compact left && run 30 "$test" -- --analytic-sea right && run 30 "$test" -- --analytic-sea pocket --compact right && run 30 "$test" -- --analytic-sea pocket left; } >"$log" || rc=1 ;;
     tests/analytic_swell.gd|tests/analytic_rider.gd) run 30 "$test" >"$log" || rc=1 ;;
     tests/hydro_trace_v2.gd) run 120 "$test" -- 32f20ebac3fce6acdafb5a808bac534b041d3eb0df874d72bdad8ae00e586e72 >"$log" || rc=1 ;;
     tests/sandbox_play.gd|tests/camera_shell_route.gd) { run 180 "$test" && run 180 "$test" -- --compact; } >"$log" || rc=1 ;;

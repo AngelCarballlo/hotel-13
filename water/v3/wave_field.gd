@@ -6,16 +6,21 @@ const SPEED := 5.1
 const REEF := -22.0
 const FIRST := -39.0
 
+# The right reef shoulder bends back out to sea rather than closing out on sand.
+func _refract(x:float) -> float:
+	var d:=maxf(0.,x)
+	return .42*(d-5.*(1.-exp(-d/5.)))
+
 func _id(x: float,z: float,t: float) -> int:
-	return floori((z-FIRST-SPEED*t+0.52*(sqrt(x*x+49.0)-7.0)-.26*x)/PERIOD+0.5)
+	return floori((z-FIRST-SPEED*t+0.52*(sqrt(x*x+49.0)-7.0)-.26*x+_refract(x))/PERIOD+0.5)
 
 func _crest(x: float,t: float,id: int) -> Vector3:
 	var bx := x-6.0*sin(2.15*id)
 	var ax := sqrt(bx*bx+36.0)
 	var ph := .075*x+1.6*id
-	var c := FIRST+SPEED*t+id*PERIOD-.52*(ax-6.0)+.26*x+2.4*sin(ph)
+	var c := FIRST+SPEED*t+id*PERIOD-.52*(ax-6.0)+.26*x+2.4*sin(ph)-_refract(x)
 	var a := (2.25 if posmod(id+3,7)==0 else 1.0)*(0.97+0.05*cos(id*2.4))
-	return Vector3(c,a,-.52*bx/ax+.26+.18*cos(ph))
+	return Vector3(c,a,-.52*bx/ax+.26+.18*cos(ph)-.42*(1.-exp(-maxf(x,0.)/5.)))
 
 func _life(c: float) -> float:
 	return smoothstep(-48.0,-29.0,c)*(1.0-smoothstep(-12.0,6.0,c))
