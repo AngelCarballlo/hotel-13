@@ -40,6 +40,7 @@ var easy_handling := false:
 	set(value):
 		easy_handling = value
 		_gesture.easy = value
+		_gesture.steer_only = value and _wave_jumps()
 var state: StringName = &"walk"
 var velocity := Vector3.ZERO
 var surface_normal := Vector3.UP
@@ -119,7 +120,11 @@ var _has_lane := false
 var _haptic_sent := false
 # Keyboard / gamepad stick and jump button (easy handling only).
 var _key_axis := Vector2.ZERO
+var _wave_flight := false # Auto crest jumps only spin on a full-side thumb.
 var _ride_for := 0.0 # Time on the face since the last touchdown.
+
+## Prototypes with their own jump gesture override this.
+func _wave_jumps() -> bool: return true
 
 func _init() -> void:
 	_bed.ground = _ground_y
@@ -404,7 +409,7 @@ func _step(dt: float, t: float) -> void:
 		# The gesture already removes touch slop. Set a single progressive
 		# rail angle; weighting its length again squares small corrections.
 		var turn := stick.x
-		intent = heading.rotated(Vector3.UP, -turn * 0.95) if absf(turn) > 0.02 else Vector3.ZERO
+		intent = heading.rotated(Vector3.UP, -turn * 0.92) if absf(turn) > 0.02 else Vector3.ZERO
 	if state != &"walk": _read_water(t)
 	if _requested_jump > 0.0:
 		if state == &"surf" and _can_launch() and _jump_window > 0.0:
@@ -952,6 +957,7 @@ func _crest_launch(t: float) -> bool:
 	_jump_direction = heading
 	_take_off(t)
 	_requested_jump = 0.0
+	_wave_flight = true
 	return state == &"air"
 
 func _air_physical(intent: Vector3, dt: float, t: float) -> void:
@@ -969,7 +975,7 @@ func _air_physical(intent: Vector3, dt: float, t: float) -> void:
 	if easy_handling:
 		# Free spin in the air; let go and the nose comes back to the travel line.
 		var stick_x := _stick().x
-		var yaw := -signf(stick_x)*smoothstep(0.55,1.0,absf(stick_x))*6.5*dt if _intentional_flight else 0.0
+		var yaw := -signf(stick_x)*smoothstep(0.55 if _wave_flight else 0.1,1.0,absf(stick_x))*7.5*dt if _intentional_flight else 0.0
 		if is_zero_approx(yaw) and _flat(velocity).length_squared() > 4.0:
 			# Holding a rail over a crest is still a carve, not a spin trick.
 			# Stay lined up with the airborne path; allow a modest nose set
@@ -1064,6 +1070,11 @@ func _air_contact_step(dt:float,t:float) -> void:
 	_pitch_rate *= lerpf(0.65,0.28,clean_angle)
 	_bank_rate *= lerpf(0.65,0.28,clean_angle)
 	_physical_dry_for = 0.0
+	# Sticking a real air pays back speed, so one jump sets up the next.
+	if easy_handling and _air_for > 0.7:
+		var boosted := (_flat(velocity) + heading * 3.0).limit_length(14.5)
+		velocity.x = boosted.x
+		velocity.z = boosted.z
 	_state(&"surf")
 	landed.emit(impact,true)
 
@@ -1151,6 +1162,7 @@ func _can_launch() -> bool:
 
 func _take_off(t: float) -> void:
 	if not _can_launch(): return
+	_wave_flight = false
 	_intentional_flight = _physical_sampler.is_valid()
 	if _physical_sampler.is_valid():
 		_sample_support(t) # Curvature only. Do not write to the board height.
@@ -1173,6 +1185,7 @@ func _take_off(t: float) -> void:
 		upward += packed*push*(1.34 + .85*lip + 1.05*aerial)
 	if easy_handling and _intentional_flight:
 		upward = minf((upward + 1.25 + 0.65*_requested_jump) * 1.3, 15.0)
+		upward = maxf(upward, 7.5)
 	velocity += _jump_direction * (0.55 + _requested_jump * 1.45) + heading * lip * (0.62 + aerial * 0.45)
 	# The jump adds an impulse to the ridden face. Replacing hull velocity
 	# with a world-space target makes a descending giant swell launch the

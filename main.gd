@@ -9,6 +9,7 @@ const WATER_MATERIALS := preload("res://water/v2/materials.gd")
 const SPRAY := preload("res://water/v2/spray.gd")
 const COAST := preload("res://coast/coast.gd")
 const RIDER := preload("res://rider/surf_controller.gd")
+const ARCADE_FX := preload("res://presentation/arcade_fx.gd")
 const SURFER := preload("res://presentation/surfer_visual.gd")
 const CAMERA := preload("res://presentation/chase_camera.gd")
 const AUDIO := preload("res://coast/surf_audio.gd")
@@ -123,6 +124,10 @@ func _ready() -> void:
 	rider.position = BEACH_START if easy else Vector3(0.0,0.42,6.0)
 	for node in [coast,ocean,breaker,spray,rider,chase,sound,pause_menu]:
 		add_child(node)
+	if easy:
+		var fx := ARCADE_FX.new()
+		add_child(fx)
+		fx.bind(rider, chase)
 	breaker.breaking_sample.connect(spray.emit_break)
 	breaker.reentry.connect(spray.emit_reentry)
 	breaker.reentry.connect(impact_foam.deposit)

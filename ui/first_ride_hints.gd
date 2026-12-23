@@ -5,8 +5,8 @@ extends PanelContainer
 enum Tip { MOVE, CROUCH, JUMP }
 const COPY := [
 	"Arrastra hacia el mar. Gira en diagonal para coger la ola.",
-	"Gira a los lados; arriba acelera, abajo frena. Sube la ola con velocidad para volar.",
-	"En el aire, gira a fondo a un lado para rotar.",
+	"Gira a los lados; arriba acelera, abajo frena.",
+	"Sube la ola con velocidad y la cresta te lanza. En el aire, gira a fondo.",
 ]
 const DISPLAY_SECONDS := 3.8
 const PREF_KEY := "first_ride_hints"
@@ -66,7 +66,7 @@ func observe(dt: float, state: StringName, crouching: bool) -> void:
 		if not _was_seen(Tip.MOVE):
 			next = Tip.MOVE
 	elif state == &"surf":
-		if crouching:
+		if crouching or (_was_seen(Tip.CROUCH) and not _was_seen(Tip.JUMP)):
 			if not _was_seen(Tip.CROUCH):
 				_complete(Tip.CROUCH)
 			if not _was_seen(Tip.JUMP):

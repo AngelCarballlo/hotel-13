@@ -6,6 +6,7 @@ const OPEN_SURF_BOOM := 1.10
 const MIN_ZOOM := .55
 const MAX_ZOOM := 3.0
 var _arcade_framing := false
+var _punch := 0.0 # Brief extra lens degrees on takeoff and touchdown.
 var _zoom_goal := 1.0
 var _zoom := 1.0
 var _yaw := 0.0
@@ -52,6 +53,9 @@ func _ready() -> void:
 func set_zoom_factor(value:float)->void:
 	if is_finite(value):
 		_zoom_goal=clampf(value,MIN_ZOOM,MAX_ZOOM)
+
+func punch(degrees: float) -> void:
+	_punch = maxf(_punch, degrees)
 
 func set_arcade_framing(enabled: bool) -> void:
 	_arcade_framing = enabled
@@ -118,6 +122,7 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 	if delta <= 0.0:
 		return
 	var dt := minf(delta,0.1)
+	_punch = move_toward(_punch,0.0,14.0*dt)
 	var wiping_out := state == &"wipeout"
 	_remount_view_for = maxf(0.0,_remount_view_for-dt)
 	if _was_wiping_out and not wiping_out: _remount_view_for = 0.18
@@ -137,8 +142,8 @@ func advance(delta: float, target_position: Vector3, velocity: Vector3, state: S
 		direction = direction.lerp(travel,smoothstep(1.0,8.0,speed)*0.34).normalized()
 	var goal_yaw := atan2(-direction.x,-direction.z)
 	var difference := angle_difference(_yaw,goal_yaw)
-	var yaw_step := difference * (1.0-exp(-(5.4 if riding else 3.8)*dt))
-	var yaw_limit := (3.2 if riding else 1.82)*dt
+	var yaw_step := difference * (1.0-exp(-(4.6 if riding else 3.8)*dt))
+	var yaw_limit := (2.6 if riding else 1.82)*dt
 	_yaw += clampf(yaw_step,-yaw_limit,yaw_limit)
 	var forward := Vector3(-sin(_yaw),0,-cos(_yaw))
 	var right := forward.cross(Vector3.UP)
@@ -389,6 +394,7 @@ func _composition(target: Vector3, forward: Vector3, velocity: Vector3, state: S
 		if state == &"air":
 			rear += 1.2*open_lens
 			angle += 3.0*open_lens
+		angle += _punch*open_lens
 	var right := forward.cross(Vector3.UP)
 	var pivot:=target+Vector3.UP*focus_height
 	var camera_pos:=pivot+(-forward*rear+Vector3.UP*(height-focus_height)+right*side)*_zoom

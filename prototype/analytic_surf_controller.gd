@@ -25,6 +25,8 @@ var _upstroke_at:=-1.
 var _upstroke_last:=-1.
 var _flick_span:=35.
 
+func _wave_jumps() -> bool: return false
+
 func begin_pointer(id:int,point:Vector2,viewport_size:Vector2) -> bool:
 	var began:=super.begin_pointer(id,point,viewport_size)
 	if began:

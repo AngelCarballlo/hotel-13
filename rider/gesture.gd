@@ -10,6 +10,7 @@ const RECENTER_SECONDS := .12
 const RECENTER_RATIO := .78
 
 var easy := false
+var steer_only := false # Arcade surf: the wave jumps, not the thumb.
 var steering := Vector2.ZERO
 var charge := 0.0
 var mode := Mode.IDLE
@@ -93,7 +94,7 @@ func advance(dt: float, may_charge: bool) -> void:
 		if _steering_engaged:
 			return
 	# Arcade: a held thumb only ever steers. Jumps come from the wave.
-	if easy:
+	if steer_only:
 		return
 	if may_charge:
 		_eligible_hold += step
@@ -133,9 +134,11 @@ func release(id: int, point: Vector2) -> Dictionary:
 	if not active() or id != pointer_id: return {}
 	drag(id, point)
 	var jump := {}
-	if not easy and jump_armed() and _offset.length() >= _jump_span:
+	if easy and not steer_only and mode == Mode.PENDING:
+		jump = {"strength": 0.55, "direction": Vector2.UP}
+	elif jump_armed() and (easy or _offset.length() >= _jump_span):
 		var direction := _offset.normalized() if _offset.length() >= _jump_span else Vector2.UP
-		jump = {"strength": charge, "direction": direction}
+		jump = {"strength": maxf(charge,0.42) if easy else charge, "direction": direction}
 	cancel()
 	return jump
 
