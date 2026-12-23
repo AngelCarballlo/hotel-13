@@ -104,6 +104,11 @@ func _ready() -> void:
 	breaker.reentry.connect(water_v2.coastal.queue_reentry)
 	breaker.set_bulk_samplers(water_v2.sample_velocity,water_v2.sample_normal)
 	water_v2.breaker = breaker
+	# Forgiving handling is the game. `--free-surf` keeps the strict simulation.
+	var easy := not "--free-surf" in OS.get_cmdline_user_args()
+	rider.easy_handling = easy
+	chase.set_arcade_framing(easy)
+	surfer.set_arcade_pose(easy)
 	rider.set_wave_field(water_v2)
 	rider.enable_physical_water(water_v2.fluid_segments)
 	rider.set_ground_height(coast.sample_ground)
@@ -283,6 +288,8 @@ func _apply_world(delta:float, hold_water_uploads := false) -> void:
 
 
 func _input(event:InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		sound.start()
 	var mouse: bool = event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT
 	var touch: bool = event is InputEventScreenTouch and event.pressed
 	if mouse or touch:
