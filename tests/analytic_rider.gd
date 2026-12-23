@@ -30,7 +30,6 @@ func trial(slope:float,turn:float,hz:int, jump:=false) -> Dictionary:
 	for i in range(3*hz):
 		if jump and i==int(.60*hz):
 			r.end_pointer(1,touch+Vector2(45,-25))
-			r.ollie(.65) # Scripted fixture, not a player binding.
 		r.advance(dt,(i+1)*dt)
 		var dy:float=r.position.y-f.sample_height(r.position.x,r.position.z,0.)
 		high=maxf(high,dy);depth=minf(depth,dy)
