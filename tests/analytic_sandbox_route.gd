@@ -17,6 +17,8 @@ func run() -> void:
 	if not analytic:
 		print("Legacy sandbox only: ", world.scene_file_path); quit(0); return
 	world.set_physics_process(false)
+	# Fast-forward in physics space, not against the last interpolated render camera.
+	await physics_frame
 	world.sound.set_muted(true)
 	var hz := Engine.physics_ticks_per_second
 	var centre := root.get_visible_rect().size * .5

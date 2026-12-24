@@ -40,7 +40,7 @@ var easy_handling := false:
 	set(value):
 		easy_handling = value
 		_gesture.easy = value
-		_gesture.steer_only = value and _wave_jumps()
+		_gesture.steer_only = value and _steer_only_gesture()
 var state: StringName = &"walk"
 var velocity := Vector3.ZERO
 var surface_normal := Vector3.UP
@@ -123,8 +123,8 @@ var _key_axis := Vector2.ZERO
 var _wave_flight := false # Auto crest jumps only spin on a full-side thumb.
 var _ride_for := 0.0 # Time on the face since the last touchdown.
 
-## Prototypes with their own jump gesture override this.
-func _wave_jumps() -> bool: return true
+## The analytic route keeps its thumb flick as well as natural crest launches.
+func _steer_only_gesture() -> bool: return true
 
 func _init() -> void:
 	_bed.ground = _ground_y

@@ -34,10 +34,10 @@ func _crest(x: float,t: float,id: int) -> Vector3:
 	x=geo.x
 	var bx := x-6.0*sin(2.15*id)
 	var ax := sqrt(bx*bx+36.0)
-	var ph := .075*x+1.6*id
-	var c := FIRST+SPEED*t+id*PERIOD-.52*(ax-6.0)+.26*x+2.4*sin(ph)-_refract(x)
+	var ph := .047*x+1.6*id
+	var c := FIRST+SPEED*t+id*PERIOD-.52*(ax-6.0)+.26*x+1.35*sin(ph)-_refract(x)
 	var a := (2.25 if posmod(id+3,7)==0 else 1.0)*(0.97+0.05*cos(id*2.4))
-	return Vector3(c,a,geo.y*(-.52*bx/ax+.26+.18*cos(ph)-.42*(1.-exp(-maxf(x,0.)/5.))))
+	return Vector3(c,a,geo.y*(-.52*bx/ax+.26+.06345*cos(ph)-.42*(1.-exp(-maxf(x,0.)/5.))))
 
 func _life(c: float) -> float:
 	return smoothstep(-48.0,-29.0,c)*(1.0-smoothstep(-12.0,6.0,c))
@@ -60,10 +60,10 @@ func _ocean(x: float,z: float,t: float) -> Vector4:
 	var d := z-ca.x
 	var w := 0.034 if d>=0.0 else 0.012
 	var f := exp(-d*d*w)
-	var e := exp(-0.027*(d-7.8)*(d-7.8))
-	var l := clampf((absf(d)-17.0)/9.0,0.0,1.0)
+	var e := exp(-0.024*(d-10.0)*(d-10.0))
+	var l := clampf((absf(d)-16.0)/5.5,0.0,1.0)
 	var env := 1.0-l*l*(3.0-2.0*l)
-	var env_d := -6.0*l*(1.0-l)*signf(d)/9.0
+	var env_d := -6.0*l*(1.0-l)*signf(d)/5.5
 	var s := clampf((z+4.0)/22.0,0.0,1.0)
 	var shoal := 1.0-s*s*(3.0-2.0*s)
 	var sz := -6.0*s*(1.0-s)/22.0
@@ -76,8 +76,8 @@ func _ocean(x: float,z: float,t: float) -> Vector4:
 	var outer:=_ramp(24.0,85.,absf(xbank))
 	var side:=1.-.85*outer.x
 	var sx:=-.85*outer.y*signf(xbank)*geo.y
-	var v := (9.65*f-4.1*e)*ca.y
-	var dv := (-19.3*w*d*f+0.2214*(d-7.8)*e)*ca.y
+	var v := (10.45*f-1.65*e)*ca.y
+	var dv := (-20.9*w*d*f+0.0792*(d-10.0)*e)*ca.y
 	var p := 0.075*x-0.11*z+t*0.68
 	var rc := 0.12*cos(p)
 	var raw := v*env*bank*side+0.12*sin(p)
@@ -129,14 +129,14 @@ func _lip_life(x:float,id:int,c:float) -> float:
 # Reef sections pitch by different amounts. The toe is a travelling curve, not
 # a uniform line painted parallel to the crest. Giants throw a wider lip.
 func _throw(x:float,id:int,scale:float,life:float) -> float:
-	return sqrt(scale)*life*(6.85+1.25*sin(.145*x+1.73*id))
+	return sqrt(scale)*life*(7.15+.45*sin(.067*x+1.73*id))
 
 # A breaking point advances outwards from the peak. The tongue has a free
 # airborne end until its local drop has actually reached the trough.
 func _pitch(x:float,id:int,c:float)->float:
 	var bx:=_reef(x).x-6.*sin(2.15*id)-7.*sin(1.7*id+.71)
-	var age:=c-.31*(sqrt(bx*bx+9.)-3.)+1.5*sin(.14*x+id)
-	return smoothstep(-48.,-25.,age)
+	var age:=c-.31*(sqrt(bx*bx+9.)-3.)+.55*sin(.065*x+id)
+	return smoothstep(-48.,-29.,age)
 
 func _lip_vertex(x: float,u: float,ca: Vector3,life: float,h: float,endp: Vector4,toe: float) -> Vector3:
 	var arc:=sin(PI*u)
@@ -173,7 +173,7 @@ func shell_contact(point: Vector3,t: float,radius: float) -> bool:
 	var last := Vector3(point.x,h,ca.x)
 	var reach:=_pitch(point.x,id,ca.x)
 	for i in range(1,13):
-		var next := _lip_vertex(point.x,i/12.0,ca,life,h,endp,toe)
+		var next := _lip_vertex(point.x,reach*i/12.0,ca,life,h,endp,toe)
 		var diff := next-last
 		var along := clampf((point-last).dot(diff)/maxf(diff.length_squared(),0.000001),0.0,1.0)
 		if point.distance_squared_to(last+along*diff)<=r*r:

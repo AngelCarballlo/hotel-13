@@ -209,6 +209,33 @@ def cluster(cx,cz,count):
         radius=rng.uniform(.30,2.5)
         x=cx+rng.gauss(0,3.8);z=cz+rng.gauss(0,2)
         stone(x,z,radius,radius*rng.uniform(.38,.72),radius*rng.uniform(.52,1.15),rng.uniform(-1,1))
+def windsock(x,z):
+    # A single landward reference visible from the break. Pigment and flutter
+    # ride the two existing coastline batches; there is no extra draw or collider.
+    base=v(x,elevation(x,z)-.12,z); top=base+v(0,5.6,0)
+    for i in range(6):
+        a,b=i*pi/3,(i+1)*pi/3
+        lo=v(.095*cos(a),0,.095*sin(a)); hi=v(.095*cos(b),0,.095*sin(b))
+        shade=color('9A795A',.94+.08*cos(a))
+        land.tri(base+lo,base+hi,top+hi*.7,shade,lo)
+        land.tri(base+lo,top+hi*.7,top+lo*.7,shade,lo)
+    # The cuff stays pinned to the pole; the narrow tail takes the existing
+    # tip-weighted wind. Hard colour boundaries keep the stripes legible at sea.
+    axis=unit(v(1,0,.24)); side=v(-axis[2],0,axis[0]); up=v(0,1,0)
+    def ring(t,i):
+        a=i*pi/3
+        normal=up*cos(a)+side*sin(a)
+        pos=top-up*(.34+.42*t*t)+axis*(2.9*t)+normal*(.36-.18*t)
+        return pos,normal
+    for band in range(5):
+        ta,tb=band/5,(band+1)/5
+        shade=color('C46742' if band%2==0 else 'ECE3CB')
+        for i in range(6):
+            a,na=ring(ta,i); b,nb=ring(ta,(i+1)%6)
+            c,nc=ring(tb,(i+1)%6); d,nd=ring(tb,i)
+            foliage.tri(a,b,c,shade,na+nb,(ta,ta,tb),(na,nb,nc))
+            foliage.tri(a,c,d,shade,na+nb,(ta,tb,tb),(na,nc,nd))
+
 def build():
     # The sand walk line/paddle lane remains open. Rocky flanks frame it from the lineup.
     for sign,ax,az in [(-1,56,17),(1,84,21)]:
@@ -228,6 +255,8 @@ def build():
         for _ in range(n):
             x=cx+rng.gauss(0,1.9);z=cz+rng.gauss(0,.72);s=rng.uniform(.08,.32)
             stone(x,z,s,s*.49,s*.71,rng.random()*pi)
+    windsock(18.5,15.)
+
 def pack():
     d={'asset':{'version':'2.0','generator':'Gherkin Games / hand-defined coastal forms'},'scene':0,'scenes':[{'nodes':[0,1]}],'nodes':[],'meshes':[],'buffers':[],'bufferViews':[],'accessors':[]}
     data=bytearray()

@@ -19,9 +19,17 @@ var sound = SOUND.new()
 var pause_menu = MENU.new()
 var sim_time := 0.0
 var _mood := ColorRect.new()
+var _smooth_render := false
+var _restore_interpolation := false
+var _prev_time := 0.0
+var _prev_focus := Vector2.ZERO
 
 func _ready() -> void:
-	if OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args():
+	_smooth_render = pause_menu.compact_profile
+	set_process(_smooth_render)
+	if _smooth_render:
+		_restore_interpolation = not get_tree().physics_interpolation
+		get_tree().physics_interpolation = true
 		Engine.physics_ticks_per_second = 30
 		Engine.max_physics_steps_per_frame = 2
 	coast.linea = true
@@ -31,7 +39,7 @@ func _ready() -> void:
 	rider.easy_handling = true
 	rider.position = Vector3(0, BED.height(0, 20.5), 20.5)
 	_add_tube_mood()
-	pause_menu.pause_guide = "Arrastra hacia el mar para remar. Inclina el rumbo a un lado para tomar la ola. Para saltar, desliza hacia arriba y suelta."
+	pause_menu.pause_guide = "Arrastra para caminar o remar. Gira en diagonal para coger la ola y sube con velocidad para saltar por la cresta. Para mirar alrededor, arrastra con el botón derecho o con un segundo dedo."
 	for node in [coast, sea, rider, chase, sound, pause_menu]: add_child(node)
 	rider.add_child(surfer)
 	surfer.set_arcade_pose(true)
@@ -54,6 +62,19 @@ func _ready() -> void:
 		get_tree().paused = false
 		get_tree().reload_current_scene())
 	step_simulation(0.0)
+	if _smooth_render:
+		reset_physics_interpolation() # Start at the beach, not the origin.
+
+func _exit_tree() -> void:
+	if _restore_interpolation:
+		get_tree().physics_interpolation = false
+
+func _process(_delta: float) -> void:
+	# Presentation samples the same two ticks as Godot's camera and board.
+	# Never advance the rider, contacts, wake stamps or game clock here.
+	var fraction := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	var focus := Vector2(rider.position.x, rider.position.z)
+	sea.set_visual_frame(lerpf(_prev_time, sim_time, fraction), _prev_focus.lerp(focus, fraction))
 
 func _add_tube_mood()->void:
 	var layer := CanvasLayer.new()
@@ -71,6 +92,8 @@ func _add_tube_mood()->void:
 func _physics_process(dt:float)->void: step_simulation(dt)
 
 func step_simulation(dt:float)->void:
+	_prev_time = sim_time
+	_prev_focus = Vector2(rider.position.x, rider.position.z)
 	sim_time += dt
 	var forward:Vector3 = chase.steering_heading()
 	forward.y = 0.
@@ -78,7 +101,7 @@ func step_simulation(dt:float)->void:
 	if dt > 0.: rider.advance(dt, sim_time)
 	var p:Vector3 = rider.position
 	var v:Vector3 = rider.velocity
-	sea.advance(sim_time, p, v, rider.state == &"surf" and rider.physical_wetted_fraction > .01, rider.lean)
+	sea.advance(sim_time, p, v, rider.state == &"surf" and rider.physical_wetted_fraction > .01, rider.lean, not _smooth_render or dt == 0.0)
 	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress,rider.deck_submergence,rider.physical_planing,rider.slow_surf_time)
 	surfer.apply_pose(dt,rider.state,v,maxf(maxf(rider.charge,rider.lip_crouch),rider.rail_compression),rider.surface_normal,rider.lean)
 	chase.set_wave_context(rider.tube_amount,rider.surface_normal)

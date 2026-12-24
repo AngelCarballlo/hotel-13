@@ -25,7 +25,40 @@ var _upstroke_at:=-1.
 var _upstroke_last:=-1.
 var _flick_span:=35.
 
-func _wave_jumps() -> bool: return false
+# The last strong ascent, measured along the rail. Reuse the contact normal;
+# no extra wave/physics queries are needed for an automatic crest launch.
+var _climb_peak := 0.0
+var _climb_normal := Vector3.UP
+
+func _steer_only_gesture() -> bool: return false
+
+func _read_keys(dt: float) -> void:
+	var previous := _key_axis
+	var compass := _gesture_forward
+	super._read_keys(dt)
+	if _gesture.active() or _key_axis.is_zero_approx(): return
+	if previous.is_zero_approx():
+		# A fresh stroke starts from the new view (walking/paddling) or rail (surf).
+		_rail_axis = heading
+	else:
+		_gesture_forward = compass
+
+func _crest_boost(dt: float, planar: Vector3, n: Vector3) -> float:
+	var climb := -n.dot(planar) / maxf(.25, n.y)
+	_climb_peak = maxf(0., _climb_peak - 2.4 * dt)
+	if climb >= _climb_peak:
+		_climb_peak = climb
+		_climb_normal = n
+		return 0.
+	# Only carry over a rounded face reached under forward momentum. Losing
+	# speed or steering across a uniform incline does not turn it into a ramp.
+	var prior_climb := -_climb_normal.dot(planar) / maxf(.25, _climb_normal.y)
+	# Stay on a deliberate cutback or a face falling away below us.
+	if _cut_for > 0. or velocity.y < .25 or tube_amount > .12 or _lip_warning: return 0.
+	if _ride_for < .35 or planar.length_squared() < 25.: return 0.
+	var carried := minf(prior_climb, _climb_peak)
+	if carried < 2.4 or climb > minf(.9, carried * .32): return 0.
+	return clampf(1.7 + _climb_peak * .46, 3.2, 5.)
 
 func begin_pointer(id:int,point:Vector2,viewport_size:Vector2) -> bool:
 	var began:=super.begin_pointer(id,point,viewport_size)
@@ -71,6 +104,7 @@ func place_on_board(point:Vector3,direction:Vector3,speed:float,t:float,recoveri
 	position.y=_field.sample_height(point.x,point.z,t)+FOOT
 	surface_normal=_field.sample_normal(point.x,point.z,t)
 	_on_face=0.;_crush=0.;_yaw_speed=0.;lean=0.
+	_rail_axis=heading;_climb_peak=0.;_ride_for=0.
 	_state(&"surf")
 	_orient(1.)
 
@@ -83,6 +117,7 @@ func _step(dt:float,t:float)->void:
 	var intent:=_to_world(stick)
 	var planar:=_flat(velocity)
 	var flight:=state==&"air"
+	if state!=&"surf": _climb_peak=0.
 	if state==&"walk":
 		velocity=planar.move_toward(intent*6.2,15.*dt)
 		_turn(intent,4.2,12.,dt)
@@ -155,7 +190,12 @@ func _step(dt:float,t:float)->void:
 			var stroke:=maxf(0.,-stick.y)
 			speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
 			planar=heading*clampf(speed,0.,21.)+_flat(flow).limit_length(2.5)*(.16*dt)
-			if _requested_jump>0 and _jump_window>0:
+			_ride_for += dt
+			var boost := _crest_boost(dt, planar, n)
+			# The deliberate thumb flick wins if both takeoffs coincide.
+			if _requested_jump > 0. and _jump_window > 0.:
+				boost = lerpf(5.5, 9.3, _requested_jump)
+			if boost > 0.:
 				_state(&"air");_air_for=0.;_intentional_flight=true
 				# Pop relative to the moving face. A rising wave must not swallow a
 				# jump, and a falling one must not fling the rider like a launch pad.
@@ -164,7 +204,7 @@ func _step(dt:float,t:float)->void:
 				# Keep normal takeoffs intact; steep faces still lift a rider without
 				# donating the entire passing wave speed as a 20-metre catapult.
 				var lift:=wave_rate if wave_rate<=3. else 3.+4.*tanh((wave_rate-3.)/4.)
-				velocity.y=lift+lerpf(5.5,9.3,_requested_jump)
+				velocity.y=lift+boost
 				_requested_jump=0.;flight=true
 		else:
 			_air_for+=dt;planar=planar.lerp(heading*speed,1.-exp(-.65*dt))
@@ -249,5 +289,8 @@ func _face_bearing(steer_target:Vector3,stick:Vector2,t:float,speed:float)->Vect
 			var rail_aim:=along*signf(steer_target.x)*sqrt(1.-share*share)+across*share
 			var assist:=smoothstep(.22,.62,absf(stick.x))*(1.-smoothstep(6.,9.,absf(error)))
 			assist*=1.-smoothstep(1.30,2.40,absf(stick.y)/absf(stick.x))
+			# Guidance can trim a compatible line, not reverse a deliberate
+			# escape to the beach or out to sea.
+			assist *= smoothstep(-.25, .45, steer_target.normalized().dot(rail_aim))
 			steer_target=steer_target.slerp(rail_aim,assist)
 	return steer_target

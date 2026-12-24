@@ -1,13 +1,20 @@
-# Mar de Fondo · first playable slice
-Godot 4.8 Compatibility, landscape; no external assets, no network required. Coordinate system: +Y up, +Z toward land, X parallel to coast. Shore origin z=0. Ground at y=max(z,0)*0.07 in the entry region. The same WaveField and fixed simulation time drive support, visible ocean height and the breaking crest. The open tube is a surface, not a blocking solid.
+# Mar de Fondo · contrato de integración
 
-## Ownership and ticking
-- Ocean: ocean/wave_field.gd (RefCounted static sampler) and ocean/breaker.gd (Node3D).
-- Physics/input: rider/surf_controller.gd (Node3D), rider/gesture.gd. Advance once per _physics_process, pass the current fixed clock. World origin is stable in the slice.
-- Water: water/ocean_surface.gd (Node3D). No contradictory shader geometry. apply_time after fixed update; a distinct moving breaker mesh shares the shader/material if possible.
-- Character/camera: presentation/surfer_visual.gd (Node3D) and presentation/chase_camera.gd (Camera3D). Update from controller state; no writeback into collision.
-- Coast/audio: coast/coast.gd (Node3D) and coast/surf_audio.gd (Node); keep audio opt-in/gesture-start and pause audibly when the tree is paused.
-- App: project.godot, UI/pause_menu.gd (CanvasLayer), export and QA. Main owns lifecycle, integration, clock/entry/reset.
+Godot 4.8 Compatibility, horizontal; sin conexión ni servicios externos durante el juego. +Y arriba, +Z hacia tierra y X paralelo a la costa. La altura del fondo viene de `water/v2/coast_bed.gd`. El tubo abierto es una superficie de la ola, no un sólido que bloquea toda la entrada.
 
-## Gate
-Headless import and functional tests in exact 4.8; browser export and actual canvas output, gestures via touch emulation including cancellation and focus loss, walk→swim→surf→jump/landing→wipeout/recovery, pause and reset. Capture the curve and route through the actual tube, not just a cylinder or a still. Native iOS/Android and physical FPS remain explicitly unverified until measured. Do not change the live site or main to validate an unfinished build. No paid resources.
+## Ruta por defecto
+
+`prototype/launch.gd` carga `prototype/surf_sandbox.tscn`. `prototype/surf_sandbox.gd` coordina el reloj `sim_time`, el ciclo de vida, la pausa y el reinicio.
+
+- **Campo de olas:** `water/v3/wave_field.gd` ofrece altura, normal, velocidad, línea de surf y contacto con el labio. `water/v3/wave_math.gdshaderinc` refleja la misma geometría; la depresión delantera y el envolvente de cada paquete se calculan en ambas rutas. El contacto con el labio debe limitarse a su longitud ya formada, igual que la geometría dibujada. No se debe cambiar la representación visual independientemente de este modelo.
+- **Física e input:** `prototype/analytic_surf_controller.gd`, con lógica compartida en `rider/surf_controller.gd` y `rider/gesture.gd`. Avanza una vez por paso de física usando ese reloj. El despegue natural detecta una subida seguida por el aplanamiento de la cresta; el contacto, el salto manual y la recuperación siguen siendo responsabilidad del controlador.
+- **Mar visible:** `water/analytic/sea_view.gd` y shaders. `advance` recibe reloj, posición y velocidad del surfista y registra la estela únicamente en pasos físicos; `set_visual_frame` ajusta solo el reloj y foco visibles. Las cajas de visibilidad siguen la zona de juego.
+- **Cámara/animación:** `prototype/reef_chase.gd` y `presentation/surfer_visual.gd`. El seguimiento se basa en rumbo y posición, no en un lado fijo de la costa. La cámara aporta el rumbo a un gesto nuevo; no altera la dirección congelada del gesto activo ni escribe en la posición o velocidad física.
+- **Costa/audio:** `coast/coast.gd`, `coast/surf_audio.gd`. Se conservan el muestreo del fondo y el audio existente. El inicio de audio requiere gesto y la pausa lo detiene.
+- **Interfaz:** `ui/pause_menu.gd` y `project.godot`. El perfil compacto usa física a 30 Hz e interpolación de presentación; la ruta nativa a 60 Hz. La resolución de 3D y el cap de FPS no cambian la frecuencia física. La interpolación visual no avanza el reloj, las colisiones ni el input.
+
+La ruta heredada `res://main.tscn` permanece disponible mediante `--legacy-sea` / `?sea=legacy`; conserva su propio modelo V2 y sus tests. No confundir resultados de esa ruta con el sandbox por defecto.
+
+## Puertas de aceptación
+
+Importación y suites en Godot 4.8 exacto; recorrido de playa a agua, captura de ola, giro a ambos lados (incluida la playa), salto/aterrizaje y recuperación, pausa y reset, cancelación/foco y segundo dedo. Exportación web con canvas efectivo para evaluar el acabado visual, y medición en dispositivo real para certificar FPS. Véase [QA](qa.md). No publicar en el sitio vivo para comprobar cambios sin validar.

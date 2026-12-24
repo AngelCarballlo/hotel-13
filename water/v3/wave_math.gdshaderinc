@@ -18,11 +18,11 @@ float v3_id(float x,float z,float t) {
 }
 vec3 v3_crest(float x,float t,float id) {
     vec2 geo=v3_reef(x);x=geo.x;
-    float bx=x-6.0*sin(2.15*id);float ax=sqrt(bx*bx+36.0), ph=.075*x+1.6*id;
-    float c = V3_FIRST+V3_SPEED*t+id*V3_PERIOD-.52*(ax-6.0)+.26*x+2.4*sin(ph)-v3_refract(x);
+    float bx=x-6.0*sin(2.15*id);float ax=sqrt(bx*bx+36.0), ph=.047*x+1.6*id;
+    float c = V3_FIRST+V3_SPEED*t+id*V3_PERIOD-.52*(ax-6.0)+.26*x+1.35*sin(ph)-v3_refract(x);
     float giant = 1.0-step(0.5,abs(mod(id+3.0,7.0)));
     float a = (1.0+1.25*giant)*(0.97+0.05*cos(id*2.4));
-    return vec3(c,a,geo.y*(-.52*bx/ax+.26+.18*cos(ph)-.42*(1.-exp(-max(x,0.)/5.))));
+    return vec3(c,a,geo.y*(-.52*bx/ax+.26+.06345*cos(ph)-.42*(1.-exp(-max(x,0.)/5.))));
 }
 vec2 v3_ramp(float lo,float hi,float v) {
     float a=clamp((v-lo)/(hi-lo),0.0,1.0);return vec2(a*a*(3.0-2.0*a),6.0*a*(1.0-a)/(hi-lo));
@@ -40,19 +40,19 @@ float v3_side(float x,float id) {
 float v3_life(float x,float id,float c){float bx=v3_reef(x).x-6.*sin(2.15*id)-7.*sin(1.7*id+.71);float age=c-.22*(sqrt(bx*bx+9.)-3.);return smoothstep(-48.,-29.,age)*(1.-smoothstep(-12.,6.,age))*(1.-smoothstep(-26.,-8.,c));}
 float v3_pitch(float x,float id,float c){
     float bx=v3_reef(x).x-6.*sin(2.15*id)-7.*sin(1.7*id+.71);
-    float age=c-.31*(sqrt(bx*bx+9.)-3.)+1.5*sin(.14*x+id);
-    return smoothstep(-48.,-25.,age);
+    float age=c-.31*(sqrt(bx*bx+9.)-3.)+.55*sin(.065*x+id);
+    return smoothstep(-48.,-29.,age);
 }
-float v3_throw(float x,float id,float scale,float life){return sqrt(scale)*life*(6.85+1.25*sin(.145*x+1.73*id));}
+float v3_throw(float x,float id,float scale,float life){return sqrt(scale)*life*(7.15+.45*sin(.067*x+1.73*id));}
 vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact) {
     float x=xz.x, z=xz.y, id=v3_id(x,z,t);
     vec3 ca=v3_crest(x,t,id);
     float d=z-ca.x;
     float w=(d>=0.0)?0.034:0.012;
-    float f=exp(-d*d*w), e=exp(-0.027*(d-7.8)*(d-7.8));
-    float l=clamp((abs(d)-17.0)/9.0,0.0,1.0);
+    float f=exp(-d*d*w), e=exp(-0.024*(d-10.0)*(d-10.0));
+    float l=clamp((abs(d)-16.0)/5.5,0.0,1.0);
     float env=1.0-l*l*(3.0-2.0*l);
-    float env_d=-6.0*l*(1.0-l)*sign(d)/9.0;
+    float env_d=-6.0*l*(1.0-l)*sign(d)/5.5;
     float s=clamp((z+4.0)/22.0,0.0,1.0);
     float shoal=1.0-s*s*(3.0-2.0*s);
     float sz=-6.0*s*(1.0-s)/22.0;
@@ -62,7 +62,7 @@ vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact) {
     vec2 geo=v3_reef(x);float xbank=geo.x-6.*sin(2.15*id)-7.*sin(1.7*id+.71);
     vec2 outer=v3_ramp(24.,85.,abs(xbank));
     float side=1.-.85*outer.x,sx=-.85*outer.y*sign(xbank)*geo.y;
-    float v=(9.65*f-4.1*e)*ca.y,dv=(-19.3*w*d*f+0.2214*(d-7.8)*e)*ca.y;
+    float v=(10.45*f-1.65*e)*ca.y,dv=(-20.9*w*d*f+0.0792*(d-10.0)*e)*ca.y;
     float p=.075*x-.11*z+t*.68, rc=.12*cos(p);
     float raw=v*env*bank*side+.12*sin(p),slope=dv*env+v*env_d;
     float h=shoal*raw,gx=shoal*(-slope*ca.z*bank*side+v*env*bank*sx+rc*.075);
