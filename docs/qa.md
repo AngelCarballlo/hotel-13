@@ -15,7 +15,7 @@ En la playa, empieza a arrastrar sin esperar y mantén el dedo en esa dirección
 
 1. Desde la arena pulsa **Coger una ola** y elige una de las dos direcciones. Con **H** activa los datos. Comprueba que ves el tiempo bajo el labio y la velocidad horizontal.
 2. Cambia de tabla y luz en los ajustes. Repite con **R** o con **Repetir** en pausa. La cámara y el surfista deben volver al inicio de la misma ola, sin una estela que cruce el escenario.
-3. En **Practicar el salto** deja que la tabla salga sola. Repite y cruza la cresta a distintas velocidades, sin pulsar ningún botón de salto. Comprueba el impacto, la espuma y la recuperación del equilibrio. En táctil, prueba primero a mantener el dedo quieto para frenar y luego a deslizarlo para dirigir sin despegar en llano.
+3. En **Practicar el salto** deja que la tabla salga sola. Repite, carga Espacio y suelta antes de la cresta. Comprueba el impacto, la espuma y la recuperación del equilibrio. En táctil, prueba primero a mantener el dedo quieto para frenar y luego a deslizarlo hacia arriba para saltar.
 4. Abre la ayuda y los ajustes en vertical y apaisado. Comprueba que los toques de la interfaz no dirigen la tabla. Vuelve a la playa para iniciar otra sesión libre.
 
 Para ver el alcance de las pruebas incluidas consulta [mejoras de surf](mejoras-surf.md).

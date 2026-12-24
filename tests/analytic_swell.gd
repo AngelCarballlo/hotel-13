@@ -39,33 +39,32 @@ func _initialize() -> void:
 			for z in range(-55,0):
 				if field.sample_height(x,z,seconds)<Bed.height(x,z)-.001:
 					return _fail("surface fell through surveyed seabed")
-			for offset:int in [-1,0,1]:
-				var tip := field.lip_at(x,.55,seconds,offset)
-				for phase:float in [.65,.75,.85,.95]:
-					var s:=field.lip_at(x,phase,seconds,offset)
-					if s.z>tip.z:tip=s
-				var toe := field.lip_at(x,1.,seconds,offset)
-				var h := field.sample_height(x,tip.z,seconds)
-				if toe.y-field.sample_height(x,toe.z,seconds)>1. and toe.z-field.lip_at(x,0.,seconds,offset).z>1.:
-					free_edges+=1
-				if tip.z<=toe.z+.45 or tip.y<=h+.7:
-					continue
-				# The free falling lip can occupy the space directly beneath its own
-				# nose. Measure the hollow *behind* the nose, under the upper arc.
-				var roof:=field.lip_at(x,.34,seconds,offset)
-				var pocket_floor:=field.sample_height(x,roof.z,seconds)
-				var pocket := Vector3(x,lerpf(pocket_floor,roof.y,.45),roof.z)
-				if not field.shell_contact(tip,seconds,.045) or field.shell_contact(pocket,seconds,.025):
-					return _fail("missing roof or filled hollow")
-				hollow+=1
-				var line:=field.ride_line(x,tip.z,seconds)
-				if line.is_finite():
-					var floor_y:=field.sample_height(x,line.x,seconds)
-					var eye:=Vector3(x,floor_y+1.,line.x)
-					if field.tube_amount(eye+Vector3.UP*30.,seconds)>0.:
-						return _fail("tube indicated in open sky")
-					if field.tube_amount(eye,seconds)>.5 and field.shell_contact(eye,seconds,.05):
-						return _fail("pocket is inside solid water")
+			var tip := field.lip_at(x,.55,seconds)
+			for phase:float in [.65,.75,.85,.95]:
+				var s:=field.lip_at(x,phase,seconds)
+				if s.z>tip.z:tip=s
+			var toe := field.lip_at(x,1.,seconds)
+			var h := field.sample_height(x,tip.z,seconds)
+			if toe.y-field.sample_height(x,toe.z,seconds)>1. and toe.z-field.lip_at(x,0.,seconds).z>1.:
+				free_edges+=1
+			if tip.z<=toe.z+.45 or tip.y<=h+.7:
+				continue
+			# The free falling lip can occupy the space directly beneath its own
+			# nose. Measure the hollow *behind* the nose, under the upper arc.
+			var roof:=field.lip_at(x,.34,seconds)
+			var pocket_floor:=field.sample_height(x,roof.z,seconds)
+			var pocket := Vector3(x,lerpf(pocket_floor,roof.y,.45),roof.z)
+			if not field.shell_contact(tip,seconds,.045) or field.shell_contact(pocket,seconds,.025):
+				return _fail("missing roof or filled hollow")
+			hollow+=1
+			var line:=field.ride_line(x,tip.z,seconds)
+			if line.is_finite():
+				var floor_y:=field.sample_height(x,line.x,seconds)
+				var eye:=Vector3(x,floor_y+1.,line.x)
+				if field.tube_amount(eye+Vector3.UP*30.,seconds)>0.:
+					return _fail("tube indicated in open sky")
+				if field.tube_amount(eye,seconds)>.5 and field.shell_contact(eye,seconds,.05):
+					return _fail("pocket is inside solid water")
 	if free_edges<8: return _fail("whole breaking front already drapes to the sea")
 	if hollow<45:
 		return _fail("no sustained pocket on centre and shoulders")
@@ -73,14 +72,14 @@ func _initialize() -> void:
 	# Each remote rail must pass below a real overhang, not just another bump.
 	for side:float in [-1.,1.]:
 		for bank in range(1,4):
-			var x:=side*176.*bank
+			var x:=side*128.*bank
 			var open_seconds:=0
 			for i in 32:
 				var at:=field.lip_at(x,0.,i)
 				var line:=field.ride_line(x,at.z,i)
 				if line.is_finite() and field.tube_amount(Vector3(x,field.sample_height(x,line.x,i)+.9,line.x),i)>.4:
 					open_seconds+=1
-				var seam:=x+88.
+				var seam:=x+64.
 				var a:=field.sample_normal(seam-.01,-22.,i)
 				var b:=field.sample_normal(seam+.01,-22.,i)
 				if a.distance_to(b)>.012 or absf(field.sample_height(seam-.01,-22.,i)-field.sample_height(seam+.01,-22.,i))>.025:

@@ -3,7 +3,7 @@ extends Node3D
 const LINEUP := preload("res://prototype/lineup.gd")
 const GUIDE := """Mantén ↑ o desliza hacia el mar. Gira a los lados. La cresta te lanza y en el aire puedes girar.
 
-Frena con un dedo quieto, Mayús o LT. Cruza una cresta con velocidad para despegar. Mira con otro dedo o el stick derecho.
+Frena con un dedo quieto, Mayús o LT. Salto manual con gesto rápido hacia arriba, Espacio o A. Mira con otro dedo o el stick derecho.
 
 T elige ola. R repite. H muestra datos."""
 const FIELD = preload("res://water/v3/wave_field.gd")
@@ -26,6 +26,7 @@ var pause_menu = MENU.new()
 var sim_time := 0.0
 var _feedback := Label.new()
 var _notice_time := 0.
+var _tube_time := 0.
 var _hint_shown := false
 var _mood := ColorRect.new()
 var _smooth_render := false
@@ -74,8 +75,6 @@ func _ready() -> void:
 	surfer.set_arcade_pose(true)
 	chase.future_height = func(p:Vector3,lead:float)->float: return field.sample_height(p.x,p.z,sim_time+lead)
 	chase.set_tube_roof(func(x:float,z:float)->float: return field.tube_roof(x,z,sim_time))
-	chase.track_section=func(p:Vector3,dx:float,dz:float,h:float)->Vector3: return field.chase_eye(p,dx,dz,h,sim_time)
-	chase.camera_solid=func(p:Vector3,r:float)->bool: return field.camera_solid(p,sim_time,r) if p.z<0. else p.y<maxf(BED.height(p.x,p.z),field.sample_height(p.x,p.z,sim_time))+.045
 	chase.pocket_air = func(p:Vector3)->float: return field.tube_amount(p,sim_time)
 	chase.pocket_line = func(x:float,z:float)->Vector3: return field.ride_line(x,z,sim_time)
 	chase.set_arcade_framing(true)
@@ -129,6 +128,7 @@ func start_wave(kind: StringName, side: int) -> void:
 	pause_menu.readout.reset()
 	_feedback.hide()
 	_notice_time=0.
+	_tube_time=0.
 	_hint_shown=true
 	pause_menu.show_repeat()
 	_last_kind = kind
@@ -172,13 +172,28 @@ func _notice(title: String, duration: float = 1.05) -> void:
 	_feedback.text = title
 	_notice_time = duration
 
-func _feedback_step(dt: float) -> void:
+func _feedback_step(dt: float, previous: StringName) -> void:
 	_notice_time=maxf(0.,_notice_time-dt)
 	if not _hint_shown and rider.state==&"walk":
 		_hint_shown=true
 		_notice("Mantén ↑ hacia el mar", 3.2)
-	# Let the wake, stance and impact tell the story. Session timings
-	# remain available in the optional readout, not as trick pop-ups.
+	if rider.under_lip: _tube_time+=dt
+	if previous!=rider.state:
+		if rider.state==&"wipeout":
+			_notice("¡Revolcón!",.8)
+			_tube_time=0.
+		elif rider.state==&"air":
+			_notice("Aéreo  ·  gira a un lado",.88)
+		elif rider.state==&"surf":
+			if previous==&"air" and rider.last_landing.get("spin",false):
+				_notice("360°  ·  impulso")
+			elif previous==&"swim" and rider.assisted:
+				_notice("En la pared  ·  mantén ↑")
+			elif previous==&"wipeout": _notice("De nuevo en la tabla")
+	if not rider.under_lip and _tube_time>0.:
+		if _tube_time>.75 and rider.state==&"surf":
+			_notice(("Tubo  ·  %.1f s" % _tube_time).replace(".",","))
+		_tube_time=0.
 	_feedback.visible=_notice_time>0.
 	if _feedback.visible: _feedback.modulate.a=smoothstep(0.,.24,_notice_time)
 
@@ -189,8 +204,9 @@ func step_simulation(dt:float)->void:
 	var forward:Vector3 = chase.steering_heading()
 	forward.y = 0.
 	rider.set_camera_heading(forward.normalized())
+	var previous: StringName=rider.state
 	if dt > 0.: rider.advance(dt, sim_time)
-	_feedback_step(dt)
+	_feedback_step(dt,previous)
 	var p:Vector3 = rider.position
 	var v:Vector3 = rider.velocity
 	pause_menu.offer_wave(rider.state == &"walk" and p.z >= 16. and v.length_squared() < .05)
