@@ -4,8 +4,9 @@ const Rider := preload("res://prototype/analytic_surf_controller.gd")
 
 class FlatWater extends RefCounted:
 	var line_z := INF
-	func sample_height(_x: float, _z: float, _t: float) -> float: return 0.
-	func sample_normal(_x: float, _z: float, _t: float) -> Vector3: return Vector3.UP
+	var ramp := false
+	func sample_height(x: float, _z: float, _t: float) -> float: return 2.4*exp(-x*x/16.) if ramp else 0.
+	func sample_normal(x: float, _z: float, _t: float) -> Vector3: return Vector3(x*.30*exp(-x*x/16.),1.,0.).normalized() if ramp else Vector3.UP
 	func sample_velocity(_x: float, _z: float, _t: float) -> Vector3: return Vector3.ZERO
 	func shell_contact(_p: Vector3, _t: float, _r: float) -> bool: return false
 	func ride_line(_x: float, _z: float, _t: float) -> Vector3: return Vector3(line_z, 0., 0.)
@@ -54,32 +55,23 @@ func button(down: bool) -> void:
 	root.push_input(event, true)
 
 func jumps() -> void:
+	for hold:float in [.1,.6]:
+		reset()
+		key(KEY_SPACE,true)
+		button(true)
+		advance(hold)
+		key(KEY_SPACE,false)
+		button(false)
+		advance(.25)
+		check(rider.last_takeoff.is_empty() and rider.state==&"surf","buttons launched on flat water")
 	reset()
-	key(KEY_SPACE, true)
-	advance(.1)
-	key(KEY_SPACE, false)
-	advance(.1)
-	check(rider.state == &"air", "space release did not launch")
-	var tap := rider.velocity.y
-	advance(2.)
-	check(rider.state == &"surf" and rider.last_landing.get("clean", false), "straight landing")
-	reset()
-	button(true)
-	advance(.6)
-	check(rider.charge > .95 and rider.state == &"surf", "controller hold")
-	button(false)
-	advance(.1)
-	check(rider.velocity.y > tap + 1.5, "charging did not add takeoff height")
-	advance(2.)
-	check(rider.state == &"surf", "controller landing")
-	reset()
-	key(KEY_SPACE, true)
+	key(KEY_SPACE,true)
 	advance(.3)
 	rider.set_controls_enabled(false)
 	rider.set_controls_enabled(true)
-	key(KEY_SPACE, false)
+	key(KEY_SPACE,false)
 	advance(.1)
-	check(rider.last_takeoff.is_empty() and rider.charge == 0., "cancelled jump survived pause")
+	check(rider.last_takeoff.is_empty() and rider.charge==0., "input survived pause")
 
 func touch_trim() -> void:
 	var start := Vector2(158., 252.)
@@ -92,7 +84,7 @@ func touch_trim() -> void:
 		rider.drag_pointer(2,release)
 		rider.end_pointer(2,release)
 		advance(.1)
-		check((rider.state == &"air") == flick, "charged thumb release")
+		check(rider.last_takeoff.is_empty() and rider.state == &"surf", "thumb release launched without a ramp")
 
 	for cancel: bool in [true, false]:
 		reset()
@@ -101,7 +93,7 @@ func touch_trim() -> void:
 		rider.drag_pointer(3, start + Vector2.UP * 65.)
 		rider.end_pointer(3, start + Vector2.UP * 65., cancel)
 		advance(.1)
-		check((rider.state == &"air") != cancel, "short flick or cancelled touch")
+		check(rider.last_takeoff.is_empty() and rider.state == &"surf", "flick or cancellation launched without a ramp")
 
 func handling() -> void:
 	reset()
@@ -144,28 +136,32 @@ func handling() -> void:
 	advance(.4)
 	check(rider.heading.z < sharp - .1, "gun turn radius")
 
+func launch_from_ramp() -> void:
+	reset()
+	field.ramp=true
+	rider.start_ride(Vector3(-7.,0.,0.),Vector3.RIGHT,12.,now)
+	for i in 2*hz:
+		advance(1./hz)
+		if rider.state==&"air":return
+	check(false,"no ballistic takeoff from rounded ramp")
+
 func aerial() -> void:
 	for side: int in [-1,1]:
-		reset()
-		key(KEY_SPACE,true)
-		advance(.6)
-		key(KEY_SPACE,false)
-		advance(.1)
+		launch_from_ramp()
+		var launch_z := rider.velocity.z
 		stick(JOY_AXIS_LEFT_X,side)
-		advance(.5)
-		check(rider.heading.x < -.75 and absf(rider.velocity.z)<.01, "rotation bent trajectory")
-		advance(.55)
-		stick(JOY_AXIS_LEFT_X,0.)
-		advance(.45)
+		advance(.54)
+		check(rider.heading.x < -.75 and absf(rider.velocity.z-launch_z)<.01, "rotation bent trajectory")
+		while rider.state==&"air" and now<4.:
+			advance(1./hz)
 		check(rider.last_landing.get("spin",false), "full rotation landing")
-	reset()
-	key(KEY_SPACE,true)
-	advance(.6)
-	key(KEY_SPACE,false)
-	advance(1.14)
+		field.ramp=false
+	launch_from_ramp()
+	advance(.62)
 	stick(JOY_AXIS_LEFT_X,1.)
-	advance(.45)
+	while rider.state==&"air" and now<4.: advance(1./hz)
 	check(not rider.last_landing.get("clean",true), "late rotation skipped skid")
+	field.ramp=false
 
 func practice() -> void:
 	field.line_z = 3.
@@ -182,14 +178,13 @@ func practice() -> void:
 	field.line_z = INF
 
 func beach_landing() -> void:
-	reset()
-	rider.set_ground_height(func(x, _z): return 0.1 if x > 4. else -15.)
-	key(KEY_SPACE, true)
-	key(KEY_SPACE, false)
-	advance(2.)
+	launch_from_ramp()
+	rider.set_ground_height(func(x, _z): return .1 if x>4. else -15.)
+	advance(3.)
 	check(rider.last_landing.get("reason", "") == "sand" and rider.state == &"walk", "sand landing")
-	check(rider.landing_compression == 0. and rider.lip_crouch == 0., "landing pose stuck on beach")
+	check(rider.lip_crouch == 0., "landing pose stuck on beach")
 	rider.set_ground_height(func(_x, _z): return -15.)
+	field.ramp=false
 
 func run() -> void:
 	root.add_child(rider)

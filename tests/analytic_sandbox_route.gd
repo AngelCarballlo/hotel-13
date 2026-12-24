@@ -37,6 +37,10 @@ func run() -> void:
 	var first := INF
 	var riding := 0
 	var worst_draft := 0.0
+	var worst_pan:=0.
+	var worst_boom:=0.
+	var last_boom:Vector3=world.chase.position-start
+	var last_forward:Vector3=-world.chase.global_basis.z
 	for tick in (24 if follow_pocket else 16)*hz:
 		var t := float(tick)/hz
 		commit_turn = commit_turn or (world.rider.state == &"swim" if follow_pocket else t >= 7.0)
@@ -45,6 +49,12 @@ func run() -> void:
 		drag.index = 1; drag.position = centre + target.normalized()*minf(140,centre.y*.8)
 		root.push_input(drag, true)
 		world.step_simulation(1./hz)
+		var boom:Vector3=world.chase.position-world.rider.position
+		var forward:Vector3=-world.chase.global_basis.z
+		if tick>=hz:
+			worst_boom=maxf(worst_boom,boom.distance_to(last_boom))
+			worst_pan=maxf(worst_pan,last_forward.angle_to(forward)*hz)
+		last_boom=boom;last_forward=forward
 		if world.rider.state != &"surf":
 			streak = 0.0; clear_streak=0.
 			continue
@@ -72,6 +82,6 @@ func run() -> void:
 	if follow_pocket:
 		print("Under the actual roof continuously: %.2fs" % longest)
 		print("Unobstructed rider in barrel: %.2fs" % longest_clear)
-		ok = ok and longest >= 2.0 and longest_clear >= 2.0
+		ok = ok and longest >= 4.0 and longest_clear >= 4.0 and worst_boom<2.9 and worst_pan<5.0
 	world.queue_free(); await process_frame; await process_frame
 	quit(0 if ok else 1)

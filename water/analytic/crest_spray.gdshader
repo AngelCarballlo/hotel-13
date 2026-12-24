@@ -27,21 +27,24 @@ void vertex(){
   float xb=v3_bank_offset(geo.x,id);
   float life=v3_life(xb,ca.x,v3_side(xb,geo.y).x);
   float pitch=v3_pitch(x,id,ca.x,xb);
-  float active_wave=smoothstep(.15,.55,life)*smoothstep(.48,.91,pitch);
+  // Impact intensifies where a plunging finger actually reaches the face;
+  // the aerated plume then thins between neighbouring patches, not a row of balls.
+  float penumbra=.5+.5*sin(.19*x+1.3*id+.55*sin(.071*x-.8*sea_time));
+  float active_wave=smoothstep(.24,.74,life)*smoothstep(.91,1.,pitch)*smoothstep(.26,.86,penumbra);
   veil=0.;roll=0.;VERTEX=vec3(0.);
   if(active_wave>.01){
    vec3 ignored;
    float u;
    vec4 endp=v3_lip_id(x,.96,sea_time,id,ignored,u);
    float lift=age*(1.-age)*4.;
-   vec3 centre=endp.xyz+vec3(seed-.5,.2+lift*(1.1+seed*1.9),.48+age*1.7);
+   vec3 centre=endp.xyz+vec3(seed-.5,.10+lift*(.38+.94*seed),.48+age*1.7);
    if(lane>.5){
     centre.z+=1.+age*2.;
     centre.y=v3_ocean(centre.xz,sea_time).x+.25+lift*.68;
    }
-   float scale=(2.7+age*2.7)*(.68+.58*seed);
+   float scale=(.68+age*1.47)*(.66+.54*seed);
    float clear=smoothstep(2.4,6.,distance(centre,INV_VIEW_MATRIX[3].xyz));
-   VERTEX=centre+scale*clear*(INV_VIEW_MATRIX[0].xyz*(UV.x-.5)+INV_VIEW_MATRIX[1].xyz*(.5-UV.y)*(.9+.42*seed));
+   VERTEX=centre+scale*clear*(INV_VIEW_MATRIX[0].xyz*(UV.x-.5)+INV_VIEW_MATRIX[1].xyz*(.5-UV.y)*(.60+.25*seed));
    veil=active_wave*clear*smoothstep(0.,.14,age)*(1.-smoothstep(.58,1.,age));
    roll=seed*6.+age*.72;
   }
@@ -103,7 +106,7 @@ void vertex(){
     +INV_VIEW_MATRIX[1].xyz*(.5-UV.y)*(.32+1.26*age+.62*impact);
  VERTEX=c+off*step(.015,lip.w);
  float physical_source=mix(1.,smoothstep(.85,.96,material_u),impact);
- veil=lip.w*physical_source*smoothstep(0.,.18,age)*(1.-smoothstep(.38,1.,age))*(.63+.27*impact);
+ veil=lip.w*physical_source*smoothstep(0.,.18,age)*(1.-smoothstep(.38,1.,age))*(.42+.35*impact);
  roll=seed*6.;
  }
 }
@@ -113,5 +116,5 @@ void fragment(){
  float cloud=1.-dot(d,d)+.55*(mist.b-.45);
  ALBEDO=mix(vec3(.63,.82,.83),vec3(.99,.98,.85),mist.g);
  ALBEDO*=vec3(1.)+vec3(.035,-.09,-.24)*light_style.x-vec3(.39,.24,.085)*light_style.y;
- ALPHA=veil*smoothstep(.08,.72,cloud)*(.6+.4*mist.b);
+ ALPHA=.76*veil*smoothstep(.10,.77,cloud)*(.46+.54*mist.b);
 }
