@@ -48,17 +48,17 @@ float v3_life(float xb,float c,float side) {
     return smoothstep(-48.,-29.,age)*(1.-smoothstep(-12.,6.,age))*(1.-smoothstep(-26.,-8.,c))*side;
 }
 float v3_pitch(float x,float id,float c,float xb) {
-    float age=c-.31*(sqrt(xb*xb+9.)-3.)+.55*sin(.065*x+id);
-    return smoothstep(-48.,-29.,age);
+    float age=c-.23*(sqrt(xb*xb+9.)-3.)+4.2*tanh(.09*xb)*cos(2.4*id)+1.2*sin(.19*x+id)+.44*sin(.57*x-.14*c);
+    return smoothstep(-51.,-31.,age);
 }
 float v3_throw(float x,float id,float scale,float life) {
     return sqrt(scale)*life*(7.15+.62*sin(.067*x+1.73*id)+.23*cos(.155*x-1.10*id));
 }
 // A lip samples the same packet at its root and toe. Share the crest, reef
 // and lateral envelope instead of looking up two more nearest wave IDs.
-vec3 v3_profile(float x,float z,float t,vec3 ca,vec2 flank) {
+vec3 v3_profile(float x,float z,float t,vec3 ca,vec2 flank,float xb,float dx) {
     float d=z-ca.x;
-    float w=(d>=0.0)?0.034:0.012;
+    float w=(d>=0.0)?0.034:0.009;
     float f=exp(-d*d*w), e=exp(-0.024*(d-10.0)*(d-10.0));
     float l=clamp((abs(d)-16.0)/5.5,0.0,1.0);
     float env=1.0-l*l*(3.0-2.0*l);
@@ -70,14 +70,18 @@ vec3 v3_profile(float x,float z,float t,vec3 ca,vec2 flank) {
     float bank=(.16+.84*offshore.x)*(1.-.94*inside.x);
     float bz=.84*offshore.y*(1.-.94*inside.x)-(.16+.84*offshore.x)*.94*inside.y;
     float side=flank.x,sx=flank.y;
+    float phase=.117*xb+.082*ca.x;
+    float gain=1. + .085*cos(phase),gain_rate=-.085*sin(phase);
     float v=(10.45*f-1.65*e)*ca.y,dv=(-20.9*w*d*f+0.0792*(d-10.0)*e)*ca.y;
     float p=.075*x-.11*z+t*.68, rc=.12*cos(p);
     vec2 cross_gain=v3_ramp(14.,58.,-z);
     float q=.18*x+.21*z-1.42*t,cross_h=.28*sin(q),qc=.28*cross_gain.x*cos(q);
-    float raw=v*env*bank*side+.12*sin(p)+cross_gain.x*cross_h;
+    float raw=v*env*bank*side*gain+.12*sin(p)+cross_gain.x*cross_h;
     float slope=(dv*env+v*env_d)*bank*side;
-    float h=shoal*raw,gx=shoal*(-slope*ca.z+v*env*bank*sx+rc*.075+qc*.18);
-    float gz=shoal*(slope+v*env*bz*side-rc*.11+qc*.21-cross_gain.y*cross_h)+raw*sz;
+    float swell=v*env*bank*side*gain_rate;
+    slope*=gain;
+    float h=shoal*raw,gx=shoal*(-slope*ca.z+v*env*bank*sx*gain+swell*(.117*dx+.082*ca.z)+rc*.075+qc*.18);
+    float gz=shoal*(slope+v*env*bz*side*gain-rc*.11+qc*.21-cross_gain.y*cross_h)+raw*sz;
     if(h<.15 && z<2. && z> -65.) {
         float low=v3_floor(x,z);
         if(h<low+.14) {
@@ -97,7 +101,7 @@ vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact,out float front) {
     vec2 flank=v3_side(xb,geo.y);
     float b=v3_life(xb,ca.x,flank.x);
     impact=vec2(d-v3_throw(xz.x,id,ca.y,b),b*smoothstep(.88,1.,v3_pitch(xz.x,id,ca.x,xb)));
-    return vec4(v3_profile(xz.x,xz.y,t,ca,flank),b*exp(-.075*d*d));
+    return vec4(v3_profile(xz.x,xz.y,t,ca,flank,xb,geo.y),b*exp(-.075*d*d));
 }
 vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact) {
     float front;
@@ -113,7 +117,7 @@ vec4 v3_lip_id(float x,float u,float t,float id,out vec3 n,out float material_u)
     material_u=u*v3_pitch(x,id,ca.x,xb); u=material_u;
     if(life<=.001){n=vec3(0.,1.,0.);return vec4(x,0.,ca.x,0.);}
     float toe=v3_throw(x,id,ca.y,life);
-    vec3 root=v3_profile(x,ca.x,t,ca,flank), endp=v3_profile(x,ca.x+toe,t,ca,flank);
+    vec3 root=v3_profile(x,ca.x,t,ca,flank,xb,geo.y), endp=v3_profile(x,ca.x+toe,t,ca,flank,xb,geo.y);
     float arc=sin(3.14159265*u), da=3.14159265*cos(3.14159265*u);
     float half_a=1.57079633*u, blend=u*u*(2.-u), early_rise=ca.y*(3.6+1.6*life)*life;
     float curl=.95+.04*life;

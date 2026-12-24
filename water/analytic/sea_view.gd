@@ -45,7 +45,7 @@ func _ready() -> void:
 	var mist_mesh:=MultiMesh.new()
 	mist_mesh.transform_format=MultiMesh.TRANSFORM_3D
 	mist_mesh.mesh=QuadMesh.new()
-	mist_mesh.instance_count=192
+	mist_mesh.instance_count=416
 	for i:int in mist_mesh.instance_count:
 		mist_mesh.set_instance_transform(i,Transform3D.IDENTITY)
 	_spray_mesh = MultiMeshInstance3D.new()

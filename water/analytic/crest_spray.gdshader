@@ -13,7 +13,39 @@ void vertex(){
  int i=INSTANCE_ID;
  float elapsed=sea_time-entry_mark.z;
  bool burst=elapsed>=0. && elapsed<.7 && entry_mark.w>.01;
- if(i>=164 && !burst && board_rail.w<=.01){
+ if(i>=192){
+  // Two overlapping rows: the first follows the falling edge, the second
+  // is carried inshore in the turbulent bore after the sheet has landed.
+  float lane=mod(float(i-192),2.);
+  float cell=floor(float(i-192)*.5);
+  float x=floor(focus.x)-55.+mod(cell+floor(focus.x),112.)+.47*lane;
+  float seed=fract(sin(72.19*x+lane)*971.2);
+  float age=fract(sea_time*(.54+.29*seed)+seed*14.);
+  float id=v3_id(x,V3_REEF,sea_time);
+  vec2 geo=v3_reef(x);
+  vec3 ca=v3_crest_at(geo,sea_time,id);
+  float xb=v3_bank_offset(geo.x,id);
+  float life=v3_life(xb,ca.x,v3_side(xb,geo.y).x);
+  float pitch=v3_pitch(x,id,ca.x,xb);
+  float active_wave=smoothstep(.15,.55,life)*smoothstep(.48,.91,pitch);
+  veil=0.;roll=0.;VERTEX=vec3(0.);
+  if(active_wave>.01){
+   vec3 ignored;
+   float u;
+   vec4 endp=v3_lip_id(x,.96,sea_time,id,ignored,u);
+   float lift=age*(1.-age)*4.;
+   vec3 centre=endp.xyz+vec3(seed-.5,.2+lift*(1.1+seed*1.9),.48+age*1.7);
+   if(lane>.5){
+    centre.z+=1.+age*2.;
+    centre.y=v3_ocean(centre.xz,sea_time).x+.25+lift*.68;
+   }
+   float scale=(2.7+age*2.7)*(.68+.58*seed);
+   float clear=smoothstep(2.4,6.,distance(centre,INV_VIEW_MATRIX[3].xyz));
+   VERTEX=centre+scale*clear*(INV_VIEW_MATRIX[0].xyz*(UV.x-.5)+INV_VIEW_MATRIX[1].xyz*(.5-UV.y)*(.9+.42*seed));
+   veil=active_wave*clear*smoothstep(0.,.14,age)*(1.-smoothstep(.58,1.,age));
+   roll=seed*6.+age*.72;
+  }
+ } else if(i>=164 && !burst && board_rail.w<=.01){
   // No contact. Collapse the dry instances before any wave lookup.
   VERTEX=vec3(0.);
   roll=0.; veil=0.;
@@ -55,7 +87,7 @@ void vertex(){
  float clock=sea_time*(.66+.22*seed)+seed*13.;
  float age=fract(clock);
  x+=(seed-.5)*.8;
- // The same 192 particles carry two distinct events: wind shearing off
+ // The first particles carry two distinct events: wind shearing off
  // the crown and a fuller aerated plume where the sheet meets the face.
  float impact=step(.49,seed);
  float emit=mix(.37+.18*seed,.93+.05*seed,impact);
@@ -81,5 +113,5 @@ void fragment(){
  float cloud=1.-dot(d,d)+.55*(mist.b-.45);
  ALBEDO=mix(vec3(.63,.82,.83),vec3(.99,.98,.85),mist.g);
  ALBEDO*=vec3(1.)+vec3(.035,-.09,-.24)*light_style.x-vec3(.39,.24,.085)*light_style.y;
- ALPHA=veil*smoothstep(.08,.72,cloud)*(.35+.65*mist.b);
+ ALPHA=veil*smoothstep(.08,.72,cloud)*(.6+.4*mist.b);
 }

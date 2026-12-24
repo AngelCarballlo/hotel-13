@@ -71,7 +71,7 @@ func _floor_height(x:float,z:float) -> float:
 # the same packet: even the largest throw is well inside its half-period.
 func _profile(x:float,z:float,t:float,geo:Vector2,ca:Vector3,xbank:float,height_only:=false) -> Vector4:
 	var d := z-ca.x
-	var w := 0.034 if d>=0.0 else 0.012
+	var w := 0.034 if d>=0.0 else 0.009
 	var f := exp(-d*d*w)
 	var e := exp(-0.024*(d-10.0)*(d-10.0))
 	var l := clampf((absf(d)-16.0)/5.5,0.0,1.0)
@@ -83,6 +83,10 @@ func _profile(x:float,z:float,t:float,geo:Vector2,ca:Vector3,xbank:float,height_
 	var bank:=(.16+.84*offshore.x)*(1.-.94*inside.x)
 	var outer:=_ramp(24.0,85.,absf(xbank))
 	var side:=1.-.85*outer.x
+	# Successive sections unload at different rates as the peak runs along the bank.
+	var phase := .117*xbank + .082*ca.x
+	var gain := 1. + .085*cos(phase)
+	var gain_rate := -.085*sin(phase)
 	var v := (10.45*f-1.65*e)*ca.y
 	var p := 0.075*x-0.11*z+t*0.68
 	# A second swell crosses the main train in open water. Fade it over the
@@ -90,7 +94,7 @@ func _profile(x:float,z:float,t:float,geo:Vector2,ca:Vector3,xbank:float,height_
 	var cross_gain:=_ramp(14.,58.,-z)
 	var q:=.18*x+.21*z-1.42*t
 	var cross_h:=.28*sin(q)
-	var raw:=v*env*bank*side+.12*sin(p)+cross_gain.x*cross_h
+	var raw:=v*env*bank*side*gain+.12*sin(p)+cross_gain.x*cross_h
 	var h:=shoal*raw
 	var low:=-INF
 	var mix_water:=1.
@@ -107,13 +111,15 @@ func _profile(x:float,z:float,t:float,geo:Vector2,ca:Vector3,xbank:float,height_
 	var sx:=-.85*outer.y*signf(xbank)*geo.y
 	var dv := (-20.9*w*d*f+0.0792*(d-10.0)*e)*ca.y
 	var slope := (dv*env+v*env_d)*bank*side
+	var swell := v*env*bank*side*gain_rate
+	slope *= gain
 	var rc:=.12*cos(p)
 	var qc:=.28*cross_gain.x*cos(q)
-	var gx:=shoal*(-slope*ca.z+v*env*bank*sx+rc*.075+qc*.18)
-	var gz:=shoal*(slope+v*env*bz*side-rc*.11+qc*.21-cross_gain.y*cross_h)+raw*sz
+	var gx:=shoal*(-slope*ca.z+v*env*bank*sx*gain+swell*(.117*geo.y+.082*ca.z)+rc*.075+qc*.18)
+	var gz:=shoal*(slope+v*env*bz*side*gain-rc*.11+qc*.21-cross_gain.y*cross_h)+raw*sz
 	# Only the moving parts contribute to dh/dt. The gradient of this smooth
 	# maximum with the *fixed* reef weights the water derivative by mix_water.
-	var ht:=shoal*(-SPEED*slope+rc*.68-qc*1.42)*mix_water
+	var ht:=shoal*(SPEED*(.082*swell-slope)+rc*.68-qc*1.42)*mix_water
 	if mix_water<1.:
 		var bgrad:=Vector2(_floor_height(x+.06,z)-_floor_height(x-.06,z),_floor_height(x,z+.06)-_floor_height(x,z-.06))/.12
 		gx=lerpf(bgrad.x,gx,mix_water)
@@ -168,8 +174,8 @@ func _throw(x:float,id:int,scale:float,life:float) -> float:
 # airborne end until its local drop has actually reached the trough.
 func _pitch(x:float,id:int,c:float)->float:
 	var bx:=_bank_offset(_reef(x).x,id)
-	var age:=c-.31*(sqrt(bx*bx+9.)-3.)+.55*sin(.065*x+id)
-	return smoothstep(-48.,-29.,age)
+	var age:=c-.23*(sqrt(bx*bx+9.)-3.)+4.2*tanh(.09*bx)*cos(2.4*id)+1.2*sin(.19*x+id)+.44*sin(.57*x-.14*c)
+	return smoothstep(-51.,-31.,age)
 
 func _lip_vertex(x: float,u: float,ca: Vector3,life: float,h: float,endp: Vector4,toe: float) -> Vector3:
 	var arc:=sin(PI*u)

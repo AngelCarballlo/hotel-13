@@ -42,6 +42,57 @@ var _analog := Vector2.ZERO
 var _last_axis_at := -1.
 var _brake := 0.0
 var _guide_for := 0.0
+var _entry_assist := false
+var assisted: bool:
+	get: return _entry_assist and state == &"surf"
+var _caught_wave := false
+var _side := 1.
+var _coast_time := 0.
+var _release_time := 0.
+var _recovery := 0.
+var _last_launch := -10.
+var _previous_rise := 0.
+var _ascent := 0.
+var _impact_speed := 0.
+
+# Forward from the beach works like a diagonal paddle. Retain the selected
+# shoulder until a new stroke, an active cutback or a return towards shore.
+func _assisted_axis(raw: Vector2, dt: float) -> Vector2:
+	if not _packed_field or not easy_handling: return raw
+	if state == &"swim" and raw.y < -.35 and _gesture_forward.z < -.45:
+		_entry_assist = absf(raw.x)<.45
+		if absf(raw.x)>.12: _side = signf(raw.x)
+	if state == &"air" or state == &"walk": return raw
+	if state == &"surf" and _entry_assist and raw.length()>.35 and absf(raw.x)>.45:
+		_rail_axis = Vector3.FORWARD
+	if absf(raw.x)>.45 or raw.y>.15:
+		_entry_assist=false
+	if raw.length()<.1 and _coast_time<=0.: _entry_assist=false
+	if raw.length()>.3:
+		_coast_time=1.5
+	else:
+		_coast_time=maxf(0.,_coast_time-dt)
+	if _entry_assist and (raw.y<-.2 or _coast_time>0.):
+		# Small corrections vary height on the face without dropping the rail.
+		var trim:=clampf(raw.x*_side,-.44,.44)
+		return Vector2(_side*.655,-.756+trim*1.65)
+	return raw
+
+var air_rotation := 0.
+var _spin_speed := 0.
+var _flight_axis := Vector3.FORWARD
+
+# Angular impulse is separate from the ballistic trajectory. A full turn
+# locks the nose along the launch direction. A late start risks a skid.
+func _spin(dt: float, stick: Vector2) -> void:
+	var push := smoothstep(.34,.88,absf(stick.x))
+	_spin_speed = move_toward(_spin_speed, -signf(stick.x)*push*7.9, dt*30.)
+	air_rotation = clampf(air_rotation + _spin_speed*dt,-TAU,TAU)
+	if absf(air_rotation) > TAU-.001: _spin_speed = 0.
+	heading = _flight_axis.rotated(Vector3.UP,air_rotation)
+	lean = lerpf(lean, _spin_speed/9., 1.-exp(-9.*dt))
+	_yaw_speed = 0.
+
 
 # The last strong ascent, measured along the rail. Reuse the contact normal;
 # no extra wave/physics queries are needed for an automatic crest launch.
@@ -67,6 +118,8 @@ func _cancel_pop() -> void:
 
 func cancel_input() -> void:
 	super.cancel_input()
+	_entry_assist=false
+	_coast_time=0.
 	_cancel_pop()
 	_key_axis = Vector2.ZERO
 	_analog = Vector2.ZERO
@@ -145,16 +198,17 @@ func _crest_boost(dt: float, planar: Vector3, n: Vector3) -> float:
 	# speed or steering across a uniform incline does not turn it into a ramp.
 	var prior_climb := -_climb_normal.dot(planar) / maxf(.25, _climb_normal.y)
 	# Stay on a deliberate cutback or a face falling away below us.
-	if _cut_for > 0. or velocity.y < .25 or tube_amount > .12 or _lip_warning: return 0.
+	if velocity.y < -.8 or under_lip: return 0.
 	if _brake > .1 or _pop_owner != NO_CHARGE: return 0.
-	if _ride_for < .35 or planar.length_squared() < 25.: return 0.
+	if _ride_for < .15 or planar.length_squared() < 15.: return 0.
 	var carried := minf(prior_climb, _climb_peak)
-	if carried < 2.4 or climb > minf(.9, carried * .32): return 0.
-	return clampf(1.7 + _climb_peak * .46, 3.2, 5.)
+	if carried < 1.8 or climb > minf(1.75, carried * .52): return 0.
+	return clampf(3.2 + _climb_peak * .48, 4.8, 7.3)
 
 func begin_pointer(id:int,point:Vector2,viewport_size:Vector2) -> bool:
 	var began:=super.begin_pointer(id,point,viewport_size)
 	if began:
+		_entry_assist=false
 		_guide_for=0.
 		_rail_axis=heading
 		_started_riding = state == &"surf"
@@ -236,6 +290,8 @@ func place_on_board(point:Vector3,direction:Vector3,speed:float,t:float,recoveri
 	lip_crouch=0.;tube_amount=0.;_pump_load=0.;_slow_for=0.
 	deck_submergence=0.;_guide_for=0.
 	last_landing={};last_takeoff={}
+	_caught_wave=false;_last_launch=-10.;_previous_rise=0.;_ascent=0.;_release_time=0.;_recovery=0.
+	air_rotation=0.;_spin_speed=0.
 	_state(&"surf")
 	physical_wetted_fraction=1.
 	physical_planing=smoothstep(2.,6.,velocity.length()/_planing_scale())
@@ -270,13 +326,16 @@ func _step(dt:float,t:float)->void:
 	var pressure := 1. if _shift else _trigger
 	if _gesture.may_pump(): pressure = maxf(pressure, _gesture.charge)
 	_brake = move_toward(_brake, pressure if state == &"surf" else 0., dt * 7.)
-	var stick:=_stick()
+	var stick:=_assisted_axis(_stick(),dt)
+	_release_time=maxf(0.,_release_time-dt)
+	_recovery=maxf(0.,_recovery-dt)
 	if not stick.is_zero_approx() or pressure > 0. or state != &"surf": _guide_for = 0.
 	var intent:=_to_world(stick)
 	var planar:=_flat(velocity)
 	var flight:=state==&"air"
 	landing_compression=move_toward(landing_compression,0.,dt*2.8)
-	if state!=&"surf": _climb_peak=0.
+	if state!=&"surf":
+		_climb_peak=0.;_ascent=0.;_previous_rise=0.
 	if state==&"walk":
 		velocity=planar.move_toward(intent*6.2,15.*dt)
 		_turn(intent,4.2,12.,dt)
@@ -285,6 +344,7 @@ func _step(dt:float,t:float)->void:
 		surface_normal=Vector3.UP
 		if float(_field.sample_height(position.x,position.z,t))-position.y>.48:
 			_state(&"swim")
+			_caught_wave=false
 		_orient(dt);return
 	var sample_at:=position+planar*dt
 	var at:=sample_at
@@ -304,8 +364,16 @@ func _step(dt:float,t:float)->void:
 	var planing_scale := _planing_scale()
 	if state==&"swim" or state==&"wipeout":
 		var fall:=state==&"wipeout"
-		if fall: wipeout_progress=minf(1.,wipeout_progress+dt/0.85)
+		if fall:
+			var before:=wipeout_progress
+			wipeout_progress=minf(1.,wipeout_progress+dt/.92)
+			if before<.52 and wipeout_progress>=.52:
+				water_entry.emit(position,velocity,10.,0.)
 		paddling=not fall and stick.length()>.12
+		if fall:
+			# The breaker throws the rider inshore, then the board pulls back.
+			var wash:=Vector3(velocity.x*.34,0.,6.5+.25*_impact_speed)
+			planar=planar.lerp(wash,1.-exp(-5.*dt))
 		var aim:=_face_bearing(intent,stick,t,planar.length())*6.2 if paddling else Vector3.ZERO
 		_turn(aim.normalized(),4.4,11.,dt)
 		planar=planar.move_toward(aim+_flat(flow)*.30,dt*(6.4 if paddling else 2.4))
@@ -314,6 +382,7 @@ func _step(dt:float,t:float)->void:
 		if remount or (_on_face>.55 and h-ground>.9):
 			_state(&"surf");
 			if remount:
+				_recovery=1.2;_release_time=3.2
 				# Recover in the local flow. An old turn or warning from the
 				# swallowed rail must not carry over onto the new face.
 				_yaw_speed=0.;_cut_for=0.;_rail_sign=0.;_probe_at=t;_line_at=t-1.
@@ -330,6 +399,10 @@ func _step(dt:float,t:float)->void:
 		# A small lateral input should not command an immediate 90° turn.
 		bearing *= smoothstep(.08, .83, stick.length())
 		var steer_target:=_rail_axis.rotated(Vector3.UP,-bearing) if stick.length_squared()>.01 else Vector3.ZERO
+		if _entry_assist and not under_lip and (position.z < -22. or _caught_wave) and not flight:
+			# Follow the reef between peaks instead of running off into deep water.
+			var correction:=clampf((-25.-position.z)*.14,-1.15,.72)
+			steer_target=Vector3(_side,0.,correction).normalized()
 		if _guide_for > 0.:
 			_guide_for = maxf(0., _guide_for - dt)
 			steer_target = _face_bearing(heading, Vector2(.7 * signf(_rail_axis.x), -.7), t, planar.length())
@@ -339,15 +412,17 @@ func _step(dt:float,t:float)->void:
 			if _rail_sign*stick.x<-.32:
 				_cut_for=.70
 			_rail_sign=signf(stick.x)
-		if _cut_for>0. and not flight:
+		if flight:
+			_spin(dt,_stick())
+		elif _cut_for>0.:
 			# Cut back around the nose (or tail for a backward stroke);
 			# do not let the wave assistant send an outward drag into the beach.
 			if heading.dot(steer_target)<-.45:
 				steer_target=_rail_axis if stick.y<0. else -_rail_axis
-			_turn(steer_target,4.0*turn_scale,19.,dt)
+			_turn(steer_target,4.65*turn_scale,23.,dt)
 		else:
-			if not flight:steer_target=_face_bearing(steer_target,stick,t,planar.length())
-			_turn(steer_target,2.1*turn_scale if not flight else .75,10.,dt)
+			steer_target=_face_bearing(steer_target,stick,t,planar.length())
+			_turn(steer_target,2.1*turn_scale,10.,dt)
 		lean=clampf(lean,-1.,1.)
 		var speed:=planar.length()
 		if not flight:
@@ -368,15 +443,53 @@ func _step(dt:float,t:float)->void:
 				speed=sqrt(speed*speed+2.*9.81*.48*release)
 				_pump_load-=release
 			var stroke:=maxf(0.,-stick.y) * (1. - _brake)
-			speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
+			var guided:=false
+			if _packed_field:
+				# Carry speed between peaks. A stroke out to sea drives up the
+				# next face. A brake always overrides propulsion.
+				guided = under_lip or (_line.x < INF and absf(_line.x-position.z)<5. and t-_line_at<.15)
+				if under_lip: _caught_wave=true
+				if guided: _release_time=3.2
+				var drive:=maxf(stroke,absf(stick.x)*.84*(1.-_brake))
+				var cruise:=11.8 if guided else 16.8
+				if _release_time>0. and not guided:
+					drive=maxf(drive,.68*(1.-_brake))
+				if not _caught_wave and absf(stick.x)>.38 and _ride_for<2.6:
+					speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
+				else:
+					speed+=drive*clampf((cruise-speed)*1.65,0.,12.)*dt
+			else:
+				speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
 			planar=_rail_motion(planar,clampf(speed,0.,21.),dt)+_flat(flow).limit_length(2.5)*(.16*dt)
 			_ride_for += dt
 			var boost := _crest_boost(dt, planar, n)
+			# The surface itself rises under the board. Remember real ascent,
+			# launch when its upward speed begins to roll over at the crest.
+			var rise := (h + FOOT - position.y)/dt
+			if rise > .25: _ascent += minf(24.,rise)*dt
+			elif rise < -1.: _ascent = 0.
+			var open := not under_lip and _brake < .1 and _pop_owner == NO_CHARGE
+			var lip_exit := _entry_assist and _caught_wave and _release_time>2.95 and _pocket<.06 and h>4. and speed>8. and _ride_for>3.
+			if _packed_field:
+				# Keep the board in contact until the ramp rises more slowly than
+				# the takeoff. Launching earlier would land again in the same tick.
+				if _ascent>1. and _previous_rise>2. and rise<5. and rise<_previous_rise*.72 and speed>4.:
+					boost=maxf(boost,clampf(4.4+.22*speed,5.4,8.2))
+				if h<.65 or rise>5. or (guided and not _caught_wave) or (_ride_for<2. and absf(stick.x)>.45):
+					boost=0.
+				if lip_exit and rise<4. and rise>-.9:
+					boost=7.6
+				if stick.is_zero_approx() and not last_takeoff.is_empty(): boost=0.
+			_previous_rise=maxf(rise,_previous_rise-14.*dt)
+			if not open or _clock-_last_launch < 1.1 or _recovery>0. or _cut_for>0.: boost=0.
 			# The deliberate thumb flick wins if both takeoffs coincide.
 			if _requested_jump > 0. and _jump_window > 0.:
 				boost = lerpf(5.5, 9.3, _requested_jump)
 			if boost > 0.:
 				_state(&"air");_air_for=0.;_intentional_flight=true
+				_flight_axis = planar.normalized() if speed > .1 else heading
+				air_rotation = 0.
+				_spin_speed = 0.
 				# Pop relative to the moving face. A rising wave must not swallow a
 				# jump, and a falling one must not fling the rider like a launch pad.
 				var wave_rate:=flow.y-n.dot(planar-_flat(flow))/maxf(.25,n.y)
@@ -384,11 +497,12 @@ func _step(dt:float,t:float)->void:
 				# Keep normal takeoffs intact; steep faces still lift a rider without
 				# donating the entire passing wave speed as a 20-metre catapult.
 				var lift:=wave_rate if wave_rate<=3. else 3.+4.*tanh((wave_rate-3.)/4.)
-				velocity.y=lift+boost
+				velocity.y=lift+boost if _requested_jump>0. else clampf(lift+boost,5.3,8.75)
+				_last_launch=_clock
 				last_takeoff={"time":t,"position":position,"speed":planar.length(),"vertical":velocity.y,"manual":_requested_jump>0.}
 				_requested_jump=0.;flight=true
 		else:
-			_air_for+=dt;planar=planar.lerp(heading*speed,1.-exp(-.65*dt))
+			_air_for+=dt
 	_jump_window=maxf(0.,_jump_window-dt)
 	at=position+planar*dt
 	# Correct the predicted sample using its tangent plane, not another field scan.
@@ -416,7 +530,10 @@ func _step(dt:float,t:float)->void:
 			var loss := .34 * skid + .18 * slam
 			planar *= 1. - loss
 			var clean := loss < .12
-			last_landing={"time":t,"position":position,"clean":clean,"impact":impact,"alignment":alignment,
+			var full_turn := absf(air_rotation) > deg_to_rad(343.) and clean and wet_landing
+			if full_turn and planar.length() > 2.:
+				planar = (planar * 1.15).limit_length(21.)
+			last_landing={"spin":full_turn,"time":t,"position":position,"clean":clean,"impact":impact,"alignment":alignment,
 					"quality":1.-loss,"reason":"landing" if wet_landing else "sand"}
 			landed.emit(impact, clean)
 			_state(&"surf" if wet_landing else &"walk")
@@ -425,6 +542,8 @@ func _step(dt:float,t:float)->void:
 		# Deck suspension is relative to the moving face; not a lagging world-Y spring.
 		var deck:=h+FOOT-.085*landing_compression
 		var rate:=flow.y-n.dot(planar-_flat(flow))/maxf(.25,n.y)
+		if state==&"wipeout":
+			deck += .72*sin(2.*PI*wipeout_progress)*sin(PI*wipeout_progress)
 		var residual:=prev_y+rate*dt-deck
 		position.y=deck+clampf(residual*exp(-19.*dt),-.085,.09)
 		velocity.y=(position.y-prev_y)/dt
@@ -458,7 +577,15 @@ func _step(dt:float,t:float)->void:
 		if hit:
 			caught=_field.shell_contact(position+surface_normal*.40,t,.095) and _field.shell_contact(position+surface_normal*.94,t,.095)
 		_crush=move_toward(_crush,.25 if caught else 0.,dt*(1. if caught else 2.))
-		if _crush>=.19:
+		# A slow rider gets buried. Crossing the curtain at speed throws
+		# the rider off the deck unless crouched or trimming along the face.
+		var stalled := _lip_warning and _crush>.055 and _flat(velocity).length()<7.
+		var broadside := absf(velocity.z-flow.z)>6. and caught and not _entry_assist
+		var slammed := hit and _brake<.15 and (stalled or broadside)
+		if (_crush>=.15 or slammed) and _recovery<=0.:
+			_impact_speed=velocity.length()
+			water_entry.emit(position,velocity,clampf(_impact_speed+5.,8.,17.),0.)
+			_entry_assist=false
 			_state(&"wipeout");wipeout_progress=0.;velocity*=.55
 	else:
 		lip_crouch=move_toward(lip_crouch,0.,dt*3.);tube_amount=move_toward(tube_amount,0.,dt*3.);_pocket=0.;_lip_warning=false
@@ -476,14 +603,17 @@ func _face_bearing(steer_target:Vector3,stick:Vector2,t:float,speed:float)->Vect
 			var across:=Vector3(-along.z,0.,along.x)
 			# High trim takes the pocket. Pointing below the screen horizon
 			# selects the low face; almost vertical input crosses the crest freely.
-			var trim:=3.2*smoothstep(-.30,.65,stick.y)
+			var trim:=4.3*smoothstep(-.30,.65,stick.y)
 			var error:=_line.x+trim+_line.z*(t-_line_at)-position.z
 			var share:=clampf((_line.z+error*1.65)*across.z/maxf(3.,speed),-.76,.90)
-			var rail_aim:=along*signf(steer_target.x)*sqrt(1.-share*share)+across*share
+			var rail_aim:=along*(_side if _entry_assist else signf(steer_target.x))*sqrt(1.-share*share)+across*share
 			var assist:=smoothstep(.22,.62,absf(stick.x))*(1.-smoothstep(6.,9.,absf(error)))
 			assist*=1.-smoothstep(1.30,2.40,absf(stick.y)/absf(stick.x))
 			# Guidance can trim a compatible line, not reverse a deliberate
 			# escape to the beach or out to sea.
 			assist *= smoothstep(-.25, .45, steer_target.normalized().dot(rail_aim))
+			if _entry_assist and state==&"surf":
+				assist=1.-smoothstep(4.5,9.,absf(error))
+				if _caught_wave: assist*=1.-smoothstep(-18.,-11.,position.z)
 			steer_target=steer_target.slerp(rail_aim,assist)
 	return steer_target

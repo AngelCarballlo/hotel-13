@@ -1,9 +1,9 @@
 extends Node3D
 ## Free surf. Physics, shoreline, spray and practice starts share one clock.
 const LINEUP := preload("res://prototype/lineup.gd")
-const GUIDE := """Arrastra o usa WASD, flechas o stick izquierdo. Rema en diagonal.
+const GUIDE := """Mantén ↑ o desliza hacia el mar. Gira a los lados. La cresta te lanza y en el aire puedes girar.
 
-Frena con un dedo quieto, Mayús o LT. Salta al deslizar hacia arriba y soltar, o al soltar Espacio o A del mando. Mira con otro dedo, botón derecho o stick derecho.
+Frena con un dedo quieto, Mayús o LT. Salto manual con gesto rápido hacia arriba, Espacio o A. Mira con otro dedo o el stick derecho.
 
 T elige ola. R repite. H muestra datos."""
 const FIELD = preload("res://water/v3/wave_field.gd")
@@ -24,6 +24,10 @@ var sea = SEA.new()
 var sound = SOUND.new()
 var pause_menu = MENU.new()
 var sim_time := 0.0
+var _feedback := Label.new()
+var _notice_time := 0.
+var _tube_time := 0.
+var _hint_shown := false
 var _mood := ColorRect.new()
 var _smooth_render := false
 var _last_kind := &"tube"
@@ -56,6 +60,17 @@ func _ready() -> void:
 	pause_menu.practice_enabled = true
 	sea.compact = _smooth_render
 	for node in [coast, sea, rider, chase, sound, pause_menu]: add_child(node)
+	_feedback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_feedback.add_theme_font_size_override("font_size", 16)
+	_feedback.add_theme_color_override("font_color", Color("fff3d4"))
+	_feedback.add_theme_color_override("font_outline_color", Color("082830cc"))
+	_feedback.add_theme_constant_override("outline_size", 5)
+	pause_menu.host.add_child(_feedback)
+	_feedback.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_feedback.position = Vector2(pause_menu.host.size.x*.5 - 140., 62.)
+	_feedback.size = Vector2(280.,28.)
+	_feedback.hide()
 	rider.add_child(surfer)
 	surfer.set_arcade_pose(true)
 	chase.future_height = func(p:Vector3,lead:float)->float: return field.sample_height(p.x,p.z,sim_time+lead)
@@ -81,7 +96,7 @@ func _ready() -> void:
 	rider.set_board_profile(pause_menu.board)
 	pause_menu.muted_toggled.connect(sound.set_muted)
 	sound.set_muted(pause_menu.muted)
-	pause_menu.paused_toggled.connect(func(paused:bool)->void: rider.set_controls_enabled(not paused))
+	pause_menu.paused_toggled.connect(func(paused:bool)->void: rider.set_controls_enabled(not paused); _feedback.visible = not paused and _notice_time>0.)
 	pause_menu.restart_requested.connect(func()->void:
 		get_tree().paused = false
 		get_tree().reload_current_scene())
@@ -111,6 +126,10 @@ func start_wave(kind: StringName, side: int) -> void:
 	if start.is_empty(): return
 	sound.start()
 	pause_menu.readout.reset()
+	_feedback.hide()
+	_notice_time=0.
+	_tube_time=0.
+	_hint_shown=true
 	pause_menu.show_repeat()
 	_last_kind = kind
 	_last_side = side
@@ -149,6 +168,35 @@ func _add_tube_mood()->void:
 
 func _physics_process(dt:float)->void: step_simulation(dt)
 
+func _notice(title: String, duration: float = 1.05) -> void:
+	_feedback.text = title
+	_notice_time = duration
+
+func _feedback_step(dt: float, previous: StringName) -> void:
+	_notice_time=maxf(0.,_notice_time-dt)
+	if not _hint_shown and rider.state==&"walk":
+		_hint_shown=true
+		_notice("Mantén ↑ hacia el mar", 3.2)
+	if rider.under_lip: _tube_time+=dt
+	if previous!=rider.state:
+		if rider.state==&"wipeout":
+			_notice("¡Revolcón!",.8)
+			_tube_time=0.
+		elif rider.state==&"air":
+			_notice("Aéreo  ·  gira a un lado",.88)
+		elif rider.state==&"surf":
+			if previous==&"air" and rider.last_landing.get("spin",false):
+				_notice("360°  ·  impulso")
+			elif previous==&"swim" and rider.assisted:
+				_notice("En la pared  ·  mantén ↑")
+			elif previous==&"wipeout": _notice("De nuevo en la tabla")
+	if not rider.under_lip and _tube_time>0.:
+		if _tube_time>.75 and rider.state==&"surf":
+			_notice(("Tubo  ·  %.1f s" % _tube_time).replace(".",","))
+		_tube_time=0.
+	_feedback.visible=_notice_time>0.
+	if _feedback.visible: _feedback.modulate.a=smoothstep(0.,.24,_notice_time)
+
 func step_simulation(dt:float)->void:
 	_prev_time = sim_time
 	_prev_focus = Vector2(rider.position.x, rider.position.z)
@@ -156,7 +204,9 @@ func step_simulation(dt:float)->void:
 	var forward:Vector3 = chase.steering_heading()
 	forward.y = 0.
 	rider.set_camera_heading(forward.normalized())
+	var previous: StringName=rider.state
 	if dt > 0.: rider.advance(dt, sim_time)
+	_feedback_step(dt,previous)
 	var p:Vector3 = rider.position
 	var v:Vector3 = rider.velocity
 	pause_menu.offer_wave(rider.state == &"walk" and p.z >= 16. and v.length_squared() < .05)

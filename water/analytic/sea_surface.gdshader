@@ -25,6 +25,7 @@ void vertex(){
  float front;
  vec4 w=v3_ocean_optics(xz,sea_time,impact,front);
  crest_distance=front;
+ packet_edge=abs(front);
  landing=impact;
  sea_n=normalize(vec3(-w.y,1.,-w.z));
  sea_p=vec3(xz.x,w.x,xz.y);

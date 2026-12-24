@@ -144,6 +144,29 @@ func handling() -> void:
 	advance(.4)
 	check(rider.heading.z < sharp - .1, "gun turn radius")
 
+func aerial() -> void:
+	for side: int in [-1,1]:
+		reset()
+		key(KEY_SPACE,true)
+		advance(.6)
+		key(KEY_SPACE,false)
+		advance(.1)
+		stick(JOY_AXIS_LEFT_X,side)
+		advance(.5)
+		check(rider.heading.x < -.75 and absf(rider.velocity.z)<.01, "rotation bent trajectory")
+		advance(.55)
+		stick(JOY_AXIS_LEFT_X,0.)
+		advance(.45)
+		check(rider.last_landing.get("spin",false), "full rotation landing")
+	reset()
+	key(KEY_SPACE,true)
+	advance(.6)
+	key(KEY_SPACE,false)
+	advance(1.14)
+	stick(JOY_AXIS_LEFT_X,1.)
+	advance(.45)
+	check(not rider.last_landing.get("clean",true), "late rotation skipped skid")
+
 func practice() -> void:
 	field.line_z = 3.
 	for direction: Vector3 in [Vector3.LEFT, Vector3.RIGHT]:
@@ -176,6 +199,7 @@ func run() -> void:
 	for rate: int in [30, 60]:
 		hz = rate
 		jumps()
+		aerial()
 		touch_trim()
 		handling()
 		practice()

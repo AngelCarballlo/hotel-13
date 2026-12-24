@@ -4,11 +4,14 @@ Juego de surf 3D de Gherkin Games. Abre `project.godot` con **Godot 4.8 estánda
 
 ## Tu primera ola
 
-En la playa pulsa **Coger una ola → Tubo → Derecha** o abre el selector con **T**. Deja que la tabla se coloque durante el primer segundo. La ayuda termina en cuanto tomas el control. Prueba a frenar un instante para dejar que el labio avance sobre ti. Suelta el freno para salir por el extremo abierto.
+**Mantén W o ↑ desde la arena.** En móvil, arrastra un dedo hacia el mar y mantenlo ahí. Deja el dedo desplazado sin levantarlo. La asistencia busca el lateral de la ola y mantiene la velocidad para enlazar con la siguiente. Empieza hacia la derecha. Si inclinas un poco el gesto a la izquierda durante la remada, eliges el otro lado.
 
-El selector también ofrece la izquierda, una **Serie gigante** en ambos sentidos y **Practicar el salto**. Para comparar dos tablas en la misma ola, cambia la tabla en los ajustes y pulsa **Repetir**. Se recupera el instante exacto del oleaje.
+- **Trazar la pared.** Corrige suavemente con el dedo o el stick. Gira con decisión hacia un lado para salir de la asistencia y recortar. Un gesto nuevo te da control manual.
+- **Saltar.** Sube una pared con velocidad. La tabla despega sola al coronar la ola si tienes espacio. También puedes salir volando al abrirse el tubo. Para quedarte en la pared, frena antes de llegar al borde.
+- **Girar en el aire.** Mantén izquierda o derecha al despegar. Si completas el 360° y aterrizas recto, ganas impulso. Si entras de lado, la tabla derrapa.
+- **Cruzar la rotura.** Si atraviesas el labio de frente, puedes salir despedido. La espuma empuja la tabla hacia la orilla y el surfista se recupera solo.
 
-Si prefieres empezar desde la arena, ve hacia el agua y rema en diagonal en cuanto empieces a nadar. Mantén la diagonal para recorrer la pared. Cambia de lado para hacer un recorte y vuelve a enderezar la tabla para aprovechar la salida del giro. Una cresta con suficiente velocidad de subida permite despegar sin pulsar salto.
+El selector **Coger una ola** sigue disponible para practicar un tubo normal, una serie gigante en ambos sentidos o el salto. Entra con **T** y repite con **R**. Cambia la tabla en los ajustes para comparar la misma ola con distintas quillas.
 
 ## Controles
 
@@ -16,7 +19,7 @@ Si prefieres empezar desde la arena, ve hacia el agua y rema en diagonal en cuan
 | --- | --- | --- | --- |
 | Andar, remar y dirigir | WASD o flechas | Arrastra con el botón izquierdo o un dedo | Stick izquierdo |
 | Frenar y agacharse | Mayús | Mantén pulsado sin mover | Gatillo izquierdo, progresivo |
-| Saltar | Carga y suelta Espacio | Desliza hacia arriba y suelta | Carga y suelta A |
+| Salto manual | Carga y suelta Espacio | Desliza hacia arriba y suelta | Carga y suelta A |
 | Mirar alrededor | | Arrastra con el botón derecho o un segundo dedo | Stick derecho |
 | Pausa | Esc | Icono superior derecho | Start |
 | Elegir ola | T | Coger una ola | Pausa → Coger una ola |
