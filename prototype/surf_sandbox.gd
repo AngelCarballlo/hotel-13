@@ -18,6 +18,7 @@ var sea = SEA.new()
 var sound = SOUND.new()
 var pause_menu = MENU.new()
 var sim_time := 0.0
+var _mood := ColorRect.new()
 
 func _ready() -> void:
 	if OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args():
@@ -29,6 +30,7 @@ func _ready() -> void:
 	rider.set_ground_height(coast.sample_ground)
 	rider.easy_handling = true
 	rider.position = Vector3(0, BED.height(0, 20.5), 20.5)
+	_add_tube_mood()
 	pause_menu.pause_guide = "Arrastra hacia el mar para remar. Inclina el rumbo a un lado para tomar la ola. Para saltar, desliza hacia arriba y suelta."
 	for node in [coast, sea, rider, chase, sound, pause_menu]: add_child(node)
 	rider.add_child(surfer)
@@ -53,6 +55,19 @@ func _ready() -> void:
 		get_tree().reload_current_scene())
 	step_simulation(0.0)
 
+func _add_tube_mood()->void:
+	var layer := CanvasLayer.new()
+	layer.name = "TubeMood"
+	layer.layer = 5 # under the pause menu and overlays
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://presentation/tube_mood.gdshader")
+	_mood.material = mat
+	_mood.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mood.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_mood.visible = false # no full-screen blend outside the barrel
+	layer.add_child(_mood)
+	add_child(layer)
+
 func _physics_process(dt:float)->void: step_simulation(dt)
 
 func step_simulation(dt:float)->void:
@@ -71,6 +86,12 @@ func step_simulation(dt:float)->void:
 	chase.advance(dt,p,v,rider.state,rider.heading)
 	coast.track_rider(p,v,rider.state)
 	coast.apply_time(sim_time)
+	var wanted:float = rider.tube_amount if rider.state == &"surf" else 0.
+	var mat := _mood.material as ShaderMaterial
+	var amount:float = lerpf(float(mat.get_meta("amount",0.)),clampf(wanted,0.,1.),1.-exp(-3.5*dt))
+	mat.set_meta("amount",amount)
+	mat.set_shader_parameter("amount",amount)
+	_mood.visible = amount > .01
 	sound.set_motion_context(p,rider.lean,rider.charge)
 	sound.advance(dt,rider.state,v.length(),rider.tube_amount)
 

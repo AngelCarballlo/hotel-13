@@ -42,6 +42,10 @@ void fragment(){
  vec3 eddy=texture(lather,flow*vec2(.128,.110)+sea_time*vec2(.008,-.027)).rgb;
  vec2 slope=(fine.rg-.5)*.11+vec2(eddy.b-.50,eddy.g-.5)*.095;
  float orientation=base.y/(abs(base.y)+.06);
+ float eye_range=length(INV_VIEW_MATRIX[3].xyz-sea_p);
+ float near_detail=1.-smoothstep(12.,75.,eye_range);
+ vec4 chop=texture(capillary,flow*vec2(.29,.33)+sea_time*vec2(-.031,-.052));
+ slope+=(chop.rg-.5)*.085*near_detail;
  vec3 n=normalize(base+orientation*vec3(slope.x,0.,slope.y));
  float nv=abs(dot(n,eye));
  float fres=.032+.85*pow(1.-nv,4.);
@@ -83,6 +87,9 @@ void fragment(){
  ink=mix(ink,vec3(.78,.89,.67),rim*.46);
  glint+=rim*rim*.22;
  ink=mix(ink,sunlight,min(glint,.89));
+ // Broken golden path towards the low sun.
+ float path=pow(sun,42.)*near_detail*smoothstep(.54,.80,chop.r*.55+fine.g*.45);
+ ink=mix(ink,sunlight,path*.55);
  // Advected open-cell foam: at reentry, then spreading seaward/shoalward
  // behind the fold. Vary width and density. No solid white horizontal outline.
  float lace=eddy.r*smoothstep(.22,.71,.64*fine.a+.36*film.g);
@@ -140,10 +147,25 @@ void fragment(){
   float fade=smoothstep(.018,.11,age)*(1.-smoothstep(.36,1.08,age));
   foam=max(foam,fade*energy*max(wash*(.65+.35*eddy.r),collar*(.35+.60*eddy.r)));
  }
+ #ifndef V3_LIP
+   float ridge=smoothstep(1.5,3.0,sea_p.y)*(1.-smoothstep(.16,.70,slope_len));
+   float torn=smoothstep(.30,.62,eddy.g*.62+chop.b*.38);
+   foam=max(foam,ridge*(.36+.38*torn+.40*lace)*(.82+.18*breaking));
+   vec3 streak=texture(lather,vec2(sea_p.x*.34+.05*eddy.g,sea_p.y*.075+sea_p.z*.022-sea_time*.085)).rgb;
+   float wall=smoothstep(.22,.75,slope_len)*smoothstep(.35,.92,crest);
+   foam=max(foam,wall*smoothstep(.48,.78,streak.r)*(.20+.34*crest));
+ #endif
  vec3 froth=mix(vec3(.30,.66,.68),spray_white,.38+.45*lightface+.17*eddy.g);
  ink=mix(ink,froth,clamp(foam*1.12,0.,1.));
- float horizon=smoothstep(74.,460.,length(sea_p.xz-INV_VIEW_MATRIX[3].xz));
+ #ifndef V3_LIP
+   // Sunlit white water on the very top, broken up so it never reads as a painted line.
+   float cap=smoothstep(.45,.95,ridge)*smoothstep(.18,.62,eddy.r*.55+film.g*.35+fine.a*.30);
+   ink=mix(ink,spray_white,cap*(.62+.20*breaking));
+ #endif
+ float range=length(sea_p.xz-INV_VIEW_MATRIX[3].xz);
+ float horizon=smoothstep(74.,460.,range);
  ALBEDO=mix(ink,vec3(.31,.43,.48),.43*horizon);
+ ALBEDO=mix(ALBEDO,vec3(.62,.70,.72),.78*smoothstep(260.,900.,range));
  #ifdef V3_LIP
    // Physically thin at the fold, dense at reentry. Rendering only this local
    // sheet after solid geometry admits the rider, lit opening and coast; an

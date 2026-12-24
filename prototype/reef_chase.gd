@@ -15,6 +15,7 @@ var _pocket_offset := Vector3.ZERO
 var _rail := 1.
 var _inside := 0.
 var _wet_mix := 0.
+var _speed_lens := 0.
 
 func steering_heading() -> Vector3:
 	return Vector3(-sin(_yaw),0.,-cos(_yaw))
@@ -23,7 +24,7 @@ func reset_chase(p: Vector3, heading:Vector3=Vector3.FORWARD,state:StringName=&"
 	super.reset_chase(p,heading,state)
 	global_position=p+Vector3(10.,4.7,14.)*_zoom
 	_focus=p+Vector3.UP*1.6
-	look_at(_focus);fov=54.;_wet_mix=0.;_inside=0.
+	look_at(_focus);fov=54.;_wet_mix=0.;_inside=0.;_speed_lens=0.
 
 func advance(dt:float,p:Vector3,v:Vector3,state:StringName,heading:Vector3)->void:
 	if not _initialised or _last_target.distance_squared_to(p)>324.: reset_chase(p,heading,state)
@@ -53,10 +54,10 @@ func advance(dt:float,p:Vector3,v:Vector3,state:StringName,heading:Vector3)->voi
 	var lock_tube:=smoothstep(.05,.4,_tube)*(1.-smoothstep(.0,.4,_hold_open))
 	_inside=lerpf(_inside,lock_tube,1.-exp(-4.5*dt))
 	if absf(travel.x)>.28: _rail=signf(travel.x)
-	var land:=Vector3(10.,4.7,14.)
+	var land:=Vector3(7.2,3.7,10.4)
 	var bearing:=steering_heading()
-	var outer:=(-bearing*.7+Vector3.BACK*.9+Vector3(-_rail*.32,0,0)).normalized()*17.3
-	outer.y=2.1
+	var outer:=(-bearing*.7+Vector3.BACK*.9+Vector3(-_rail*.32,0,0)).normalized()*11.8
+	outer.y=2.35
 	var offset:=land.lerp(outer,_wet_mix)*_zoom
 	var eye:=p+offset
 	if _hold_open>0.:eye.y=maxf(eye.y,p.y+1.6+_rise*.88)
@@ -94,16 +95,19 @@ func advance(dt:float,p:Vector3,v:Vector3,state:StringName,heading:Vector3)->voi
 				var u:=i/7.
 				var q:=_body.lerp(global_position,u)
 				var h:=float(_height_sampler.call(Vector2(q.x,q.z)))
-				add_height=maxf(add_height,(h+.12-q.y)/u)
+				add_height=maxf(add_height,(h+.70-q.y)/u)
 			_crest_clearance=clampf(add_height+global_position.y-p.y,-8.,12.)
 		var open:=maxf(1.-smoothstep(.06,.32,_tube),smoothstep(.0,.4,_hold_open))
 		var lower:=p.y+_crest_clearance
 		global_position.y=lerpf(global_position.y,maxf(lower,global_position.y),open)
-	var vertical:=lerpf(1.3,1.9,_wet_mix)
+	var vertical:=lerpf(1.3,1.35,_wet_mix)
 	var look:=p+Vector3.UP*vertical+_flat(v)*1.6*_wet_mix
 	_focus=(_focus+carry).lerp(look,1.-exp(-5.3*dt))
 	look_at(_focus,Vector3.UP)
-	fov=lerpf(54.,60.,_wet_mix)
+	# A wider lens as the board gathers speed, eased so it never pumps.
+	var rush:=smoothstep(6.,16.,Vector2(v.x,v.z).length()) if riding else 0.
+	_speed_lens=lerpf(_speed_lens,rush,1.-exp(-1.8*dt))
+	fov=lerpf(54.,60.,_wet_mix)+7.*_speed_lens
 	_last_target=p
 
 

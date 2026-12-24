@@ -218,9 +218,6 @@ def build():
         cluster(sign*(ax-5),az-3,13)
     for x,z,h,k,a in [(-35,17,7.6,.41,-1.1),(-36,19,6.4,.19,1.4),(-32,21,4.9,.27,-2),(-48,25,7.3,.22,.52),(-56,27,6.1,.10,-1),(36,17,7.8,.40,-2.14),(39,18.5,6.3,.16,.3),(36,22.7,4.1,.28,1.),(50,27,6.5,.20,-1.4),(-12,39,7.3,.30,.6),(-16,41,6,.22,-.8),(7.2,43,4.6,.24,-1.1),(10,46,6.8,.19,2.5),(24,38,5.6,.33,1.8),(-71,41,5.8,.26,2),(75,43,7.0,.22,1.7)]:
         palm(x,z,h,k,a,about=rng.random()*2*pi)
-    # A salt-pruned, low-leaning palm rises from the dune toe outside the walk lane.
-    # The trunk rises before bending seaward: there is overhead clearance throughout the walk lane.
-    palm(-10.2,18.3,3.55,5.6,-1.43,about=4.2)
     palm(-12.2,20.0,6.6,.71,-1.51,about=1.1)
     # Patches follow the dune toe instead of a uniform scatter.
     for cx,cz,n in [(-55,18,17),(-36,22,12),(37,23,17),(55,23,13),(24,32,14),(-10,36,13),(8,40,15),(-25,29,12),(29,27,10),(-80,31,9),(83,27,10)]:
