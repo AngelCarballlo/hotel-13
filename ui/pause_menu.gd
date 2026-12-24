@@ -5,9 +5,15 @@ signal paused_toggled(value: bool)
 signal zoom_changed(factor: float)
 signal restart_requested
 signal muted_toggled(value: bool)
+signal wave_requested(kind: StringName, side: int)
+signal repeat_requested
+signal light_changed(index: int)
 signal board_selected(kind: StringName)
 
 const FIRST_RIDE := preload("res://ui/first_ride_hints.gd")
+const Readout := preload("res://ui/ride_readout.gd")
+const Picker := preload("res://ui/wave_picker.gd")
+const LIGHTS := ["Atlántico", "Tarde dorada", "Hora azul"]
 const PREFS := "user://surf_settings.cfg"
 const AdaptiveScale := preload("res://ui/adaptive_scale.gd")
 const BOARD_NAMES := {
@@ -62,6 +68,16 @@ var adaptive := AdaptiveScale.new()
 var _adaptive_active := false
 var buttons: Array[Button] = []
 var pause_guide := ""
+var practice_enabled := false
+var light_index := 0
+var light_button: Button
+var show_data := false
+var readout: Readout
+var _data_button: Button
+var wave_picker: Picker
+var _beach_button: Button
+var _repeat: Button
+var _beach_ready := false
 var _guide_page: VBoxContainer
 var preference_file := PREFS
 var first_ride: FIRST_RIDE
@@ -95,7 +111,7 @@ func _ready() -> void:
 	var center := CenterContainer.new()
 	shade.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var paper := box(Color(0.055, 0.143, 0.155, 0.95), 14)
+	var paper := box(Color("092a32f7"), 18)
 	paper.set_border_width_all(1)
 	paper.border_color = Color(0.72, 0.85, 0.80, 0.24)
 	paper.content_margin_left = 20
@@ -107,8 +123,8 @@ func _ready() -> void:
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 4)
 	panel.add_child(stack)
-	_eyebrow.text = "GHERKIN GAMES     /     SESIÓN LIBRE"
-	_eyebrow.add_theme_color_override("font_color", FOAM)
+	_eyebrow.text = "PLAYA DE LA AGUJA     /     SESIÓN LIBRE"
+	_eyebrow.add_theme_color_override("font_color", Color("f5c48d"))
 	_eyebrow.add_theme_font_size_override("font_size", 10)
 	stack.add_child(_eyebrow)
 	heading.add_theme_font_size_override("font_size", 27)
@@ -130,7 +146,33 @@ func _ready() -> void:
 	farther_button = add_action(camera_row, "CameraFarther", "Alejar", _step_zoom.bind(1))
 	farther_button.accessibility_name = "Alejar cámara"
 	farther_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_action(home, "Settings", "Ajustes", func(): show_settings(true))
+	var options: Control = home
+	if practice_enabled:
+		readout = Readout.new()
+		host.add_child(readout)
+		wave_picker = Picker.new()
+		stack.add_child(wave_picker)
+		wave_picker.build(self)
+		wave_picker.chosen.connect(_start_wave)
+		var surf_row := HBoxContainer.new()
+		home.add_child(surf_row)
+		add_action(surf_row, "Practice", "Coger una ola", show_waves).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_repeat = add_action(surf_row, "Repeat", "Repetir", _repeat_wave)
+		_repeat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_repeat.hide()
+		_beach_button = add_action(host, "QuickSurf", "Coger una ola", show_waves)
+		_beach_button.focus_mode = Control.FOCUS_NONE
+		_beach_button.icon = preload("res://ui/mark.svg")
+		_beach_button.expand_icon = true
+		_beach_button.add_theme_constant_override("icon_max_width", 32)
+		_beach_button.add_theme_constant_override("h_separation", 6)
+		_beach_button.add_theme_stylebox_override("normal", box(Color("103740ef"), 22))
+		_beach_button.add_theme_stylebox_override("hover", box(Color("195258"), 22))
+		_beach_button.add_theme_stylebox_override("pressed", box(Color("266568"), 22))
+		_beach_button.hide()
+		options = HBoxContainer.new()
+		home.add_child(options)
+	add_action(options, "Settings", "Ajustes", show_settings.bind(true)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_action(home, "Restart", "Volver a la playa", _restart)
 	if pause_guide.is_empty():
 		add_action(home, "ResetHints", "Volver a ver las pistas", _replay_hints)
@@ -141,14 +183,31 @@ func _ready() -> void:
 		var guide:=Label.new()
 		guide.text=pause_guide
 		guide.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-		guide.add_theme_font_size_override("font_size",14)
+		guide.add_theme_font_size_override("font_size",13)
 		_guide_page.add_child(guide)
 		var back:=add_action(_guide_page,"Back","Volver",func(): show_settings(false))
-		add_action(home,"Guide","Cómo surfear",func():
-			home.hide(); _guide_page.show()
-			heading.text="Cómo surfear"; back.grab_focus())
-	mute_button = add_action(settings, "Mute", "", _toggle_audio)
-	fps_button = add_action(settings, "Cap", "", _toggle_cap)
+		guide.add_theme_color_override("font_color", PEARL)
+		var help := add_action(options, "Guide", "Cómo surfear", func():
+			home.hide()
+			_guide_page.show()
+			heading.text = "Cómo surfear"
+			back.grab_focus())
+		help.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var audio_row: Control = settings
+	if practice_enabled:
+		audio_row = HBoxContainer.new()
+		settings.add_child(audio_row)
+	mute_button = add_action(audio_row, "Mute", "", _toggle_audio)
+	fps_button = add_action(audio_row, "Cap", "", _toggle_cap)
+	if practice_enabled:
+		mute_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fps_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var view_row := HBoxContainer.new()
+		settings.add_child(view_row)
+		light_button = add_action(view_row, "Light", "", _cycle_light)
+		light_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_data_button = add_action(view_row, "Readout", "", toggle_data)
+		_data_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	graphics_button = add_action(settings, "Resolution", "", _toggle_graphics)
 	board_button = add_action(settings, "Board", "", _cycle_board)
 	add_action(settings, "Back", "Volver", func(): show_settings(false), true)
@@ -161,6 +220,9 @@ func _ready() -> void:
 		if prefs.has_section_key("surf", "low_resolution") or prefs.has_section_key("surf", "auto_resolution"):
 			modest = prefs.get_value("surf", "low_resolution", false) == true
 			auto_resolution = prefs.get_value("surf", "auto_resolution", false) == true
+		show_data = prefs.get_value("surf", "ride_data", false) == true
+		var saved_light: Variant = prefs.get_value("surf", "light", 0)
+		if saved_light is int: light_index = clampi(saved_light, 0, LIGHTS.size() - 1)
 		var saved_board := StringName(str(prefs.get_value("surf", "board", board)))
 		if BOARD_NAMES.has(saved_board): board = saved_board
 	apply_settings()
@@ -225,24 +287,78 @@ func _layout() -> void:
 		var rect := DisplayServer.get_display_safe_area()
 		var screen := DisplayServer.screen_get_size()
 		if rect.has_area(): safe = Vector2(maxi(0, screen.x - rect.end.x), maxi(0, rect.position.y)) / dp
+	_place_controls(safe)
+
+func _place_controls(safe: Vector2) -> void:
 	first_ride.place(host.size.x, safe.y)
 	pause_button.size = Vector2(48, 48)
 	pause_button.position = Vector2(host.size.x - safe.x - 56, safe.y + 6)
-	panel.custom_minimum_size.x = minf(305.0, maxf(180, host.size.x - 28))
+	panel.custom_minimum_size.x = minf(342.0, maxf(180, host.size.x - 28))
+	if practice_enabled:
+		readout.size = Vector2(192, 36)
+		readout.position = Vector2((host.size.x - readout.size.x) * .5, safe.y + 12.)
+		_beach_button.size = Vector2(188, 46)
+		_beach_button.position = Vector2((host.size.x - _beach_button.size.x) * .5, host.size.y - 78.)
+	# Keep every action reachable on short landscape screens.
+	var short_window := host.size.y < 356.
+	for b in buttons:
+		if b != pause_button and b != _beach_button:
+			b.custom_minimum_size.y = 36. if short_window else 44.
+			b.add_theme_font_size_override("font_size", 14 if short_window else 16)
+	heading.add_theme_font_size_override("font_size", 22 if short_window else 27)
+
+func offer_wave(value: bool) -> void:
+	if not practice_enabled or _beach_ready == value: return
+	_beach_ready = value
+	_beach_button.visible = value and not shade.visible
+
+func show_waves() -> void:
+	if not practice_enabled: return
+	set_paused(true)
+	home.hide()
+	settings.hide()
+	if _guide_page: _guide_page.hide()
+	heading.text = "Coger una ola"
+	wave_picker.open()
+
+func _start_wave(kind: StringName, side: int) -> void:
+	set_paused(false)
+	wave_requested.emit(kind, side)
+
+func show_repeat() -> void:
+	if _repeat: _repeat.show()
+
+func _repeat_wave() -> void:
+	set_paused(false)
+	repeat_requested.emit()
+
+func toggle_data() -> void:
+	if not practice_enabled: return
+	show_data = not show_data
+	readout.reset()
+	update_preferences()
+
+func _cycle_light() -> void:
+	light_index = (light_index + 1) % LIGHTS.size()
+	update_preferences()
+	light_changed.emit(light_index)
 
 func show_settings(value: bool) -> void:
 	if _guide_page: _guide_page.hide()
+	if wave_picker: wave_picker.hide()
 	home.visible = not value
 	settings.visible = value
 	heading.text = "Ajustes" if value else "Mar de Fondo"
 	if shade.visible:
-		var first: Button = (settings if value else home).get_child(0)
+		var first: Button = mute_button if value else home.get_child(0)
 		first.grab_focus()
 
 func set_paused(value: bool) -> void:
 	if shade.visible == value: return
 	shade.visible = value
 	pause_button.visible = not value
+	if _beach_button: _beach_button.visible = _beach_ready and not value
+	if readout: readout.visible = false
 	first_ride.suspend(value)
 	get_tree().paused = value
 	show_settings(false)
@@ -356,6 +472,9 @@ func update_preferences() -> void:
 	prefs.set_value("surf", "low_resolution", modest)
 	prefs.set_value("surf", "auto_resolution", auto_resolution)
 	prefs.set_value("surf", "board", String(board))
+	if practice_enabled:
+		prefs.set_value("surf", "light", light_index)
+		prefs.set_value("surf", "ride_data", show_data)
 	prefs.save(preference_file)
 
 func apply_settings() -> void:
@@ -373,6 +492,11 @@ func apply_settings() -> void:
 	board_button.text = "Tabla: %s" % BOARD_NAMES[board]
 	mute_button.text = "Sonido: %s" % ("desactivado" if muted else "activado")
 	fps_button.text = "Límite: %d FPS" % cap
+	if light_button:
+		light_button.text = "Luz · " + LIGHTS[light_index]
+		_data_button.text = "Datos · Sí" if show_data else "Datos · No"
+		mute_button.text = "Sin sonido" if muted else "Con sonido"
+		fps_button.text = "%d FPS" % cap
 	var detail := "automática" if auto_resolution else ("reducida" if modest else "completa")
 	graphics_button.text = "Resolución 3D: %s" % detail
 
@@ -384,9 +508,13 @@ func button_at(point: Vector2) -> Button:
 	return null
 
 func _input(e: InputEvent) -> void:
+	if practice_enabled and e is InputEventJoypadButton and e.button_index == JOY_BUTTON_START and e.pressed:
+		get_viewport().set_input_as_handled()
+		set_paused(not shade.visible)
+		return
 	if e.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		if shade.visible and settings.visible: show_settings(false)
+		if shade.visible and not home.visible: show_settings(false)
 		else: set_paused(not shade.visible)
 		return
 	# Native touch, not a synthesized mouse event: only a complete tap activates.

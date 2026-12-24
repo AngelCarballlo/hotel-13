@@ -120,13 +120,14 @@ func run() -> void:
 	var world = current_scene
 	world.set_physics_process(false)
 	world.sound.set_muted(true)
-	camera_circle(Engine.physics_ticks_per_second)
-	walk_toward_shore(world, Engine.physics_ticks_per_second)
-	look_while_steering(world, Engine.physics_ticks_per_second)
+	var hz := Engine.physics_ticks_per_second
+	camera_circle(hz)
+	walk_toward_shore(world, hz)
+	look_while_steering(world, hz)
 	unload_current_scene()
 	await process_frame
 	for label in failures:
 		printerr("FAIL: ", label)
 	if failures.is_empty():
-		print("Free heading: full orbit, shoreward regrip and touch cancellation OK at ", Engine.physics_ticks_per_second, " Hz")
+		print("Free heading: full orbit, shoreward regrip and touch cancellation OK at ", hz, " Hz")
 	quit(0 if failures.is_empty() else 1)

@@ -53,6 +53,25 @@ func _ready() -> void:
 	_make_leash()
 	apply_pose(0.0, &"walk", Vector3.ZERO, 0.0, Vector3.UP, 0.0)
 
+## The feet and leash stay in deck space. Only length and beam change.
+func set_board_profile(kind: StringName) -> void:
+	match kind:
+		&"fish": _board.scale = Vector3(1.09, 1., .91)
+		&"gun": _board.scale = Vector3(.94, 1., 1.17)
+		&"longboard": _board.scale = Vector3(1.07, 1., 1.33)
+		_: _board.scale = Vector3.ONE
+
+func reset_pose() -> void:
+	_first = true
+	_wipe = 0.
+	_air = 0.
+	_air_elapsed = 0.
+	_landing_follow = 0.
+	_turn = 0.
+	_charge = 0.
+	_settle = 0.
+	_tuck = 0.
+
 func set_arcade_pose(enabled: bool) -> void:
 	if _arcade_pose != enabled:
 		_arcade_pose = enabled

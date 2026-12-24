@@ -11,6 +11,15 @@ godot --path .
 
 En la playa, empieza a arrastrar sin esperar y mantén el dedo en esa dirección; camina hacia el agua. En el mar el mismo gesto rema o dirige la tabla. Para un salto manual sobre la tabla, desliza hacia arriba y suelta. En PC se hace igual con el botón izquierdo. Si quieres mirar sin cambiar el rumbo, arrastra con el botón derecho o con un segundo dedo. `Esc` o el icono superior derecho abren la pausa. El botón tiene una diana de 48 unidades de interfaz, distinta de su icono más discreto. Al ajustar el límite de fotogramas o la resolución interna no se altera el paso de física, que arranca a 60 Hz en escritorio y a 30 Hz en Web, móvil o `--compact`. **Un límite de 60 no significa 60 medidos.**
 
+### Comprobar la práctica
+
+1. Desde la arena pulsa **Coger una ola** y elige una de las dos direcciones. Con **H** activa los datos. Comprueba que ves el tiempo bajo el labio y la velocidad horizontal.
+2. Cambia de tabla y luz en los ajustes. Repite con **R** o con **Repetir** en pausa. La cámara y el surfista deben volver al inicio de la misma ola, sin una estela que cruce el escenario.
+3. En **Practicar el salto** deja que la tabla salga sola. Repite, carga Espacio y suelta antes de la cresta. Comprueba el impacto, la espuma y la recuperación del equilibrio. En táctil, prueba primero a mantener el dedo quieto para frenar y luego a deslizarlo hacia arriba para saltar.
+4. Abre la ayuda y los ajustes en vertical y apaisado. Comprueba que los toques de la interfaz no dirigen la tabla. Vuelve a la playa para iniciar otra sesión libre.
+
+Para ver el alcance de las pruebas incluidas consulta [mejoras de surf](mejoras-surf.md).
+
 ## Exportación Web real
 
 Instala las **plantillas de exportación 4.8-stable**, no las de otra versión. En la raíz del proyecto:

@@ -12,12 +12,14 @@ vec2 v3_reef(float x){
     float phase=a*(3.14159265/24.);
     return vec2(sign(q)*(52.+sin(phase)*(24./3.14159265)),deriv*cos(phase));
 }
-float v3_id(float x,float z,float t) {
-    x=v3_reef(x).x;
+float v3_packet_id(float x,float z,float t) {
     return floor((z - V3_FIRST - V3_SPEED*t + 0.52*(sqrt(x*x+49.0)-7.0)-.26*x+v3_refract(x))/V3_PERIOD+0.5);
 }
-vec3 v3_crest(float x,float t,float id) {
-    vec2 geo=v3_reef(x);x=geo.x;
+float v3_id(float x,float z,float t) {
+    return v3_packet_id(v3_reef(x).x,z,t);
+}
+vec3 v3_crest_at(vec2 geo,float t,float id) {
+    float x=geo.x;
     float bx=x-6.0*sin(2.15*id);float ax=sqrt(bx*bx+36.0), ph=.047*x+1.6*id;
     float c = V3_FIRST+V3_SPEED*t+id*V3_PERIOD-.52*(ax-6.0)+.26*x+1.35*sin(ph)-v3_refract(x);
     float giant = 1.0-step(0.5,abs(mod(id+3.0,7.0)));
@@ -28,25 +30,33 @@ vec2 v3_ramp(float lo,float hi,float v) {
     float a=clamp((v-lo)/(hi-lo),0.0,1.0);return vec2(a*a*(3.0-2.0*a),6.0*a*(1.0-a)/(hi-lo));
 }
 float v3_floor(float x,float z) {
+    if(z>=0.) return .0224*z-.24*z*z;
     float d=-z, span=(d-32.-6.*sin(.024*x))/8.5;
     float bed=-(.22*d-1.2*(1.-exp(-d/8.))+.06*max(0.,d-55.))+(2.15+.62*sin(.032*x))*exp(-span*span)*smoothstep(12.,20.,d);
     float layer=max(0.,-bed)*.68,k=max(0.,1.-abs(layer-1.05)/.18);
     return bed+min(layer,1.05)-.045*k*k;
 }
-float v3_side(float x,float id) {
-    x=v3_reef(x).x;
-    return 1.-.85*smoothstep(24.,85.,abs(x-6.*sin(2.15*id)-7.*sin(1.7*id+.71)));
+float v3_bank_offset(float x,float id) {
+    return x-6.*sin(2.15*id)-7.*sin(1.7*id+.71);
 }
-float v3_life(float x,float id,float c){float bx=v3_reef(x).x-6.*sin(2.15*id)-7.*sin(1.7*id+.71);float age=c-.22*(sqrt(bx*bx+9.)-3.);return smoothstep(-48.,-29.,age)*(1.-smoothstep(-12.,6.,age))*(1.-smoothstep(-26.,-8.,c));}
-float v3_pitch(float x,float id,float c){
-    float bx=v3_reef(x).x-6.*sin(2.15*id)-7.*sin(1.7*id+.71);
-    float age=c-.31*(sqrt(bx*bx+9.)-3.)+.55*sin(.065*x+id);
+vec2 v3_side(float xb,float dx) {
+    vec2 outer=v3_ramp(24.,85.,abs(xb));
+    return vec2(1.-.85*outer.x,-.85*outer.y*sign(xb)*dx);
+}
+float v3_life(float xb,float c,float side) {
+    float age=c-.22*(sqrt(xb*xb+9.)-3.);
+    return smoothstep(-48.,-29.,age)*(1.-smoothstep(-12.,6.,age))*(1.-smoothstep(-26.,-8.,c))*side;
+}
+float v3_pitch(float x,float id,float c,float xb) {
+    float age=c-.31*(sqrt(xb*xb+9.)-3.)+.55*sin(.065*x+id);
     return smoothstep(-48.,-29.,age);
 }
-float v3_throw(float x,float id,float scale,float life){return sqrt(scale)*life*(7.15+.45*sin(.067*x+1.73*id));}
-vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact) {
-    float x=xz.x, z=xz.y, id=v3_id(x,z,t);
-    vec3 ca=v3_crest(x,t,id);
+float v3_throw(float x,float id,float scale,float life) {
+    return sqrt(scale)*life*(7.15+.62*sin(.067*x+1.73*id)+.23*cos(.155*x-1.10*id));
+}
+// A lip samples the same packet at its root and toe. Share the crest, reef
+// and lateral envelope instead of looking up two more nearest wave IDs.
+vec3 v3_profile(float x,float z,float t,vec3 ca,vec2 flank) {
     float d=z-ca.x;
     float w=(d>=0.0)?0.034:0.012;
     float f=exp(-d*d*w), e=exp(-0.024*(d-10.0)*(d-10.0));
@@ -59,15 +69,16 @@ vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact) {
     vec2 offshore=v3_ramp(-98.,-43.,z),inside=v3_ramp(-23.,-.5,z);
     float bank=(.16+.84*offshore.x)*(1.-.94*inside.x);
     float bz=.84*offshore.y*(1.-.94*inside.x)-(.16+.84*offshore.x)*.94*inside.y;
-    vec2 geo=v3_reef(x);float xbank=geo.x-6.*sin(2.15*id)-7.*sin(1.7*id+.71);
-    vec2 outer=v3_ramp(24.,85.,abs(xbank));
-    float side=1.-.85*outer.x,sx=-.85*outer.y*sign(xbank)*geo.y;
+    float side=flank.x,sx=flank.y;
     float v=(10.45*f-1.65*e)*ca.y,dv=(-20.9*w*d*f+0.0792*(d-10.0)*e)*ca.y;
     float p=.075*x-.11*z+t*.68, rc=.12*cos(p);
-    float raw=v*env*bank*side+.12*sin(p),slope=dv*env+v*env_d;
-    float h=shoal*raw,gx=shoal*(-slope*ca.z*bank*side+v*env*bank*sx+rc*.075);
-    float gz=shoal*(slope*bank*side+v*env*bz*side-rc*.11)+raw*sz;
-    if(h<0. && z<0. && z> -65.) {
+    vec2 cross_gain=v3_ramp(14.,58.,-z);
+    float q=.18*x+.21*z-1.42*t,cross_h=.28*sin(q),qc=.28*cross_gain.x*cos(q);
+    float raw=v*env*bank*side+.12*sin(p)+cross_gain.x*cross_h;
+    float slope=(dv*env+v*env_d)*bank*side;
+    float h=shoal*raw,gx=shoal*(-slope*ca.z+v*env*bank*sx+rc*.075+qc*.18);
+    float gz=shoal*(slope+v*env*bz*side-rc*.11+qc*.21-cross_gain.y*cross_h)+raw*sz;
+    if(h<.15 && z<2. && z> -65.) {
         float low=v3_floor(x,z);
         if(h<low+.14) {
            vec2 grad=vec2(v3_floor(x+.06,z)-v3_floor(x-.06,z),v3_floor(x,z+.06)-v3_floor(x,z-.06))/.12;
@@ -75,23 +86,40 @@ vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact) {
            h=mix(low,h,a)+.14*a*(1.-a); gx=mix(grad.x,gx,a);gz=mix(grad.y,gz,a);
         }
     }
-    float b=v3_life(x,id,ca.x);
-    impact=vec2(d-v3_throw(x,id,ca.y,b*side),b*side*smoothstep(.88,1.,v3_pitch(x,id,ca.x)));
-    return vec4(h,gx,gz,b*exp(-.075*d*d)*side);
+    return vec3(h,gx,gz);
+}
+vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact,out float front) {
+    vec2 geo=v3_reef(xz.x);
+    float id=v3_packet_id(geo.x,xz.y,t);
+    vec3 ca=v3_crest_at(geo,t,id);
+    float xb=v3_bank_offset(geo.x,id),d=xz.y-ca.x;
+    front=d;
+    vec2 flank=v3_side(xb,geo.y);
+    float b=v3_life(xb,ca.x,flank.x);
+    impact=vec2(d-v3_throw(xz.x,id,ca.y,b),b*smoothstep(.88,1.,v3_pitch(xz.x,id,ca.x,xb)));
+    return vec4(v3_profile(xz.x,xz.y,t,ca,flank),b*exp(-.075*d*d));
+}
+vec4 v3_ocean_optics(vec2 xz,float t,out vec2 impact) {
+    float front;
+    return v3_ocean_optics(xz,t,impact,front);
 }
 vec4 v3_ocean(vec2 xz,float t){vec2 impact;return v3_ocean_optics(xz,t,impact);}
 vec4 v3_lip_id(float x,float u,float t,float id,out vec3 n,out float material_u) {
-    vec3 ca=v3_crest(x,t,id);
-    float life=v3_life(x,id,ca.x)*v3_side(x,id);
-    material_u=u*v3_pitch(x,id,ca.x); u=material_u;
+    vec2 geo=v3_reef(x);
+    vec3 ca=v3_crest_at(geo,t,id);
+    float xb=v3_bank_offset(geo.x,id);
+    vec2 flank=v3_side(xb,geo.y);
+    float life=v3_life(xb,ca.x,flank.x);
+    material_u=u*v3_pitch(x,id,ca.x,xb); u=material_u;
     if(life<=.001){n=vec3(0.,1.,0.);return vec4(x,0.,ca.x,0.);}
     float toe=v3_throw(x,id,ca.y,life);
-    vec4 root=v3_ocean(vec2(x,ca.x),t), endp=v3_ocean(vec2(x,ca.x+toe),t);
+    vec3 root=v3_profile(x,ca.x,t,ca,flank), endp=v3_profile(x,ca.x+toe,t,ca,flank);
     float arc=sin(3.14159265*u), da=3.14159265*cos(3.14159265*u);
-    float half_a=1.57079633*u, blend=u*u*(2.-u), early_rise=ca.y*3.6*life;
-    float z=ca.x+toe*(u+.95*arc*(.60+.40*sin(half_a)));
+    float half_a=1.57079633*u, blend=u*u*(2.-u), early_rise=ca.y*(3.6+1.6*life)*life;
+    float curl=.95+.04*life;
+    float z=ca.x+toe*(u+curl*arc*(.60+.40*sin(half_a)));
     float y=mix(root.x,endp.x,blend)+early_rise*u*(1.-u)*(1.-u);
-    float dz=toe*(1.+.95*(da*(.60+.40*sin(half_a))+.40*1.57079633*arc*cos(half_a)));
+    float dz=toe*(1.+curl*(da*(.60+.40*sin(half_a))+.40*1.57079633*arc*cos(half_a)));
     float dy=u*(4.-3.*u)*(endp.x-root.x)+early_rise*(1.-u)*(1.-3.*u);
     vec2 k=v3_ramp(.76,1.,u);
     float entry=endp.x+endp.z*(z-ca.x-toe)-.12*life;

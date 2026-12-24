@@ -1,5 +1,11 @@
 extends Node3D
-## Standalone vertical slice, launched via surf_sandbox.tscn; does not spawn the V2 solver.
+## Free surf. Physics, shoreline, spray and practice starts share one clock.
+const LINEUP := preload("res://prototype/lineup.gd")
+const GUIDE := """Arrastra o usa WASD, flechas o stick izquierdo. Rema en diagonal.
+
+Frena con un dedo quieto, Mayús o LT. Salta al deslizar hacia arriba y soltar, o al soltar Espacio o A del mando. Mira con otro dedo, botón derecho o stick derecho.
+
+T elige ola. R repite. H muestra datos."""
 const FIELD = preload("res://water/v3/wave_field.gd")
 const SEA = preload("res://water/analytic/sea_view.gd")
 const BED = preload("res://water/v2/coast_bed.gd")
@@ -20,6 +26,11 @@ var pause_menu = MENU.new()
 var sim_time := 0.0
 var _mood := ColorRect.new()
 var _smooth_render := false
+var _last_kind := &"tube"
+var _last_side := 1
+var _tube_mix := 0.
+var _saved_hz := 60
+var _saved_steps := 8
 var _restore_interpolation := false
 var _prev_time := 0.0
 var _prev_focus := Vector2.ZERO
@@ -30,6 +41,8 @@ func _ready() -> void:
 	if _smooth_render:
 		_restore_interpolation = not get_tree().physics_interpolation
 		get_tree().physics_interpolation = true
+		_saved_hz = Engine.physics_ticks_per_second
+		_saved_steps = Engine.max_physics_steps_per_frame
 		Engine.physics_ticks_per_second = 30
 		Engine.max_physics_steps_per_frame = 2
 	coast.linea = true
@@ -39,11 +52,14 @@ func _ready() -> void:
 	rider.easy_handling = true
 	rider.position = Vector3(0, BED.height(0, 20.5), 20.5)
 	_add_tube_mood()
-	pause_menu.pause_guide = "Arrastra para caminar o remar. Gira en diagonal para coger la ola y sube con velocidad para saltar por la cresta. Para mirar alrededor, arrastra con el botón derecho o con un segundo dedo."
+	pause_menu.pause_guide = GUIDE
+	pause_menu.practice_enabled = true
+	sea.compact = _smooth_render
 	for node in [coast, sea, rider, chase, sound, pause_menu]: add_child(node)
 	rider.add_child(surfer)
 	surfer.set_arcade_pose(true)
 	chase.future_height = func(p:Vector3,lead:float)->float: return field.sample_height(p.x,p.z,sim_time+lead)
+	chase.set_tube_roof(func(x:float,z:float)->float: return field.tube_roof(x,z,sim_time))
 	chase.pocket_air = func(p:Vector3)->float: return field.tube_amount(p,sim_time)
 	chase.pocket_line = func(x:float,z:float)->Vector3: return field.ride_line(x,z,sim_time)
 	chase.set_arcade_framing(true)
@@ -52,11 +68,19 @@ func _ready() -> void:
 	chase.set_surface_height(func(at:Vector2)->float: return maxf(BED.height(at.x,at.y),field.sample_height(at.x,at.y,sim_time)))
 	chase.set_shell_probe(func(p:Vector3,radius:float,lead:float)->bool: return field.shell_contact(p,sim_time+lead,radius))
 	rider.water_entry.connect(sound.board_entry)
+	rider.water_entry.connect(_splash)
+	pause_menu.wave_requested.connect(start_wave)
+	pause_menu.repeat_requested.connect(_repeat_wave)
+	pause_menu.light_changed.connect(_set_light)
+	_set_light(pause_menu.light_index)
 	pause_menu.zoom_changed.connect(chase.set_zoom_factor)
 	chase.set_zoom_factor(pause_menu.zoom_factor)
 	pause_menu.board_selected.connect(rider.set_board_profile)
+	pause_menu.board_selected.connect(surfer.set_board_profile)
+	surfer.set_board_profile(pause_menu.board)
 	rider.set_board_profile(pause_menu.board)
 	pause_menu.muted_toggled.connect(sound.set_muted)
+	sound.set_muted(pause_menu.muted)
 	pause_menu.paused_toggled.connect(func(paused:bool)->void: rider.set_controls_enabled(not paused))
 	pause_menu.restart_requested.connect(func()->void:
 		get_tree().paused = false
@@ -66,8 +90,42 @@ func _ready() -> void:
 		reset_physics_interpolation() # Start at the beach, not the origin.
 
 func _exit_tree() -> void:
+	if _smooth_render:
+		Engine.physics_ticks_per_second = _saved_hz
+		Engine.max_physics_steps_per_frame = _saved_steps
 	if _restore_interpolation:
 		get_tree().physics_interpolation = false
+
+func _set_light(index: int) -> void:
+	coast.set_light(index)
+	sea.set_light(index)
+
+func _splash(point: Vector3, _incident: Vector3, impulse: float, _flight: float) -> void:
+	sea.splash_at(point, sim_time, impulse)
+
+func _repeat_wave() -> void:
+	start_wave(_last_kind, _last_side)
+
+func start_wave(kind: StringName, side: int) -> void:
+	var start := LINEUP.entry(field, kind, side)
+	if start.is_empty(): return
+	sound.start()
+	pause_menu.readout.reset()
+	pause_menu.show_repeat()
+	_last_kind = kind
+	_last_side = side
+	sim_time = start.time
+	rider.start_ride(start.point, start.direction, start.speed, sim_time, start.guide)
+	_tube_mix = rider.tube_amount
+	sea.reset_trail()
+	coast.clear_tracks()
+	surfer.reset_pose()
+	surfer.set_context(false, 0., 0.)
+	surfer.apply_pose(0., rider.state, rider.velocity, 0., rider.surface_normal, 0.)
+	chase.set_rider_anchor(surfer.camera_anchor_world())
+	chase.reset_chase(rider.position, rider.heading, rider.state)
+	step_simulation(0.)
+	if _smooth_render: reset_physics_interpolation()
 
 func _process(_delta: float) -> void:
 	# Presentation samples the same two ticks as Godot's camera and board.
@@ -101,6 +159,9 @@ func step_simulation(dt:float)->void:
 	if dt > 0.: rider.advance(dt, sim_time)
 	var p:Vector3 = rider.position
 	var v:Vector3 = rider.velocity
+	pause_menu.offer_wave(rider.state == &"walk" and p.z >= 16. and v.length_squared() < .05)
+	if pause_menu.show_data:
+		pause_menu.readout.observe(dt, rider.state, v, rider.under_lip)
 	sea.advance(sim_time, p, v, rider.state == &"surf" and rider.physical_wetted_fraction > .01, rider.lean, not _smooth_render or dt == 0.0)
 	surfer.set_context(rider.paddling,rider.landing_compression,rider.wipeout_progress,rider.deck_submergence,rider.physical_planing,rider.slow_surf_time)
 	surfer.apply_pose(dt,rider.state,v,maxf(maxf(rider.charge,rider.lip_crouch),rider.rail_compression),rider.surface_normal,rider.lean)
@@ -111,13 +172,21 @@ func step_simulation(dt:float)->void:
 	coast.apply_time(sim_time)
 	var wanted:float = rider.tube_amount if rider.state == &"surf" else 0.
 	var mat := _mood.material as ShaderMaterial
-	var amount:float = lerpf(float(mat.get_meta("amount",0.)),clampf(wanted,0.,1.),1.-exp(-3.5*dt))
-	mat.set_meta("amount",amount)
-	mat.set_shader_parameter("amount",amount)
-	_mood.visible = amount > .01
+	_tube_mix = lerpf(_tube_mix,clampf(wanted,0.,1.),1.-exp(-3.5*dt))
+	_mood.visible = _tube_mix > .01
+	if _mood.visible:
+		mat.set_shader_parameter("amount",_tube_mix)
+		mat.set_shader_parameter("sea_time",sim_time)
 	sound.set_motion_context(p,rider.lean,rider.charge)
 	sound.advance(dt,rider.state,v.length(),rider.tube_amount)
 
 func _input(e:InputEvent)->void:
-	if (e is InputEventScreenTouch or e is InputEventMouseButton or e is InputEventKey) and e.pressed:
+	if (e is InputEventScreenTouch or e is InputEventMouseButton or e is InputEventKey or e is InputEventJoypadButton) and e.pressed:
 		sound.start()
+	if e is InputEventKey and e.pressed and not e.echo and not e.is_command_or_control_pressed() and not e.alt_pressed:
+		match e.keycode:
+			KEY_T: pause_menu.show_waves()
+			KEY_H: pause_menu.toggle_data()
+			KEY_R: _repeat_wave()
+			_: return
+		get_viewport().set_input_as_handled()

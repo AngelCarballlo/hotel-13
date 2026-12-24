@@ -3,13 +3,19 @@
 uniform sampler2D capillary : repeat_enable,filter_linear_mipmap;
 uniform sampler2D skydome : source_color,repeat_disable,filter_linear;
 uniform sampler2D lather : repeat_enable,filter_linear_mipmap;
-uniform vec3 deep_blue : source_color = vec3(.018,.114,.238);
-uniform vec3 atlantic : source_color = vec3(.018,.350,.430);
-uniform vec3 glass : source_color = vec3(.16,.88,.70);
+uniform vec3 deep_blue : source_color = vec3(.014,.092,.19);
+uniform vec3 atlantic : source_color = vec3(.015,.38,.48);
+uniform vec3 glass : source_color = vec3(.155,.84,.725);
 uniform vec3 sunlight : source_color = vec3(1.,.88,.59);
 uniform vec3 spray_white : source_color = vec3(.95,.99,.96);
+uniform vec2 light_style = vec2(0.);
+#ifndef V3_LIP
+varying float crest_distance;
+uniform vec2 board_motion = vec2(0.);
+uniform vec4 entry_mark = vec4(0.,0.,-10.,0.);
 uniform vec4 wake_marks[6];
 uniform float wet_speed=0.;
+#endif
 // Normal, vertical openness/crest, and active breaking are supplied by the actual wave.
 varying vec3 sea_p;
 varying vec3 sea_n;
@@ -26,7 +32,9 @@ void fragment(){
 #ifdef V3_LIP
  if(lip_visibility<.014){discard;}
 #endif
- vec3 eye=normalize(INV_VIEW_MATRIX[3].xyz-sea_p);
+ vec3 to_camera=INV_VIEW_MATRIX[3].xyz-sea_p;
+ float eye_range=length(to_camera);
+ vec3 eye=to_camera/max(eye_range,.0001);
  vec3 base=normalize(sea_n);
 
  // The water reads at two scales: a broad clear face and the veins of exact
@@ -42,12 +50,16 @@ void fragment(){
  vec3 eddy=texture(lather,flow*vec2(.128,.110)+sea_time*vec2(.008,-.027)).rgb;
  vec2 slope=(fine.rg-.5)*.11+vec2(eddy.b-.50,eddy.g-.5)*.095;
  float orientation=base.y/(abs(base.y)+.06);
- float eye_range=length(INV_VIEW_MATRIX[3].xyz-sea_p);
+
  float near_detail=1.-smoothstep(12.,75.,eye_range);
- vec4 chop=texture(capillary,flow*vec2(.29,.33)+sea_time*vec2(-.031,-.052));
- slope+=(chop.rg-.5)*.085*near_detail;
+ // Cross-cut capillaries. Independent scales and currents keep the sun
+ // track broken, without adding texture samples or displacing the hull.
+ vec2 strand=vec2(dot(flow,vec2(.83,.56)),dot(flow,vec2(-.56,.83)));
+ vec4 chop=texture(capillary,strand*vec2(.26,.46)+sea_time*vec2(-.023,-.067)+.038*eddy.gb);
+ slope+=(chop.rg-.5)*.14*near_detail;
+ slope*=.42+.58*(1.-smoothstep(42.,172.,eye_range));
  vec3 n=normalize(base+orientation*vec3(slope.x,0.,slope.y));
- float nv=abs(dot(n,eye));
+ float nv=min(1.,abs(dot(n,eye)));
  float fres=.032+.85*pow(1.-nv,4.);
  vec3 refl=reflect(-eye,n);
  vec3 sky=texture(skydome,.5+.5*refl.xz/(1.+max(0.,refl.y))).rgb;
@@ -63,6 +75,9 @@ void fragment(){
  vec3 body=mix(deep_blue,atlantic,.13+.38*lightface+.26*upper);
  body=mix(body,glass,upper*(.49+.43*back));
  body=mix(body,mix(vec3(.14,.43,.42),vec3(.39,.64,.56),eddy.g),shoal*.82);
+ // Sun flecks and tint in shallow water reveal sand through a thin wash.
+ float caustic=1.-smoothstep(.012,.065,abs(eddy.b+.28*fine.g+.14*chop.b-.74));
+ body+=vec3(.13,.15,.09)*caustic*shoal*near_detail;
  float reflectivity=fres*smoothstep(-.09,.29,refl.y)*(.24+.76*smoothstep(.1,.85,abs(base.y)));
  vec3 ink=mix(body,sky,reflectivity);
  vec2 film_uv=vec2(.087*sea_p.x+.11*eddy.b,sea_p.z*.038+sea_p.y*.113-sea_time*.032);
@@ -78,6 +93,17 @@ void fragment(){
    float transmission=crown*lip_visibility*(.53+.47*back)*(.61+.39*film.b);
    ink=mix(ink,mix(glass,vec3(.68,.95,.79),film.r*.26),transmission*.48);
  #endif
+ // Moving shadow below the overhang and shafts through the rolled lip.
+ // landing.x measures distance from the *current* point of reentry.
+ float fold=smoothstep(-8.,-3.,landing.x)*(1.-smoothstep(-1.,1.4,landing.x))*clamp(landing.y,0.,1.);
+ float threads=smoothstep(.42,.79,.64*film.b+.36*eddy.g);
+ #ifdef V3_LIP
+   float under=smoothstep(.02,.31,sheet_u)*(1.-smoothstep(.35,.8,sheet_u));
+   ink=mix(ink,vec3(.17,.8,.69),under*(.07+.22*threads)*back);
+ #else
+   ink=mix(ink,deep_blue,fold*(.31-.16*threads));
+   ink+=vec3(.11,.18,.13)*fold*threads*upper;
+ #endif
  float sun=max(dot(refl,normalize(SEA_SUN)),0.);
  float glint=.10*smoothstep(.93,.994,sun)+smoothstep(.991,.9998,sun)*(.28+.55*fine.r);
  // A low sun shines through the *upper rim* as the viewing angle turns
@@ -89,10 +115,13 @@ void fragment(){
  ink=mix(ink,sunlight,min(glint,.89));
  // Broken golden path towards the low sun.
  float path=pow(sun,42.)*near_detail*smoothstep(.54,.80,chop.r*.55+fine.g*.45);
- ink=mix(ink,sunlight,path*.55);
+ ink=mix(ink,sunlight,path*.56);
+ float sparkle=smoothstep(.978,.9996,sun)*smoothstep(.48,.74,chop.b)*near_detail;
+ ink+=vec3(.38,.34,.25)*sparkle;
  // Advected open-cell foam: at reentry, then spreading seaward/shoalward
  // behind the fold. Vary width and density. No solid white horizontal outline.
  float lace=eddy.r*smoothstep(.22,.71,.64*fine.a+.36*film.g);
+ float grains=smoothstep(.30,.60,.65*eddy.g+.35*fine.a);
  float edge=landing.x+1.25*(eddy.g-.50);
  float power=clamp(landing.y,0.,1.);
  float scour=(1.-smoothstep(.06,1.05+1.5*eddy.b,abs(edge)))*power;
@@ -114,17 +143,46 @@ void fragment(){
    float free_edge=smoothstep(.70,1.0,UV.y)*(1.-smoothstep(.72,.96,sheet_u));
    float finger=smoothstep(.26,.72,.56*film.r+.44*eddy.b);
    float tips=free_edge*lip_visibility*finger;
+   // Aerated fingers wind around the edge before the sheet lands.
+   float curtain=smoothstep(.42,.72,sheet_u)*(1.-smoothstep(.86,1.,sheet_u));
+   foam=max(foam,curtain*lip_visibility*smoothstep(.37,.73,.68*eddy.r+.32*film.g)*(.28+.58*lace));
+   // Far enough to read as spindrift, close enough to break up into small
+   // pockets of air. The underside remains clear through the turning arc.
+   float plume=smoothstep(.42,.93,UV.y)*(1.-smoothstep(.64,.99,sheet_u));
+   foam=max(foam,plume*lip_visibility*(.26+.65*grains+.24*lace));
+   // Water entrains air down the lip. Use the curved surface coordinate
+   // so the toe stays white from inside and outside the tube.
+   float tumble=sheet_u+.12*(film.b-.5)+.08*(chop.g-.5);
+   float froth_line=smoothstep(.48,.91,tumble)*smoothstep(.20,.75,lip_visibility);
+   float white_tip=1.-smoothstep(.06,.32,tumble);
+   foam=max(foam,(.20+.50*grains+.29*lace+.23*film.b)*max(froth_line,.72*white_tip));
    foam=max(foam,max(tips*(.30+.68*film.g),crown_shear*lip_visibility*patches*(.18+.78*lace)));
  #endif
- foam=max(foam,scour*(.25+.30*lace+.22*film.g)*smoothstep(.23,.66,eddy.g));
+ float frothing=smoothstep(.10,.56,.58*eddy.g+.42*film.r);
+ foam=max(foam,scour*(.45+.40*lace+.29*film.g)*frothing);
  foam=max(foam,wash_zone*lace*(.48+.38*film.g));
- float swash=(1.-smoothstep(.05,.21,crossed_depth))*smoothstep(.001,.05,crossed_depth);
- foam=max(foam,.63*swash*(.16+.42*lace+.23*fine.b)*smoothstep(.16,.60,eddy.g));
+ float swash=(1.-smoothstep(.06,.33,crossed_depth))*smoothstep(.0,.027,crossed_depth);
+ float rivulets=smoothstep(.23,.59,.65*eddy.g+.35*chop.g);
+ foam=max(foam,swash*(.38+.55*lace+.36*fine.b)*rivulets);
  #ifndef V3_LIP
  // A wake belongs on the bulk face, never overhead on the barrel roof.
  // Paint only the path the board actually took. A turn leaves its old wake on the
  // previous rail; aborted rides drop disconnected marks instead of bridging across land.
- if(distance(sea_p.xz,focus)<17.){
+ vec2 from_board=sea_p.xz-focus;
+ if(dot(from_board,from_board)<289.){
+  // The board interrupts the reflected sky. Only a moving wet hull casts
+  // this short contact shadow. A landing leaves its own expanding ring.
+  vec2 nose=board_motion/max(.1,length(board_motion));
+  vec2 local=vec2(dot(from_board,nose),dot(from_board,vec2(-nose.y,nose.x)));
+  float hull=1.-smoothstep(.26,1.3,dot(local*vec2(.8,2.4),local*vec2(.8,2.4)));
+  ink*=1.-.39*hull*smoothstep(.03,.24,wet_speed);
+  float seconds=sea_time-entry_mark.z;
+  if(seconds>0. && seconds<1.1 && entry_mark.w>0.){
+   float radius=length(sea_p.xz-entry_mark.xy)-.24*(eddy.g-.5);
+   float rim_dist=abs(radius-(.18+seconds*(3.25-1.2*seconds)));
+   float ring=1.-smoothstep(.055,.28+.36*seconds,rim_dist);
+   foam=max(foam,entry_mark.w*ring*(1.-smoothstep(.21,1.1,seconds))*(.46+.72*lace));
+  }
   vec4 last=vec4(focus,sea_time,wet_speed);
   float best=3.,age=2.,energy=0.;
   float spread_noise=.14*(eddy.b-.5)+.09*(fine.a-.5);
@@ -142,6 +200,7 @@ void fragment(){
    }
    last=m;
   }
+  age=max(0.,age);
   float width=.20+age*mix(.48,1.08,energy)+spread_noise;
   float lateral=sqrt(best);
   float collar=1.-smoothstep(.07,.17+.28*age,abs(lateral-width));
@@ -155,11 +214,23 @@ void fragment(){
    // shoulder, torn whitewater only as the physical breaker starts peeling.
    float peeling=smoothstep(.08,.72,breaking);
    ink=mix(ink,glass,ridge*(1.-peeling)*(.10+.14*torn));
-   foam=max(foam,ridge*(.25+.38*torn+.40*lace)*mix(.15,1.,peeling));
+   foam=max(foam,ridge*(.28+.48*torn+.50*lace)*mix(.15,1.,peeling));
+   float fringe=smoothstep(.28,.92,crest)*peeling*(1.-smoothstep(.38,.83,slope_len));
+   foam=max(foam,fringe*smoothstep(.22,.6,film.r+.18*chop.g)*(.38+.55*torn));
+   // Distance in metres from the instantaneous crest gives a continuous
+   // windward fringe even when the peak falls between two mesh rows.
+   float distance_m=crest_distance-.39+.94*(film.g-.5)+.52*(chop.g-.5);
+   float reach=1.03+1.48*grains+.67*peeling;
+   float comb=1.-smoothstep(.06,reach,abs(distance_m));
+   float rim_foam=comb*(.57+.48*grains+.38*lace)*smoothstep(1.6,6.6,sea_p.y);
+   foam=max(foam,rim_foam*(.86+.14*peeling));
    float wall=smoothstep(.22,.75,slope_len)*smoothstep(.35,.92,crest);
    // Do not stretch a texture strongly in the vertical direction:
    // it turns one continuous jade face into a row of painted teeth.
-   foam=max(foam,wall*smoothstep(.50,.80,.62*film.r+.38*eddy.r)*(.10+.22*crest)*mix(.40,1.,peeling));
+   float flecks=smoothstep(.46,.79,.64*film.r+.36*eddy.r);
+   foam=max(foam,wall*flecks*(.16+.30*crest)*mix(.45,1.,peeling));
+   float striae=smoothstep(.41,.70,.65*eddy.g+.35*chop.g);
+   ink+=vec3(.11,.12,.08)*wall*striae*(.36+.64*near_detail);
  #endif
  vec3 froth=mix(vec3(.30,.66,.68),spray_white,.38+.45*lightface+.17*eddy.g);
  ink=mix(ink,froth,clamp(foam*1.12,0.,1.));
@@ -168,10 +239,13 @@ void fragment(){
    float cap=smoothstep(.45,.95,ridge)*smoothstep(.18,.62,eddy.r*.55+film.g*.35+fine.a*.30);
    ink=mix(ink,spray_white,cap*(.14+.68*peeling));
  #endif
- float range=length(sea_p.xz-INV_VIEW_MATRIX[3].xz);
- float horizon=smoothstep(74.,460.,range);
+ float horizon=smoothstep(70.,400.,eye_range);
  ALBEDO=mix(ink,vec3(.31,.43,.48),.43*horizon);
- ALBEDO=mix(ALBEDO,vec3(.62,.70,.72),.78*smoothstep(260.,900.,range));
+ ALBEDO=mix(ALBEDO,vec3(.62,.70,.72),.78*smoothstep(240.,800.,eye_range));
+ // Match the coast's key/fill balance, including the reflected sky.
+ vec3 warmth=vec3(1.09,.92,.78)*ALBEDO+vec3(.16,.043,.005)*(reflectivity+.45*glint);
+ vec3 dusk=vec3(.49,.70,.90)*ALBEDO+vec3(.036,.016,.06)*fres;
+ ALBEDO=mix(mix(ALBEDO,warmth,light_style.x),dusk,light_style.y);
  #ifdef V3_LIP
    // Physically thin at the fold, dense at reentry. Rendering only this local
    // sheet after solid geometry admits the rider, lit opening and coast; an
@@ -181,8 +255,9 @@ void fragment(){
    float separation=smoothstep(.015,.42,over_bulk)*smoothstep(.035,.53,lip_visibility);
    // Long paths through the wall absorb instead of showing the island in
    // sharp focus. A little real transmission is confined to the rolled edge.
-   float transmitted=thin*(1.-edge_on*edge_on)*(.12+.14*back)*(1.-foam);
-   float darkside=(1.-thin)*(.34+.23*edge_on)*(1.-foam)*smoothstep(.07,.38,over_bulk);
+   float clarity=1.-clamp(foam,0.,1.);
+   float transmitted=thin*(1.-edge_on*edge_on)*(.12+.14*back)*clarity;
+   float darkside=(1.-thin)*(.34+.23*edge_on)*clarity*smoothstep(.07,.38,over_bulk);
    ALBEDO=mix(ALBEDO,deep_blue,darkside);
    ALPHA=(.985-transmitted)*separation*(1.-free_edge*smoothstep(.87,1.,UV.y)*(.24+.54*(1.-finger)));
  #endif

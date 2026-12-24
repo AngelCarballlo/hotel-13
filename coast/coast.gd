@@ -91,11 +91,32 @@ func _light() -> void:
 	if linea:
 		sun.look_at_from_position(Vector3(-.257,.285,-.953).normalized()*12.,Vector3.ZERO,Vector3.UP)
 
+# The sky, sky reflection, mist and physical lights use the same palette.
+# Changing the sky re-bakes radiance only when switching a preset.
+func set_light(index: int) -> void:
+	if not linea: return
+	var env: Environment = get_node("TradeWindSky").environment
+	var sun := get_node("LateSun") as DirectionalLight3D
+	var mat := env.sky.sky_material as ShaderMaterial
+	mat.set_shader_parameter("light_style", Vector2(float(index == 1), float(index == 2)))
+	sun.light_color = [Color("ffe8cd"), Color("ffbe83"), Color("c2d6ff")][index]
+	sun.light_energy = [1.05, 1.14, .72][index]
+	env.ambient_light_color = [Color("e1edff"), Color("f5d7ca"), Color("9abbea")][index]
+	env.ambient_light_energy = [.85, .79, .75][index]
+	env.fog_light_color = [Color("dfd9c2"), Color("ffcc9e"), Color("98b0d0")][index]
+
+func clear_tracks() -> void:
+	_track_index = 0
+	_tracks.visible_instance_count = 0
+	_tracked = false
+	_track_distance = 0.
+
 func _sand() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://coast/linea/sand.gdshader") if linea else SAND_SHADER
 	if linea:
 		mat.set_shader_parameter("drift",preload("res://coast/linea/drifts.svg"))
+		mat.set_shader_parameter("sand_grain", SAND_TEXTURE)
 	else:
 		mat.set_shader_parameter("grain_map",SAND_TEXTURE)
 	# Exact z=0 vertices keep the sloping seabed from swallowing the waterline.
@@ -288,6 +309,7 @@ func _bird_flock() -> void:
 
 func apply_time(t: float) -> void:
 	_track_clock=t
+	if linea and _sand_pigment: _sand_pigment.set_shader_parameter("tide_time", t)
 	if _track_mat: _track_mat.set_shader_parameter("wind_time",t)
 	if _leaves: _leaves.set_shader_parameter("wind_time",t)
 	for i in _birds.size():

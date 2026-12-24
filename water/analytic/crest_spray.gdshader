@@ -4,12 +4,34 @@ render_mode unshaded,cull_disabled,fog_disabled,depth_draw_never,shadows_disable
 uniform float sea_time;
 uniform vec2 focus;
 uniform vec4 board_rail;
+uniform vec2 light_style = vec2(0.);
+uniform vec4 entry_mark = vec4(0.,0.,-10.,0.);
 uniform sampler2D lather : repeat_enable,filter_linear_mipmap;
 varying float veil;
 varying float roll;
 void vertex(){
  int i=INSTANCE_ID;
- if(i>=164){
+ float elapsed=sea_time-entry_mark.z;
+ bool burst=elapsed>=0. && elapsed<.7 && entry_mark.w>.01;
+ if(i>=164 && !burst && board_rail.w<=.01){
+  // No contact. Collapse the dry instances before any wave lookup.
+  VERTEX=vec3(0.);
+  roll=0.; veil=0.;
+ } else if(i>=172 && burst){
+  // Reuse the rail billboards for a ballistic burst at the landing, even
+  // after the board has gone on to the next turn. Gravity closes the arc.
+  float seed=fract(float(i)*.618034);
+  float a=seed*6.283185;
+  float t=elapsed*(1.+.32*seed);
+  float speed=1.8+2.3*entry_mark.w;
+  vec2 spot=entry_mark.xy+vec2(cos(a),sin(a))*(.2+speed*t);
+  float h=v3_ocean(spot,sea_time).x+max(0.,t*(speed*1.35-6.1*t));
+  vec3 c=vec3(spot.x,h,spot.y);
+  float span=(.23+.72*t)*(.66+seed);
+  VERTEX=c+(INV_VIEW_MATRIX[0].xyz*(UV.x-.5)+INV_VIEW_MATRIX[1].xyz*(.5-UV.y)*1.6)*span;
+  veil=entry_mark.w*(1.-smoothstep(.19,.7,t));
+  roll=seed*7.;
+ } else if(i>=164){
   // Divert distant puffs already in this batch to the board. The loaded rail
   // throws a short fan above the water; no wet hull means no new airborne jet.
   float birth=fract(float(i)*.618034),age=fract(2.4*sea_time+birth);
@@ -37,25 +59,27 @@ void vertex(){
  // the crown and a fuller aerated plume where the sheet meets the face.
  float impact=step(.49,seed);
  float emit=mix(.37+.18*seed,.93+.05*seed,impact);
- float birth_time=sea_time-age*.50;
+ // Freeze each plume at the lip that emitted it, so it can drift clear.
+ float birth_time=sea_time-age/(.66+.22*seed);
  float breaker_id=v3_id(x,nearby ? focus.y : V3_REEF,birth_time);
  vec3 ignored;
  float material_u;
  vec4 lip=v3_lip_id(x,emit,birth_time,breaker_id,ignored,material_u);
- float loft=(2.5+2.7*seed)*age-2.40*age*age;
- vec3 c=lip.xyz+vec3((1.1+1.3*seed)*age,.08+loft, (impact*2.-.95)*age);
+ float loft=(3.1+3.1*seed)*age-4.20*age*age;
+ vec3 c=lip.xyz+vec3((1.8+2.4*seed)*age,.08+loft, (impact*3.4-.73)*age);
  vec3 off=INV_VIEW_MATRIX[0].xyz*(UV.x-.5)*(.65+2.95*age)
     +INV_VIEW_MATRIX[1].xyz*(.5-UV.y)*(.32+1.26*age+.62*impact);
- VERTEX=c+off;
+ VERTEX=c+off*step(.015,lip.w);
  float physical_source=mix(1.,smoothstep(.85,.96,material_u),impact);
- veil=lip.w*physical_source*smoothstep(0.,.18,age)*(1.-smoothstep(.38,1.,age))*(.46+.30*impact);
+ veil=lip.w*physical_source*smoothstep(0.,.18,age)*(1.-smoothstep(.38,1.,age))*(.63+.27*impact);
  roll=seed*6.;
  }
 }
 void fragment(){
  vec2 d=(UV-.5)*2.;
- vec3 mist=texture(lather,UV*.37+roll*.18).rgb;
+ vec3 mist=texture(lather,UV*.43+roll*.18).rgb;
  float cloud=1.-dot(d,d)+.55*(mist.b-.45);
  ALBEDO=mix(vec3(.63,.82,.83),vec3(.99,.98,.85),mist.g);
+ ALBEDO*=vec3(1.)+vec3(.035,-.09,-.24)*light_style.x-vec3(.39,.24,.085)*light_style.y;
  ALPHA=veil*smoothstep(.08,.72,cloud)*(.35+.65*mist.b);
 }
