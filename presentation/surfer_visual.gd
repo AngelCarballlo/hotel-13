@@ -170,7 +170,10 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	hips += Vector3(.014,.028,-.044)*ascent
 	hips += Vector3(-.018,-.015,-.034)*descent
 	var spill := smoothstep(.02,.78,_wipe_progress)
-	hips = hips.lerp(Vector3(.11+.58*spill,.77-.89*spill,.23*spill),_wipe)
+	# Body and board part in opposite directions, then the leash pulls taut.
+	var toss := sin(PI*smoothstep(.0,.68,_wipe_progress)) if _arcade_pose else 0.
+	var tail := sin(PI*smoothstep(.08,.92,_wipe_progress)) if _arcade_pose else 0.
+	hips = hips.lerp(Vector3(.11+.58*spill+.45*toss,.77-.89*spill+.79*toss,.23*spill+.39*toss),_wipe)
 	_skeleton.set_bone_pose_position(_bones.Hips,hips)
 
 	var hiprot := _rot(-.10-.12*compression,-1.18+.14*rail_load,body_roll*.52)
@@ -206,8 +209,8 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var wind_pitch := .105 + clampf(velocity.y*.013,-.064,.050)
 	var aerial_q := Quaternion.IDENTITY.slerp(_rot(wind_pitch,.043*_turn,-.055*_turn),_air)
 	board_q = aerial_q*board_q
-	board_pos = board_pos.lerp(Vector3(-.14*spill,.012,-.30*spill),_wipe)
-	board_q = board_q.slerp(_rot(-.05+.31*spill,.13*spill,-.12-.50*spill),_wipe)
+	board_pos = board_pos.lerp(Vector3(-.14*spill-.45*tail,.012+.64*tail,-.30*spill-.27*tail),_wipe)
+	board_q = board_q.slerp(_rot(-.05+.31*spill+.74*tail,.13*spill-.86*tail,-.12-.50*spill-1.05*tail),_wipe)
 	_board.position = board_pos
 	_board.quaternion = board_q
 
@@ -289,7 +292,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		wrist = wrist.lerp(shoulder+catch_hand,descent*.94)
 		wrist = wrist.lerp(shoulder+Vector3(.32*sg,-.28,-.20 if side<0 else .17),_landing_follow*.72)
 		elbow = elbow.lerp(Vector3(-.47,.05,-.42) if side<0 else Vector3(-.25,.04,.62),tuck*.70+descent*.42)
-		wrist = wrist.lerp(hips+Vector3(.32*sg,.25+.2*sg,-.43*sg),_wipe)
+		wrist = wrist.lerp(hips+Vector3(.32*sg+.35*sg*toss,.25+.2*sg+.42*toss,-.43*sg),_wipe)
 		elbow = elbow.lerp(Vector3(.75*sg,.4,-.14),_wipe)
 		_two_link("UpperArm"+suffix,"ForeArm"+suffix,"Hand"+suffix,wrist,elbow)
 		var parent_q := _rotation_of(_bones["ForeArm"+suffix])

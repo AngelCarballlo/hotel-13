@@ -11,6 +11,7 @@ uniform vec3 spray_white : source_color = vec3(.95,.99,.96);
 uniform vec2 light_style = vec2(0.);
 #ifndef V3_LIP
 varying float crest_distance;
+varying float packet_edge;
 uniform vec2 board_motion = vec2(0.);
 uniform vec4 entry_mark = vec4(0.,0.,-10.,0.);
 uniform vec4 wake_marks[6];
@@ -49,6 +50,9 @@ void fragment(){
  vec4 fine=texture(capillary,flow*vec2(.068,.102)+sea_time*vec2(.006,-.018));
  vec3 eddy=texture(lather,flow*vec2(.128,.110)+sea_time*vec2(.008,-.027)).rgb;
  vec2 slope=(fine.rg-.5)*.11+vec2(eddy.b-.50,eddy.g-.5)*.095;
+ // Stretched capillary bands travel up the wall while the swell runs ashore.
+ vec2 wind=vec2(.52*sea_p.x+.23*sea_p.z,.32*sea_p.z-.94*sea_p.y);
+ vec4 combing=texture(capillary,wind*.53+vec2(.11,.29)*sea_time+.06*eddy.bg);
  float orientation=base.y/(abs(base.y)+.06);
 
  float near_detail=1.-smoothstep(12.,75.,eye_range);
@@ -56,7 +60,7 @@ void fragment(){
  // track broken, without adding texture samples or displacing the hull.
  vec2 strand=vec2(dot(flow,vec2(.83,.56)),dot(flow,vec2(-.56,.83)));
  vec4 chop=texture(capillary,strand*vec2(.26,.46)+sea_time*vec2(-.023,-.067)+.038*eddy.gb);
- slope+=(chop.rg-.5)*.14*near_detail;
+ slope+=((chop.rg-.5)*.18+(combing.rg-.5)*.125)*near_detail;
  slope*=.42+.58*(1.-smoothstep(42.,172.,eye_range));
  vec3 n=normalize(base+orientation*vec3(slope.x,0.,slope.y));
  float nv=min(1.,abs(dot(n,eye)));
@@ -161,6 +165,31 @@ void fragment(){
  float frothing=smoothstep(.10,.56,.58*eddy.g+.42*film.r);
  foam=max(foam,scour*(.45+.40*lace+.29*film.g)*frothing);
  foam=max(foam,wash_zone*lace*(.48+.38*film.g));
+ #ifndef V3_LIP
+   // Collapsed crests carry turbulent water across the inner sandbar.
+   // Flow is phase locked to the incident wave, including the lateral peel.
+   float foam_age=crest_distance+.86*(eddy.g-.5)+.82*(chop.g-.5);
+   float inside=smoothstep(-27.,-12.,sea_p.z)*(1.-smoothstep(-2.,4.,sea_p.z));
+   float spill=smoothstep(-12.,-1.,foam_age)*(1.-smoothstep(.0,3.8,foam_age));
+   float aeration=smoothstep(.22,.62,.40*eddy.g+.26*film.b+.19*chop.g+.15*combing.a);
+   float mottled=.34+.41*aeration+.32*lace;
+   inside*=1.-smoothstep(14.,19.,packet_edge);
+   foam=max(foam,inside*spill*mottled);
+   foam=max(foam,inside*(1.-smoothstep(.18,1.42,abs(foam_age-2.)))*(.54+.5*aeration));
+   // White water at the toe spreads along the wall and settles in streaks.
+   float surge=smoothstep(-3.2,-.25,edge)*(1.-smoothstep(.1,7.8,edge));
+   float crushed=smoothstep(-30.,-19.,sea_p.z)*(1.-smoothstep(-13.,-4.,sea_p.z));
+   foam=max(foam,crushed*smoothstep(.65,5.,sea_p.y)*(.24+.43*aeration+.32*lace));
+   foam=max(foam,surge*power*(.32+.51*aeration+.22*combing.b));
+ #else
+   float broken=smoothstep(.31,.67,eddy.g*.61+combing.a*.39);
+   float floss=smoothstep(.38,.87,sheet_u+.21*(eddy.b-.5));
+   float frothy=smoothstep(.22,.82,sheet_u+.21*(film.b-.5));
+   foam=max(foam,floss*lip_visibility*(.32+.57*broken+.35*lace));
+   foam=max(foam,frothy*(.42+.37*grains+.24*film.b));
+   float ragged=UV.y+.16*(eddy.b-.5)+.12*(chop.g-.5);
+   foam=max(foam,smoothstep(.46,.93,ragged)*(.46+.51*grains));
+ #endif
  float swash=(1.-smoothstep(.06,.33,crossed_depth))*smoothstep(.0,.027,crossed_depth);
  float rivulets=smoothstep(.23,.59,.65*eddy.g+.35*chop.g);
  foam=max(foam,swash*(.38+.55*lace+.36*fine.b)*rivulets);
@@ -220,8 +249,8 @@ void fragment(){
    // Distance in metres from the instantaneous crest gives a continuous
    // windward fringe even when the peak falls between two mesh rows.
    float distance_m=crest_distance-.39+.94*(film.g-.5)+.52*(chop.g-.5);
-   float reach=1.03+1.48*grains+.67*peeling;
-   float comb=1.-smoothstep(.06,reach,abs(distance_m));
+   float reach=1.28+1.69*grains+1.13*peeling;
+   float comb=(1.-smoothstep(.06,reach,abs(distance_m)))*(1.-smoothstep(12.,19.,packet_edge));
    float rim_foam=comb*(.57+.48*grains+.38*lace)*smoothstep(1.6,6.6,sea_p.y);
    foam=max(foam,rim_foam*(.86+.14*peeling));
    float wall=smoothstep(.22,.75,slope_len)*smoothstep(.35,.92,crest);
@@ -232,6 +261,9 @@ void fragment(){
    float striae=smoothstep(.41,.70,.65*eddy.g+.35*chop.g);
    ink+=vec3(.11,.12,.08)*wall*striae*(.36+.64*near_detail);
  #endif
+ float veins=smoothstep(.41,.70,combing.g*.6+chop.r*.4);
+ ink+=vec3(.04,.085,.075)*strain*near_detail*veins;
+ ink+=vec3(.60,.54,.42)*smoothstep(.987,.9996,sun)*veins;
  vec3 froth=mix(vec3(.30,.66,.68),spray_white,.38+.45*lightface+.17*eddy.g);
  ink=mix(ink,froth,clamp(foam*1.12,0.,1.));
  #ifndef V3_LIP

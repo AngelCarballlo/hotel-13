@@ -62,7 +62,7 @@ func _bearing() -> Vector3:
 func _open_offset() -> Vector3:
 	# Pull out to read the landing. Tilt around the surfer's torso so looking
 	# down changes the angle without pushing the board through the frame.
-	var rear := lerpf(LAND_REAR, WET_REAR, _wet_mix) + 1.6*_speed_lens + 1.1*_air_mix
+	var rear := lerpf(LAND_REAR, WET_REAR, _wet_mix) + .66*_speed_lens + 1.5*_air_mix
 	var height := lerpf(LAND_HEIGHT, WET_HEIGHT, _wet_mix) + .38*_speed_lens + .54*_air_mix
 	var boom := Vector2(rear, height - 1.0).rotated(_pitch) * _zoom
 	return -_bearing()*boom.x + Vector3.UP*(boom.y + 1.0)
@@ -302,7 +302,7 @@ func advance(dt: float, p: Vector3, v: Vector3, state: StringName, heading: Vect
 	var centre := p + Vector3.UP*.88
 	var allowance := global_position.distance_to(centre)*lerpf(.27,.15,_inside)
 	look_at(centre + (_focus-centre).limit_length(allowance), Vector3.UP)
-	fov = lerpf(53.,57.,_wet_mix)+7.*_speed_lens+3.*_air_mix+5.*_inside
+	fov = lerpf(53.,57.,_wet_mix)+12.*_speed_lens+4.*_air_mix+5.*_inside
 	_last_target = p
 
 
