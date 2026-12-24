@@ -62,5 +62,5 @@ func _run():
 			if r.state==&"surf":first=float(i+1)/hz;break
 		r.free()
 		print(hz,"Hz up/down ",up.speed,"/",down.speed," left/right ",left.z,"/",right.z," jump ",fly," first surf ",first)
-		okay=okay and check_breaker(hz) and down.speed>up.speed+2 and left.z*right.z < -2 and fly.flights==0 and fly.high<.45 and fly.depth>-.15 and fly.state==&"surf" and first>0 and first<4
+		okay=okay and check_breaker(hz) and down.speed>up.speed+2 and left.z*right.z < -2 and fly.flights==1 and fly.high>1.3 and fly.depth>-.15 and fly.state==&"surf" and first>0 and first<4
 	quit(0 if okay else 1)

@@ -7,13 +7,13 @@ static func entry(field: Field, kind: StringName, side: int) -> Dictionary:
 	if side != 1 and side != -1: return {}
 	if kind == &"ramp":
 		# Approach the open shoulder from the trough, clear of the pitching lip.
-		return {"point": Vector3(25., 0., -91.), "direction": Vector3.FORWARD,
-			"speed": 11., "time": 0., "guide": false}
+		return {"point": Vector3(25., 0., -44.), "direction": Vector3.FORWARD,
+			"speed": 9., "time": 0., "guide": false}
 	if kind != &"tube" and kind != &"giant": return {}
 	var giant := kind == &"giant"
 	var packet := -3 if giant else 0
 	var x := 6. * sin(2.15 * packet) + side * 2.5
-	var crest_z := -53.
+	var crest_z := -30.5
 	# All crests have the same phase speed. Solve the epoch at this X
 	# instead of teleporting to a fixed height or extrapolating the last wave.
 	var time := (crest_z - field._crest(x, 0., packet).x) / Field.SPEED

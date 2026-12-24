@@ -45,8 +45,7 @@ void fragment(){
    // On the falling limb z and height decrease together. Projecting it on
    // the sea plane stretches cellular foam into vertical columns. Unroll the
    // material by distance along the arc instead, including its underside.
-   float suspended=smoothstep(.03,.24,sheet_u)*smoothstep(.08,1.10,over_bulk);
-   flow=mix(flow,vec2(sea_p.x+.08*sea_p.z,15.*sheet_u+.17*sea_p.x),suspended);
+   flow=vec2(sea_p.x+.08*sea_p.z,15.*sheet_u+.17*sea_p.x);
  #endif
  vec4 fine=texture(capillary,flow*vec2(.068,.102)+sea_time*vec2(.006,-.018));
  vec3 eddy=texture(lather,flow*vec2(.128,.110)+sea_time*vec2(.008,-.027)).rgb;
@@ -87,7 +86,7 @@ void fragment(){
  vec3 ink=mix(body,sky,reflectivity);
  vec2 film_uv=vec2(.087*sea_p.x+.11*eddy.b,sea_p.z*.038+sea_p.y*.113-sea_time*.032);
  #ifdef V3_LIP
-   film_uv.y=mix(film_uv.y,sheet_u*1.25-sea_time*.052+.070*eddy.b,suspended);
+   film_uv.y=sheet_u*1.25-sea_time*.052+.070*eddy.b;
  #endif
  vec3 film=texture(lather,film_uv).rgb;
  float strain=smoothstep(.17,.8,slope_len);
@@ -110,8 +109,7 @@ void fragment(){
    ink+=vec3(.11,.18,.13)*fold*threads*upper;
  #endif
  float sun=max(dot(refl,normalize(SEA_SUN)),0.);
- float sun_aa=min(.035,.65*fwidth(sun));
- float glint=.10*smoothstep(.93-sun_aa,.994+sun_aa,sun)+smoothstep(.991-sun_aa,.9998+sun_aa,sun)*(.24+.44*fine.r);
+ float glint=.10*smoothstep(.93,.994,sun)+smoothstep(.991,.9998,sun)*(.28+.55*fine.r);
  // A low sun shines through the *upper rim* as the viewing angle turns
  // toward it; the whole wave must not glow a uniform tropical green.
  float halo=smoothstep(.25,.97,dot(-eye,normalize(SEA_SUN)));
@@ -140,14 +138,29 @@ void fragment(){
  float windcap=upper*(1.-smoothstep(.17,.67,slope_len))*smoothstep(.35,.76,eddy.g)*(.15+.65*lace);
  float foam=max(windcap*.82,smoothstep(.22,.82,breaking)*smoothstep(.25,.78,lace)*.63);
  #ifdef V3_LIP
-   // An intact canopy is optically water, not foam. Aeration starts at
-   // the actual falling edge or collision, not every vertex near UV.y=1.
-   foam*=.24;
-   float finger=smoothstep(.34,.78,.56*film.r+.44*eddy.b);
-   float free_edge=smoothstep(.82,1.,UV.y)*(1.-smoothstep(.91,1.,sheet_u));
-   // Fine fingers tear away at different positions along the moving rim;
-   // preserve the dense roller only where it has actually struck the face.
-   foam=max(foam,free_edge*finger*lip_visibility*.62);
+   float curl=smoothstep(.05,.4,sheet_u)*(1.-smoothstep(.58,.93,sheet_u));
+   foam*=1.-.78*curl;
+   float crown_shear=smoothstep(.08,.27,sheet_u)*(1.-smoothstep(.44,.67,sheet_u));
+   float patches=smoothstep(.34,.72,.69*eddy.g+.31*fine.a);
+   // A breaking tip entrains air before it lands. Use the actual free edge
+   // of the rolled sheet, not the stationary line of impact on the sea.
+   float free_edge=smoothstep(.70,1.0,UV.y)*(1.-smoothstep(.72,.96,sheet_u));
+   float finger=smoothstep(.26,.72,.56*film.r+.44*eddy.b);
+   float tips=free_edge*lip_visibility*finger;
+   // Aerated fingers wind around the edge before the sheet lands.
+   float curtain=smoothstep(.42,.72,sheet_u)*(1.-smoothstep(.86,1.,sheet_u));
+   foam=max(foam,curtain*lip_visibility*smoothstep(.37,.73,.68*eddy.r+.32*film.g)*(.28+.58*lace));
+   // Far enough to read as spindrift, close enough to break up into small
+   // pockets of air. The underside remains clear through the turning arc.
+   float plume=smoothstep(.42,.93,UV.y)*(1.-smoothstep(.64,.99,sheet_u));
+   foam=max(foam,plume*lip_visibility*(.26+.65*grains+.24*lace));
+   // Water entrains air down the lip. Use the curved surface coordinate
+   // so the toe stays white from inside and outside the tube.
+   float tumble=sheet_u+.12*(film.b-.5)+.08*(chop.g-.5);
+   float froth_line=smoothstep(.48,.91,tumble)*smoothstep(.20,.75,lip_visibility);
+   float white_tip=1.-smoothstep(.06,.32,tumble);
+   foam=max(foam,(.20+.50*grains+.29*lace+.23*film.b)*max(froth_line,.72*white_tip));
+   foam=max(foam,max(tips*(.30+.68*film.g),crown_shear*lip_visibility*patches*(.18+.78*lace)));
  #endif
  float frothing=smoothstep(.10,.56,.58*eddy.g+.42*film.r);
  foam=max(foam,scour*(.45+.40*lace+.29*film.g)*frothing);
@@ -159,22 +172,23 @@ void fragment(){
    float inside=smoothstep(-27.,-12.,sea_p.z)*(1.-smoothstep(-2.,4.,sea_p.z));
    float spill=smoothstep(-12.,-1.,foam_age)*(1.-smoothstep(.0,3.8,foam_age));
    float aeration=smoothstep(.22,.62,.40*eddy.g+.26*film.b+.19*chop.g+.15*combing.a);
-   // A broken belt advances in drifting, scalloped patches, not a white
-   // ruler at the foot of the entire green wall.
-   float patch=smoothstep(.17,.79,.52+.29*sin(.19*sea_p.x+.09*sea_p.z+.37*sea_time+2.*film.b)+.29*(eddy.r-.5));
-   float mottled=(.14+.43*aeration+.26*lace)*(.28+.72*patch);
+   float mottled=.34+.41*aeration+.32*lace;
    inside*=1.-smoothstep(14.,19.,packet_edge);
    foam=max(foam,inside*spill*mottled);
-   foam=max(foam,inside*(1.-smoothstep(.18,1.42,abs(foam_age-2.)))*(.24+.44*aeration)*(.22+.78*patch));
+   foam=max(foam,inside*(1.-smoothstep(.18,1.42,abs(foam_age-2.)))*(.54+.5*aeration));
    // White water at the toe spreads along the wall and settles in streaks.
    float surge=smoothstep(-3.2,-.25,edge)*(1.-smoothstep(.1,7.8,edge));
    float crushed=smoothstep(-30.,-19.,sea_p.z)*(1.-smoothstep(-13.,-4.,sea_p.z));
    foam=max(foam,crushed*smoothstep(.65,5.,sea_p.y)*(.24+.43*aeration+.32*lace));
-   foam=max(foam,surge*power*(.13+.48*aeration+.24*combing.b)*(.18+.82*patch));
+   foam=max(foam,surge*power*(.32+.51*aeration+.22*combing.b));
  #else
-   float flecks=smoothstep(.46,.79,.62*eddy.r+.38*combing.b);
-   float air_edge=smoothstep(.84,1.,sheet_u)*lip_visibility;
-   foam=max(foam,air_edge*(.18+.58*flecks+.16*lace));
+   float broken=smoothstep(.31,.67,eddy.g*.61+combing.a*.39);
+   float floss=smoothstep(.38,.87,sheet_u+.21*(eddy.b-.5));
+   float frothy=smoothstep(.22,.82,sheet_u+.21*(film.b-.5));
+   foam=max(foam,floss*lip_visibility*(.32+.57*broken+.35*lace));
+   foam=max(foam,frothy*(.42+.37*grains+.24*film.b));
+   float ragged=UV.y+.16*(eddy.b-.5)+.12*(chop.g-.5);
+   foam=max(foam,smoothstep(.46,.93,ragged)*(.46+.51*grains));
  #endif
  float swash=(1.-smoothstep(.06,.33,crossed_depth))*smoothstep(.0,.027,crossed_depth);
  float rivulets=smoothstep(.23,.59,.65*eddy.g+.35*chop.g);
@@ -229,11 +243,16 @@ void fragment(){
    // shoulder, torn whitewater only as the physical breaker starts peeling.
    float peeling=smoothstep(.08,.72,breaking);
    ink=mix(ink,glass,ridge*(1.-peeling)*(.10+.14*torn));
-   foam=max(foam,ridge*torn*lace*(.06+.41*peeling));
-   // Offshore shoulders remain glass. Wind first combs disconnected
-   // caps off the crest; most white is the downstream turbulent roller.
-   float fringe=smoothstep(.35,.90,crest)*peeling*(1.-smoothstep(.25,.68,slope_len));
-   foam=max(foam,fringe*smoothstep(.56,.82,film.r+.12*chop.g)*(.14+.35*torn));
+   foam=max(foam,ridge*(.28+.48*torn+.50*lace)*mix(.15,1.,peeling));
+   float fringe=smoothstep(.28,.92,crest)*peeling*(1.-smoothstep(.38,.83,slope_len));
+   foam=max(foam,fringe*smoothstep(.22,.6,film.r+.18*chop.g)*(.38+.55*torn));
+   // Distance in metres from the instantaneous crest gives a continuous
+   // windward fringe even when the peak falls between two mesh rows.
+   float distance_m=crest_distance-.39+.94*(film.g-.5)+.52*(chop.g-.5);
+   float reach=1.28+1.69*grains+1.13*peeling;
+   float comb=(1.-smoothstep(.06,reach,abs(distance_m)))*(1.-smoothstep(12.,19.,packet_edge));
+   float rim_foam=comb*(.57+.48*grains+.38*lace)*smoothstep(1.6,6.6,sea_p.y);
+   foam=max(foam,rim_foam*(.86+.14*peeling));
    float wall=smoothstep(.22,.75,slope_len)*smoothstep(.35,.92,crest);
    // Do not stretch a texture strongly in the vertical direction:
    // it turns one continuous jade face into a row of painted teeth.
@@ -250,7 +269,7 @@ void fragment(){
  #ifndef V3_LIP
    // Sunlit white water on the very top, broken up so it never reads as a painted line.
    float cap=smoothstep(.45,.95,ridge)*smoothstep(.18,.62,eddy.r*.55+film.g*.35+fine.a*.30);
-   ink=mix(ink,spray_white,cap*(.04+.26*peeling));
+   ink=mix(ink,spray_white,cap*(.14+.68*peeling));
  #endif
  float horizon=smoothstep(70.,400.,eye_range);
  ALBEDO=mix(ink,vec3(.31,.43,.48),.43*horizon);
@@ -264,18 +283,13 @@ void fragment(){
    // sheet after solid geometry admits the rider, lit opening and coast; an
    // opaque height field still blocks anything genuinely behind solid water.
    float edge_on=1.-nv;
-   float thin=smoothstep(.08,.37,sheet_u)*(1.-smoothstep(.58,.91,sheet_u));
-   float separation=smoothstep(.035,.82,over_bulk)*smoothstep(.035,.53,lip_visibility)*smoothstep(.025,.19,sheet_u);
+   float thin=smoothstep(.15,.38,sheet_u)*(1.-smoothstep(.50,.75,sheet_u));
+   float separation=smoothstep(.015,.42,over_bulk)*smoothstep(.035,.53,lip_visibility);
    // Long paths through the wall absorb instead of showing the island in
    // sharp focus. A little real transmission is confined to the rolled edge.
    float clarity=1.-clamp(foam,0.,1.);
-   // A thick roll carries diffuse sky through tinted water, not a crisp
-   // duplicate of the distant mountains. True background transmission is
-   // limited to the fine, combed-off fringe of the falling lip.
-   float transmitted=(.085*thin+.22*free_edge*finger)*(1.-.7*edge_on*edge_on)*clarity;
-   vec3 through=mix(atlantic,glass,.25+.54*lightface);
-   ALBEDO=mix(ALBEDO,through,thin*(.11+.18*back)*clarity);
-   float darkside=(1.-thin)*(.24+.22*edge_on)*clarity*smoothstep(.07,.38,over_bulk);
+   float transmitted=thin*(1.-edge_on*edge_on)*(.12+.14*back)*clarity;
+   float darkside=(1.-thin)*(.34+.23*edge_on)*clarity*smoothstep(.07,.38,over_bulk);
    ALBEDO=mix(ALBEDO,deep_blue,darkside);
    ALPHA=(.985-transmitted)*separation*(1.-free_edge*smoothstep(.87,1.,UV.y)*(.24+.54*(1.-finger)));
  #endif
