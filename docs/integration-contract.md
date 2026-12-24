@@ -15,6 +15,10 @@ Godot 4.8 Compatibility, horizontal; sin conexión ni servicios externos durante
 
 La ruta heredada `res://main.tscn` permanece disponible mediante `--legacy-sea` / `?sea=legacy`; conserva su propio modelo V2 y sus tests. No confundir resultados de esa ruta con el sandbox por defecto.
 
+## Reinicio y práctica
+
+El selector de `ui/wave_picker.gd` aparece solo en la escena analítica. La pausa emite la petición y `prototype/lineup.gd` busca una fase con suficiente espacio en el campo real. `start_wave` de la escena actualiza reloj, pose, cámara, interpolación y marcas de agua en el mismo paso. El indicador opcional de `ui/ride_readout.gd` se alimenta del estado físico y de la cobertura real de la tabla.
+
 ## Puertas de aceptación
 
 Importación y suites en Godot 4.8 exacto; recorrido de playa a agua, captura de ola, giro a ambos lados (incluida la playa), salto/aterrizaje y recuperación, pausa y reset, cancelación/foco y segundo dedo. Exportación web con canvas efectivo para evaluar el acabado visual, y medición en dispositivo real para certificar FPS. Véase [QA](qa.md). No publicar en el sitio vivo para comprobar cambios sin validar.

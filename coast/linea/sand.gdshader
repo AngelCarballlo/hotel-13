@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_back, specular_schlick_ggx;
 uniform float inland_shift=0.;
+uniform float tide_time=0.;
+uniform sampler2D sand_grain : repeat_enable, filter_linear_mipmap;
 uniform sampler2D drift : hint_default_black, repeat_enable, filter_linear_mipmap;
 uniform vec4 dry : source_color=vec4(.67,.575,.445,1.);
 uniform vec4 damp : source_color=vec4(.335,.322,.283,1.);
@@ -26,9 +28,19 @@ void fragment(){
 		*smoothstep(-.42,.35,curve)*.23;
 	clay=mix(clay,damp.rgb,rim);
 	float near_detail=1.-smoothstep(8.,32.,length(CAMERA_POSITION_WORLD-world_p));
-	float grain=texture(drift,p*1.37).r-.5;
-	float gloss=1.-smoothstep(.25,2.2+.65*drift_ink,line);
-	ALBEDO=clay*(1.+drift_ink*(.38+.64*dry_amount)+grain*.32*near_detail*(1.-gloss));
+	// Sand granules, long wind ripples and the glossy backwash sit at
+	// different scales. The wet front follows the time of the shore swell.
+	vec3 grains=texture(sand_grain,p*vec2(.65,.94)).rgb-.5;
+	float dune=texture(sand_grain,uv*.45).b-.5;
+	float band=sin(dot(p,vec2(2.4,8.7))+4.8*dune+1.35*curve);
+	float ridges=band*.031*near_detail*dry_amount*smoothstep(-.38,.22,dune+.15*curve);
+	float tide=sin(.075*p.x-.11*p.y+tide_time*.68);
+	float gloss=1.-smoothstep(.4,3.8+.65*drift_ink,line-1.08*tide-.7*dune);
+	clay=mix(clay,clay*vec3(.68,.77,.82),gloss);
+	float grain=(grains.r*.24+grains.g*.11)*near_detail*(1.-.7*gloss);
+	ALBEDO=clay*(.94+.28*dune+drift_ink*(.38+.64*dry_amount)+grain+ridges);
+	NORMAL_MAP=vec3(.5+.063*grains.g,.5+.055*grains.r+.48*ridges,1.);
+	NORMAL_MAP_DEPTH=near_detail*(.61-.36*gloss);
 	// Use the existing environment reflection and late sun rather than a fixed
 	// blue emissive band: wet sand should change with the camera's heading.
 	ROUGHNESS=mix(.96,.27,gloss);

@@ -1,6 +1,6 @@
 extends "res://rider/surf_controller.gd"
-## V3 experiment. The same field that draws the open face supports the board;
-## a falling lip can hit the rider, never lift the deck like a second floor.
+## The same field that draws the open face supports the board.
+## A falling lip can hit the rider, never lift the deck like a second floor.
 var _on_face := 0.0
 var _crush := 0.0
 var _packed_field := false
@@ -10,6 +10,9 @@ var rail_compression:float:
 	get: return _pump_load*.55
 var _lip_warning := false
 var _pocket := 0.0
+# Last physical roof probe, independent of the smoothed camera effect.
+var under_lip: bool:
+	get: return state == &"surf" and _pocket > .12
 var _probe_at := 0.0
 var _has_pocket := false
 var _has_line:=false
@@ -19,11 +22,26 @@ var _rail_sign:=0.
 var _cut_for:=0.
 var _clock:=0.
 var _grip_time:=0.
+var _started_riding := false
 var _last_touch:=Vector2.ZERO
 var _upstroke_start:=Vector2.ZERO
 var _upstroke_at:=-1.
 var _upstroke_last:=-1.
 var _flick_span:=35.
+
+# One charge owner at a time. Joypad IDs are nonnegative.
+const NO_CHARGE := -2
+const KEYBOARD := -1
+const FULL_POP_TIME := .55
+var _pop_owner := NO_CHARGE
+var _pop_charge := 0.0
+var _shift := false
+var _trigger := 0.0
+var _gamepad := -1
+var _analog := Vector2.ZERO
+var _last_axis_at := -1.
+var _brake := 0.0
+var _guide_for := 0.0
 
 # The last strong ascent, measured along the rail. Reuse the contact normal;
 # no extra wave/physics queries are needed for an automatic crest launch.
@@ -32,16 +50,89 @@ var _climb_normal := Vector3.UP
 
 func _steer_only_gesture() -> bool: return false
 
+func _ready() -> void:
+	Input.joy_connection_changed.connect(_controller_changed)
+
+func _controller_changed(device: int, connected: bool) -> void:
+	if connected: return
+	if device == _gamepad:
+		_analog = Vector2.ZERO
+		_trigger = 0.0
+		_gamepad = -1
+	if device == _pop_owner: _cancel_pop()
+
+func _cancel_pop() -> void:
+	_pop_owner = NO_CHARGE
+	_pop_charge = 0.0
+
+func cancel_input() -> void:
+	super.cancel_input()
+	_cancel_pop()
+	_key_axis = Vector2.ZERO
+	_analog = Vector2.ZERO
+	_last_axis_at = -1.
+	_trigger = 0.0
+	_shift = false
+	_brake = 0.0
+	_upstroke_at = -1.0
+	_rail_sign = 0.0
+	_cut_for = 0.0
+	_guide_for = 0.0
+
+func _input(event: InputEvent) -> void:
+	super._input(event)
+	if not _enabled or event.is_echo(): return
+	if event is InputEventJoypadMotion:
+		if event.axis not in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_TRIGGER_LEFT]:
+			return
+		if _gamepad != event.device:
+			_analog = Vector2.ZERO
+			_trigger = 0.0
+			_gamepad = event.device
+		match event.axis:
+			JOY_AXIS_LEFT_X: _analog.x = event.axis_value
+			JOY_AXIS_LEFT_Y: _analog.y = event.axis_value
+			JOY_AXIS_TRIGGER_LEFT: _trigger = smoothstep(.05, 1., event.axis_value)
+		return
+	if event is InputEventKey and event.keycode == KEY_SHIFT:
+		_shift = event.pressed and not event.is_canceled()
+		return
+	var source := NO_CHARGE
+	if event is InputEventKey and event.keycode == KEY_SPACE:
+		source = KEYBOARD
+	elif event is InputEventJoypadButton and event.button_index == JOY_BUTTON_A:
+		source = event.device
+	if source == NO_CHARGE or state != &"surf": return
+	if event.is_pressed() and _pop_owner == NO_CHARGE:
+		_pop_owner = source
+		_guide_for = 0.
+	elif not event.is_pressed() and source == _pop_owner:
+		if not event.is_canceled(): ollie(lerpf(.36, 1., _pop_charge))
+		_cancel_pop()
+	if is_inside_tree(): get_viewport().set_input_as_handled()
+
 func _read_keys(dt: float) -> void:
-	var previous := _key_axis
 	var compass := _gesture_forward
 	super._read_keys(dt)
-	if _gesture.active() or _key_axis.is_zero_approx(): return
-	if previous.is_zero_approx():
+	# The built-in UI directions use a large menu dead zone. Retain the
+	# full thumbstick travel for small corrections, including diagonals.
+	var reach := _analog.length()
+	if reach > .16:
+		var pressure := clampf((reach - .16) / .84, 0., 1.)
+		if pressure > _key_axis.length(): _key_axis = _analog * (pressure / reach)
+	if _gesture.active():
+		_last_axis_at = -1.
+		return
+	# Cross the controller dead zone or change keys without accidentally
+	# committing to a new compass halfway through a cutback.
+	var same_stroke := _clock - _last_axis_at < .13
+	if same_stroke: _gesture_forward = compass
+	if _key_axis.is_zero_approx(): return
+	if not same_stroke:
 		# A fresh stroke starts from the new view (walking/paddling) or rail (surf).
 		_rail_axis = heading
-	else:
-		_gesture_forward = compass
+		_rail_sign = 0.
+	_last_axis_at = _clock
 
 func _crest_boost(dt: float, planar: Vector3, n: Vector3) -> float:
 	var climb := -n.dot(planar) / maxf(.25, n.y)
@@ -55,6 +146,7 @@ func _crest_boost(dt: float, planar: Vector3, n: Vector3) -> float:
 	var prior_climb := -_climb_normal.dot(planar) / maxf(.25, _climb_normal.y)
 	# Stay on a deliberate cutback or a face falling away below us.
 	if _cut_for > 0. or velocity.y < .25 or tube_amount > .12 or _lip_warning: return 0.
+	if _brake > .1 or _pop_owner != NO_CHARGE: return 0.
 	if _ride_for < .35 or planar.length_squared() < 25.: return 0.
 	var carried := minf(prior_climb, _climb_peak)
 	if carried < 2.4 or climb > minf(.9, carried * .32): return 0.
@@ -63,7 +155,9 @@ func _crest_boost(dt: float, planar: Vector3, n: Vector3) -> float:
 func begin_pointer(id:int,point:Vector2,viewport_size:Vector2) -> bool:
 	var began:=super.begin_pointer(id,point,viewport_size)
 	if began:
+		_guide_for=0.
 		_rail_axis=heading
+		_started_riding = state == &"surf"
 		_grip_time=_clock;_last_touch=point;_upstroke_at=-1.;_upstroke_last=-1.
 		_flick_span=clampf(minf(viewport_size.x,viewport_size.y)*.075,26.,52.)
 		_rail_sign=0.
@@ -75,7 +169,7 @@ func drag_pointer(id:int,point:Vector2)->void:
 	super.drag_pointer(id,point)
 	_gesture_forward=anchor # a held thumb does not change compass as the camera turns
 	var motion:=point-_last_touch
-	if state==&"surf" and _clock-_grip_time>.24 and motion.y < -.8 and -motion.y > absf(motion.x)*.65:
+	if state==&"surf" and (_started_riding or _clock-_grip_time>.24) and motion.y < -.8 and -motion.y > absf(motion.x)*.65:
 		if _upstroke_at<0. or _clock-_upstroke_at>.18 or _clock-_upstroke_last>.085:
 			_upstroke_at=_clock;_upstroke_start=_last_touch
 		_upstroke_last=_clock
@@ -85,6 +179,13 @@ func drag_pointer(id:int,point:Vector2)->void:
 func end_pointer(id:int,point:Vector2,cancelled:=false)->void:
 	if id!=_gesture.pointer_id:return
 	var flick:=not cancelled and state==&"surf" and _upstroke_at>=0. and _clock-_upstroke_at<=.20 and _clock-_upstroke_last<=.10 and _upstroke_start.y-point.y>=_flick_span
+	# A stationary press is a tail brake. Only launch a charged jump
+	# when the thumb leaves the centre, even on a jittery touch screen.
+	if not cancelled and state == &"surf" and _gesture.may_pump() and point.distance_to(_gesture.origin) < _flick_span * .55:
+		_gesture.cancel()
+		charge = _pop_charge
+		_upstroke_at = -1.
+		return
 	super.end_pointer(id,point,cancelled)
 	if flick:ollie(clampf((_upstroke_start.y-point.y)/(_flick_span*1.6),.55,1.))
 	_upstroke_at=-1.
@@ -95,28 +196,86 @@ func set_wave_field(field) -> void:
 	_has_pocket = field != null and field.has_method("tube_amount")
 	_has_line=field!=null and field.has_method("ride_line")
 
+func _state(next: StringName) -> void:
+	if next == state: return
+	if next != &"surf":
+		_cancel_pop()
+		_guide_for = 0.
+	if next == &"walk":
+		# A wave can carry the rider straight onto sand, skipping the swim
+		# branch which normally fades out the pocket and compressed pose.
+		_on_face = 0.
+		_pocket = 0.
+		_lip_warning = false
+		tube_amount = 0.
+		lip_crouch = 0.
+		wave_energy = 0.
+		wipeout_progress = 0.
+		surface_normal = Vector3.UP
+		_requested_jump = 0.
+	super._state(next)
+
+func _planing_scale() -> float:
+	# Higher-volume boards can pop up and keep planing at lower speed.
+	return 1. + _profile.w - BOARDS[&"shortboard"].w
+
 func place_on_board(point:Vector3,direction:Vector3,speed:float,t:float,recovering:=false) -> void:
+	if _field == null: return
 	if not recovering: cancel_input()
 	heading=_flat(direction).normalized()
 	if heading.is_zero_approx(): heading=Vector3.RIGHT
-	velocity=heading*speed
+	velocity=heading*clampf(speed,0.,21.)
 	position=point
 	position.y=_field.sample_height(point.x,point.z,t)+FOOT
 	surface_normal=_field.sample_normal(point.x,point.z,t)
 	_on_face=0.;_crush=0.;_yaw_speed=0.;lean=0.
 	_rail_axis=heading;_climb_peak=0.;_ride_for=0.
+	# A practice restart can rewind the clock, switch shoulders, or both.
+	_probe_at=t;_line_at=t-1.;_pocket=0.;_lip_warning=false
+	wipeout_progress=0.;landing_compression=0.;_air_for=0.
+	lip_crouch=0.;tube_amount=0.;_pump_load=0.;_slow_for=0.
+	deck_submergence=0.;_guide_for=0.
+	last_landing={};last_takeoff={}
 	_state(&"surf")
+	physical_wetted_fraction=1.
+	physical_planing=smoothstep(2.,6.,velocity.length()/_planing_scale())
 	_orient(1.)
+
+## Optional one-second trim for a practice start. It uses the same rail and
+## turn limits as a diagonal gesture, and drops out on the first input.
+func start_ride(point: Vector3, direction: Vector3, speed: float, t: float, guide := false) -> void:
+	place_on_board(point, direction, speed, t)
+	if state == &"surf" and _has_pocket:
+		_pocket = _field.tube_amount(position + Vector3.UP*.8, t)
+		tube_amount = _pocket
+	if guide and _has_line and state == &"surf": _guide_for = 1.
+
+func _rail_motion(previous: Vector3, speed: float, dt: float) -> Vector3:
+	# A hard turn points the nose faster than the fins can redirect momentum.
+	# Keep some sideways motion and dissipate energy as the rail bites.
+	var load := smoothstep(1.7, 3.8, absf(_yaw_speed)) * smoothstep(5., 12., speed)
+	if load <= .001 or previous.is_zero_approx(): return heading * speed
+	var offset := heading.signed_angle_to(previous.normalized(), Vector3.UP)
+	var grip := _profile.y * lerpf(18., 3., load)
+	var slip := clampf(offset, -.55, .55) * exp(-grip * dt)
+	return heading.rotated(Vector3.UP, slip) * speed * exp(-absf(slip) * dt)
 
 func _step(dt:float,t:float)->void:
 	_clock+=dt;_cut_for=maxf(0.,_cut_for-dt)
 	_read_keys(dt)
 	_gesture.advance(dt,state==&"surf")
-	charge=_gesture.charge
+	if _pop_owner != NO_CHARGE:
+		_pop_charge = minf(1., _pop_charge + dt / FULL_POP_TIME)
+	charge=maxf(_gesture.charge, _pop_charge)
+	var pressure := 1. if _shift else _trigger
+	if _gesture.may_pump(): pressure = maxf(pressure, _gesture.charge)
+	_brake = move_toward(_brake, pressure if state == &"surf" else 0., dt * 7.)
 	var stick:=_stick()
+	if not stick.is_zero_approx() or pressure > 0. or state != &"surf": _guide_for = 0.
 	var intent:=_to_world(stick)
 	var planar:=_flat(velocity)
 	var flight:=state==&"air"
+	landing_compression=move_toward(landing_compression,0.,dt*2.8)
 	if state!=&"surf": _climb_peak=0.
 	if state==&"walk":
 		velocity=planar.move_toward(intent*6.2,15.*dt)
@@ -135,10 +294,14 @@ func _step(dt:float,t:float)->void:
 	var flow:Vector3=sample.v if _packed_field else _field.sample_velocity(at.x,at.z,t)
 	var ground:=_ground_y(at.x,at.z)
 	if ground>=h-.27 and not flight:
-		_state(&"walk");position.y=ground;velocity=planar;return
+		position=Vector3(at.x,ground,at.z)
+		velocity=planar
+		_state(&"walk")
+		_orient(dt)
+		return
 	surface_normal=surface_normal.lerp(n,1.-exp(-12.*dt)).normalized()
 	wave_energy=smoothstep(.04,.48,_flat(n).length())
-	landing_compression=move_toward(landing_compression,0.,dt*2.8)
+	var planing_scale := _planing_scale()
 	if state==&"swim" or state==&"wipeout":
 		var fall:=state==&"wipeout"
 		if fall: wipeout_progress=minf(1.,wipeout_progress+dt/0.85)
@@ -146,10 +309,17 @@ func _step(dt:float,t:float)->void:
 		var aim:=_face_bearing(intent,stick,t,planar.length())*6.2 if paddling else Vector3.ZERO
 		_turn(aim.normalized(),4.4,11.,dt)
 		planar=planar.move_toward(aim+_flat(flow)*.30,dt*(6.4 if paddling else 2.4))
-		_on_face=_on_face+dt if paddling and planar.length()>3. else 0.
-		if (fall and wipeout_progress>=1.) or (_on_face>.55 and h-ground>.9):
+		_on_face=_on_face+dt if paddling and planar.length()>3.*planing_scale else 0.
+		var remount := fall and wipeout_progress >= 1.
+		if remount or (_on_face>.55 and h-ground>.9):
 			_state(&"surf");
-			if _rail_axis.is_zero_approx():_rail_axis=heading
+			if remount:
+				# Recover in the local flow. An old turn or warning from the
+				# swallowed rail must not carry over onto the new face.
+				_yaw_speed=0.;_cut_for=0.;_rail_sign=0.;_probe_at=t;_line_at=t-1.
+				if not _gesture.active() and stick.is_zero_approx() and planar.length_squared() > .25:
+					heading = planar.normalized()
+			if _rail_axis.is_zero_approx() or (remount and stick.is_zero_approx()): _rail_axis=heading
 			_crush=0.;_on_face=0.;wipeout_progress=0.
 	else:
 		# Commit to a shoulder, not perpetual yaw: holding a diagonal keeps its line.
@@ -157,7 +327,14 @@ func _step(dt:float,t:float)->void:
 		if _rail_axis.is_zero_approx(): _rail_axis=heading
 		# Point the rail; pulling behind the thumb anchor can cut back shoreward.
 		var bearing:=atan2(stick.x*1.45,-stick.y*.48)
-		var steer_target:=_rail_axis.rotated(Vector3.UP,-bearing) if stick.length_squared()>.015 else Vector3.ZERO
+		# A small lateral input should not command an immediate 90° turn.
+		bearing *= smoothstep(.08, .83, stick.length())
+		var steer_target:=_rail_axis.rotated(Vector3.UP,-bearing) if stick.length_squared()>.01 else Vector3.ZERO
+		if _guide_for > 0.:
+			_guide_for = maxf(0., _guide_for - dt)
+			steer_target = _face_bearing(heading, Vector2(.7 * signf(_rail_axis.x), -.7), t, planar.length())
+		var turn_scale: float = _profile.x / BOARDS[&"shortboard"].x
+		turn_scale *= lerpf(1., .72, _brake)
 		if not flight and absf(stick.x)>.32:
 			if _rail_sign*stick.x<-.32:
 				_cut_for=.70
@@ -167,17 +344,20 @@ func _step(dt:float,t:float)->void:
 			# do not let the wave assistant send an outward drag into the beach.
 			if heading.dot(steer_target)<-.45:
 				steer_target=_rail_axis if stick.y<0. else -_rail_axis
-			_turn(steer_target,4.0,19.,dt)
+			_turn(steer_target,4.0*turn_scale,19.,dt)
 		else:
 			if not flight:steer_target=_face_bearing(steer_target,stick,t,planar.length())
-			_turn(steer_target,2.1 if not flight else .75,10.,dt)
+			_turn(steer_target,2.1*turn_scale if not flight else .75,10.,dt)
 		lean=clampf(lean,-1.,1.)
 		var speed:=planar.length()
 		if not flight:
 			# Gravity contributes only along the rail. Carving redirects existing
 			# momentum; in quiet water a deliberate stroke is needed to gain speed.
 			var tangent:=heading.slide(n).normalized()
-			speed+=(-9.81*tangent.y - .008*speed*speed) * dt
+			speed=maxf(0.,speed+(-9.81*tangent.y - .008*_profile.z*speed*speed)*dt)
+			# Drag the tail to stay behind the falling curtain. The brake
+			# cannot push a stalled rider forward or yank them to a stop.
+			speed -= maxf(0., speed - 2.) * (1. - exp(-.85 * _brake * dt))
 			# An active loaded turn can be pumped on exit. Limit the energy to
 			# extending the rider's legs by 0.48 m; holding straight earns none.
 			var load:=smoothstep(.42,1.35,absf(_yaw_speed))*wave_energy
@@ -187,9 +367,9 @@ func _step(dt:float,t:float)->void:
 				var release:=minf(_pump_load,1.8*dt)
 				speed=sqrt(speed*speed+2.*9.81*.48*release)
 				_pump_load-=release
-			var stroke:=maxf(0.,-stick.y)
+			var stroke:=maxf(0.,-stick.y) * (1. - _brake)
 			speed+=stroke*maxf(0.,1.-speed/8.2)*5.3*dt
-			planar=heading*clampf(speed,0.,21.)+_flat(flow).limit_length(2.5)*(.16*dt)
+			planar=_rail_motion(planar,clampf(speed,0.,21.),dt)+_flat(flow).limit_length(2.5)*(.16*dt)
 			_ride_for += dt
 			var boost := _crest_boost(dt, planar, n)
 			# The deliberate thumb flick wins if both takeoffs coincide.
@@ -205,6 +385,7 @@ func _step(dt:float,t:float)->void:
 				# donating the entire passing wave speed as a 20-metre catapult.
 				var lift:=wave_rate if wave_rate<=3. else 3.+4.*tanh((wave_rate-3.)/4.)
 				velocity.y=lift+boost
+				last_takeoff={"time":t,"position":position,"speed":planar.length(),"vertical":velocity.y,"manual":_requested_jump>0.}
 				_requested_jump=0.;flight=true
 		else:
 			_air_for+=dt;planar=planar.lerp(heading*speed,1.-exp(-.65*dt))
@@ -218,15 +399,27 @@ func _step(dt:float,t:float)->void:
 		velocity.y-=12.1*dt
 		position.y+=velocity.y*dt
 		var surface_rate:=flow.y-n.dot(planar-_flat(flow))/maxf(.25,n.y)
-		var floor_y:=maxf(ground,h+FOOT)
+		var wet_landing := h > ground + .27
+		if not wet_landing: surface_rate = 0.
+		var floor_y:=h+FOOT if wet_landing else ground
 		if position.y<=floor_y and velocity.y<surface_rate:
 			var impact:=maxf(0.,surface_rate-velocity.y)*maxf(.25,n.y)
 			position.y=floor_y
 			landing_compression=clampf(impact/9.,0.,1.)
-			if h>ground+.27:
+			if wet_landing:
 				water_entry.emit(position,Vector3(planar.x,velocity.y,planar.z)-flow,impact,_air_for)
-			landed.emit(impact,true)
-			_state(&"surf" if h>ground+.27 else &"walk")
+			# Landing across the fins costs speed. A clean landing lets the
+			# next turn start immediately, even when the wave itself is rising.
+			var alignment := heading.dot(planar.normalized())
+			var skid := 1. - smoothstep(.50, .98, alignment)
+			var slam := smoothstep(10., 19., impact)
+			var loss := .34 * skid + .18 * slam
+			planar *= 1. - loss
+			var clean := loss < .12
+			last_landing={"time":t,"position":position,"clean":clean,"impact":impact,"alignment":alignment,
+					"quality":1.-loss,"reason":"landing" if wet_landing else "sand"}
+			landed.emit(impact, clean)
+			_state(&"surf" if wet_landing else &"walk")
 			velocity.y=surface_rate
 	else:
 		# Deck suspension is relative to the moving face; not a lagging world-Y spring.
@@ -238,9 +431,9 @@ func _step(dt:float,t:float)->void:
 	velocity.x=planar.x;velocity.z=planar.z
 	deck_submergence=maxf(0.,h-position.y)
 	physical_wetted_fraction=1. if state==&"surf" else 0.
-	physical_planing=smoothstep(2.,6.,planar.length())*physical_wetted_fraction
+	physical_planing=smoothstep(2.,6.,planar.length()/planing_scale)*physical_wetted_fraction
 	if state==&"surf":
-		_slow_for=_slow_for+dt if planar.length()<1.25 else 0.
+		_slow_for=_slow_for+dt if planar.length()<1.25*planing_scale else 0.
 		if _slow_for>.65:
 			_on_face=0.;_state(&"swim")
 	if state==&"surf" or state==&"air":
@@ -252,7 +445,7 @@ func _step(dt:float,t:float)->void:
 		var chest:=position+surface_normal*(.82-.23*lip_crouch)
 		var hit:bool=_field.shell_contact(chest,t,.20)
 		tube_amount=lerpf(tube_amount,_pocket,1.-exp(-10.*dt))
-		lip_crouch=move_toward(lip_crouch,1. if _lip_warning or hit else _pocket*.70,dt*(12. if _lip_warning or hit else 3.))
+		lip_crouch=move_toward(lip_crouch,1. if _lip_warning or hit else maxf(_brake, _pocket*.70),dt*(12. if _lip_warning or hit else 5.))
 		if hit:
 			# Brief spray compresses the stance and drags the body with the jet;
 			# persistent capture below separately loses the board.

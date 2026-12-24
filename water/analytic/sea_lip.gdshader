@@ -8,7 +8,9 @@ uniform vec2 focus;
 #include "res://water/analytic/sea_ink.gdshaderinc"
 void vertex(){
  int offset=int(round(INSTANCE_CUSTOM.r*2.))-1;
- float x=focus.x+(UV.x-.5)*190.;
+ // Higher lateral density along the player's rail, fixed outer reach.
+ float column=2.*UV.x-1.;
+ float x=focus.x+column*(42.+53.*column*column);
  float u=UV.y;
  vec3 n;
  float material_u;
@@ -16,7 +18,11 @@ void vertex(){
  u=material_u;
  sheet_u=u;
  vec2 impact;
- vec4 bed=v3_ocean_optics(p.xz,sea_time,impact);
+ // Adjacent strips often sit entirely outside the break. Avoid a full
+ // second field evaluation for all those degenerate columns.
+ vec4 bed=vec4(0.);
+ impact=vec2(0.);
+ if(p.w>.001){bed=v3_ocean_optics(p.xz,sea_time,impact);}
  landing=impact;
  // A feather only where physical headroom closes removes coplanar glass rims.
  over_bulk=p.y-bed.x;
