@@ -1,6 +1,6 @@
 extends SceneTree
 # Real touchscreen sequence, not direct commands: choose a shoulder on the first
-# paddle stroke, cut back without lifting, then flick upwards off that same rail.
+# paddle stroke, cut back without lifting, then retain control after regripping.
 func _initialize(): run.call_deferred()
 
 func run():
@@ -32,7 +32,9 @@ func run():
 		if cut>=0. and t-cut>3.0 and w.rider.state==&"surf" and fly<0.:fly=t
 		if fly>=0.:
 			pos.y-=smoothstep(0.,.1,t-fly)*80.
-		if fly<0. or t<=fly+.1:
+		if fly<0. or t<=fly+.1 or t>fly+.6:
+			if fly>=0. and t>fly+.6 and t<=fly+.6+1./hz:
+				var re:=InputEventScreenTouch.new();re.index=1;re.position=c;re.pressed=true;root.push_input(re,true)
 			var d:=InputEventScreenDrag.new();d.index=1;d.position=pos;root.push_input(d,true)
 		elif t<=fly+.1+1./hz:
 			var up:=InputEventScreenTouch.new();up.index=1;up.position=pos;up.pressed=false;root.push_input(up,true)
@@ -50,5 +52,6 @@ func run():
 			air=false
 			if w.rider.state==&"surf":depth=maxf(depth,-gap)
 	print("FLUX ",hz,"Hz side=",side," first=",first," cut=",cut," reversal=",opposite,"s angle@200ms=",change," speed=",v_before," launch=",fly," flights=",jumps," land=",lands," height=",max_h," draft=",depth," landing speed=",speed_land)
+	var success:bool= first<7. and opposite>=0. and opposite<1.6 and v_before>3. and change>2. and depth<.12 and not w.rider.last_takeoff.get("manual",false)
 	unload_current_scene();await process_frame;await process_frame
-	quit(0 if first<7. and opposite>=0. and opposite<1.6 and jumps==1 and lands==1 and max_h>1.5 and depth<.12 else 1)
+	quit(0 if success else 1)

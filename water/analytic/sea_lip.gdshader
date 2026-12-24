@@ -27,9 +27,11 @@ void vertex(){
  // A feather only where physical headroom closes removes coplanar glass rims.
  over_bulk=p.y-bed.x;
  vec3 foot_n=normalize(vec3(-bed.y,1.,-bed.z));
- float join=max(1.-smoothstep(.0,.13,u),smoothstep(.66,1.,u));
+ // Do not use the foot normal on a free-falling limb still metres above
+ // the face. The two water skins share their material only at the real weld.
+ float join=max(1.-smoothstep(.025,.19,u),smoothstep(.69,.88,u)*(1.-smoothstep(.10,.82,over_bulk)));
  // Preserve the rolling normal underneath the overhang; a forced flip makes a seam.
- sea_n=normalize(mix(n,foot_n*(dot(foot_n,n)<0. ? -1. : 1.),join));
+ sea_n=normalize(mix(n,foot_n*(u<.55 ? 1. : -1.),join));
  crossed_depth=20.;
  sea_p=p.xyz;
  crest_break=vec2((.38+.58*(1.-u))*p.w,p.w*(.14+.80*smoothstep(.57,1.,u)));

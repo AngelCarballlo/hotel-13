@@ -30,7 +30,7 @@ func trial(shape: String, speed: float, hz: int) -> Dictionary:
 		# Use the open shoulder: the steep peak at x=0 spends nearly
 		# all of the rail speed on the climb, so it is not a launch ramp
 		# at this starting speed.
-		r.place_on_board(Vector3(25., 0., -44.), Vector3.FORWARD, speed, 0.)
+		r.place_on_board(Vector3(25., 0., -91.), Vector3.FORWARD, speed, 0.)
 	else:
 		r.set_ground_height(func(_x, _z): return -15.)
 		r.place_on_board(Vector3(-7., 0., 0.), Vector3.RIGHT, speed, 0.)
@@ -64,7 +64,7 @@ func _initialize():
 		var flat := trial("flat", 10., hz)
 		var ramp := trial("incline", 10., hz)
 		var slow := trial("crest", 2., hz)
-		var reef := trial("reef", 9., hz)
+		var reef := trial("reef", 11., hz)
 		print("%d Hz: open reef %s" % [hz, reef])
 		ok = ok and reef.flights == 1 and reef.landings == 1 and reef.arc > .4 and reef.arc < 3.5 and reef.landing_speed > 3.
 		print("%d Hz: crest=%s flat=%d ramp=%d slow=%d" % [hz,crest,flat.flights,ramp.flights,slow.flights])

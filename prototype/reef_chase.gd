@@ -3,12 +3,12 @@ extends "res://presentation/chase_camera.gd"
 ## only a real barrel can temporarily pick a side shot to see under the lip.
 const NO_TOUCH := -1
 const LAND_REAR := 7.0
-const WET_REAR := 6.6
+const WET_REAR := 8.6
 const LAND_HEIGHT := 2.95
 const WET_HEIGHT := 2.15
 const STICK_DEADZONE := .20
-const BOOM_LENGTHS := [4.,3.2,2.4]
-const FACE_OFFSETS := [1.50,2.4,.65,0.,-.65,3.4]
+const BOOM_LENGTHS := [8.8,7.0,5.6,4.4]
+const FACE_OFFSETS := [1.4,.2,2.5,-1.0,3.4]
 var _steer_touch := NO_TOUCH
 var _look_touch := NO_TOUCH
 var _look_mouse := false
@@ -23,14 +23,19 @@ var future_height: Callable
 var _lift_next:=0.
 var _rise:=0.
 var _hold_open:=0.
+var track_section:Callable
+var _arm_time:=0.
+var _phase_arm:=Vector3.ZERO
+var _arm_reach:=8.5
+var camera_solid: Callable
 var pocket_line: Callable
 var pocket_air: Callable
 var _shot_side := 0.
 var _shot_distance := 0.
 var _scout_in := 0.
+var _water_side:=0.
 var _crest_clearance:=0.
 var _crest_timer:=0.
-var _water_side:=0.
 var _pocket_offset := Vector3.ZERO
 var _rail := 1.
 var _inside := 0.
@@ -54,7 +59,7 @@ func _joy_changed(device: int, connected: bool) -> void:
 func steering_heading() -> Vector3:
 	# A fresh stroke starts in the view the player sees. A rescue shot inside
 	# a tube is visual only: crossing the curtain must not reverse the controls.
-	return _bearing() if _inside > .05 else _flat(-global_basis.z)
+	return _bearing()
 
 func _bearing() -> Vector3:
 	return Vector3(-sin(_yaw),0.,-cos(_yaw))
@@ -62,10 +67,12 @@ func _bearing() -> Vector3:
 func _open_offset() -> Vector3:
 	# Pull out to read the landing. Tilt around the surfer's torso so looking
 	# down changes the angle without pushing the board through the frame.
-	var rear := lerpf(LAND_REAR, WET_REAR, _wet_mix) + .66*_speed_lens + 1.5*_air_mix
+	var rear := lerpf(LAND_REAR+3., WET_REAR, _wet_mix) + .66*_speed_lens + 2.2*_air_mix
 	var height := lerpf(LAND_HEIGHT, WET_HEIGHT, _wet_mix) + .38*_speed_lens + .54*_air_mix
 	var boom := Vector2(rear, height - 1.0).rotated(_pitch) * _zoom
-	return -_bearing()*boom.x + Vector3.UP*(boom.y + 1.0)
+	# A wider beach view reveals the horizon but keeps a new forward
+	# stroke aligned with the visible camera, not an imaginary compass.
+	return -_bearing()*boom.x+Vector3.UP*(boom.y+1.+1.65*(1.-_wet_mix))
 
 func _clear_look() -> void:
 	_steer_touch = NO_TOUCH
@@ -149,10 +156,11 @@ func reset_chase(p: Vector3, heading:Vector3=Vector3.FORWARD,state:StringName=&"
 	_inside = 0.; _speed_lens = 0.; _rise = 0.; _hold_open = 0.
 	_air_mix = 0.; _pitch = 0.; _turn_rate = 0.
 	_last_track = Vector3.ZERO
-	_crest_clearance = 0.
+	_crest_timer=0.;_crest_clearance=0.;_arm_time=0.
+	_phase_arm=Vector3.ZERO;_arm_reach=8.5
 	_rail = -1. if heading.x < 0. else 1.
 	_pocket_offset = Vector3.ZERO
-	_shot_side = 0.; _scout_in = 0.; _crest_timer = 0.; _lift_next = 0.
+	_shot_side = 0.; _scout_in = 0.; _lift_next = 0.
 	global_position = p + _open_offset()
 	_focus = p+Vector3.UP*1.15
 	# A practice start can already be under a complete roof. Choose a safe
@@ -213,7 +221,11 @@ func _read_face(dt: float, p: Vector3, v: Vector3, state: StringName, manual: bo
 		# A real roof takes priority over an open-water crest forecast.
 		lock_tube = smoothstep(.04,.31,_tube)
 	_inside = lerpf(_inside,lock_tube,1.-exp(-(8. if manual else 4.5)*dt))
-	if _inside > .05:
+	var nearing:=false
+	if not track_section.is_valid() and state==&"surf" and not manual and pocket_line.is_valid():
+		var entry:Vector3=pocket_line.call(p.x,p.z)
+		nearing=is_finite(entry.x) and absf(p.z-entry.x)<6.
+	if (_inside > .05 or nearing) and not track_section.is_valid():
 		_scout_in -= dt
 		if _scout_in <= 0. or _pocket_offset.is_zero_approx():
 			_scout_in = .12
@@ -225,12 +237,12 @@ func _read_face(dt: float, p: Vector3, v: Vector3, state: StringName, manual: bo
 func _place_eye(dt: float, p: Vector3, carry: Vector3, manual: bool) -> void:
 	var target := _open_offset()
 	if _hold_open > 0.: target.y = maxf(target.y, 1.6+_rise*.88)
-	var target_yaw := _yaw
+	var target_yaw := atan2(target.x,target.z)
 	var target_radius := Vector2(target.x,target.z).length()
 	# Interpolate azimuth and radius separately. Blending Cartesian offsets
 	# between opposite shoulders can pull the lens through the surfer.
 	if not _pocket_offset.is_zero_approx():
-		var blend := smoothstep(.04,.55,_inside)
+		var blend := maxf(.72,smoothstep(.04,.55,_inside))
 		target_yaw = lerp_angle(target_yaw, atan2(_pocket_offset.x,_pocket_offset.z), blend)
 		target_radius = lerpf(target_radius, Vector2(_pocket_offset.x,_pocket_offset.z).length(), blend)
 		target.y = lerpf(target.y,_pocket_offset.y,blend)
@@ -248,6 +260,21 @@ func _clear_lens() -> void:
 	if _height_sampler.is_valid():
 		var floor_y := float(_height_sampler.call(Vector2(global_position.x,global_position.z)))
 		global_position.y = maxf(global_position.y,floor_y+.60)
+
+# First try the requested boom; never compress it into Lúa or blindly interpolate
+# through a moving curtain. If the rail is enclosed, orbit on the open side.
+func _open_ray(pivot:Vector3,eye:Vector3)->bool:
+	var span:=pivot.distance_to(eye)
+	var steps:=clampi(ceili(span/.65),5,24)
+	if camera_solid.is_valid():
+		for i in range(1,steps+1):
+			if bool(camera_solid.call(pivot.lerp(eye,float(i)/steps),.11)):return false
+		return true
+	for i in range(1,steps+1):
+		var q:=pivot.lerp(eye,float(i)/steps)
+		if q.y < float(_height_sampler.call(Vector2(q.x,q.z)))+.045: return false
+		if _shell_sampler.is_valid() and bool(_shell_sampler.call(q,.11,0.)): return false
+	return true
 
 func _clear_crest(dt: float, p: Vector3, state: StringName) -> void:
 	var open := 1.-smoothstep(.06,.32,_inside)
@@ -272,6 +299,49 @@ func _clear_crest(dt: float, p: Vector3, state: StringName) -> void:
 	var lower := p.y + _crest_clearance
 	global_position.y = lerpf(global_position.y,maxf(lower,global_position.y),open)
 
+# Move the real eye along an arc. Choosing another clear candidate changes
+# only the destination, never the pose a player is looking through this tick.
+func _travel_eye(dt:float,p:Vector3,start:Vector3,goal:Vector3)->void:
+	var old:=start-p
+	var aim:=goal-p
+	var old_radius:=maxf(2.4,Vector2(old.x,old.z).length())
+	var aim_radius:=maxf(2.4,Vector2(aim.x,aim.z).length())
+	var angle:=atan2(old.x,old.z)
+	angle+=clampf(angle_difference(angle,atan2(aim.x,aim.z)),-3.8*dt,3.8*dt)
+	var radius:=move_toward(old_radius,aim_radius,15.*dt)
+	var h:=move_toward(old.y,aim.y,29.*dt)
+	global_position=p+Vector3(sin(angle)*radius,h,cos(angle)*radius)
+
+func _track_face(dt:float,p:Vector3,v:Vector3,state:StringName,from:Vector3)->void:
+	var chest:=_body if _has_body else p+Vector3.UP*.88
+	_arm_time-=dt
+	if _arm_time<=0. or _phase_arm.is_zero_approx():
+		_arm_time=.055
+		var clear_width:=lerpf(1.,.51,smoothstep(-43.,-21.,p.z)*smoothstep(.10,.65,_inside))
+		var open_length:=clampf(8.5*_zoom*clear_width,3.8,13.)
+		# A hollow section can narrow faster than it widens; do not jump
+		# between an open 9 m end and a 4 m end on consecutive probes.
+		var wanted_arm:=minf(open_length,_arm_reach+.20)
+		var option:=track_section.call(chest,-_rail*wanted_arm,.65,1.1) as Vector3
+		var aim:=option
+		if not _open_ray(chest,option):
+			# Stay behind Lúa. Shortening along the same moving face keeps
+			# both the player's horizon and the helm invariant.
+			var found:=false
+			for dx:float in [.79,.59,.43]:
+				for offset:float in [.15,1.1,-.60,2.2]:
+					option=track_section.call(chest,-_rail*maxf(2.6,wanted_arm*dx),offset,.52)
+					if _open_ray(chest,option):
+						aim=option;found=true;break
+				if found:break
+		_arm_reach=maxf(2.6,absf(aim.x-p.x))
+		_phase_arm=aim-p
+	var share:=smoothstep(.10,.52,absf(_flat(v).normalized().x))
+	if _inside>.04:share=maxf(.85,share)
+	var goal:Vector3=(global_position-p).lerp(_phase_arm,share)
+	if goal.length_squared()<9.:goal=_phase_arm
+	_travel_eye(dt,p,from,p+goal)
+
 func advance(dt: float, p: Vector3, v: Vector3, state: StringName, heading: Vector3) -> void:
 	if not _initialised or _last_target.distance_squared_to(p)>324.: reset_chase(p,heading,state)
 	if dt <= 0.: return
@@ -287,9 +357,15 @@ func advance(dt: float, p: Vector3, v: Vector3, state: StringName, heading: Vect
 	if absf(travel.x) > .28: _rail = signf(travel.x)
 	_read_face(dt,p,v,state,manual)
 	var shift := p-_last_target
-	var carry := Vector3(shift.x,lerpf(.65,.94,maxf(_inside,_air_mix))*shift.y,shift.z)
+	var carry := Vector3(shift.x,lerpf(.65,.94,_inside)*shift.y,shift.z)
+	var translated:=global_position+shift
 	_place_eye(dt,p,carry,manual)
-	_clear_crest(dt,p,state)
+	if track_section.is_valid() and riding and not manual:
+		_track_face(dt,p,v,state,translated)
+	else:
+		_clear_crest(dt,p,state)
+		if state!=&"walk" and _shell_sampler.is_valid():
+			_travel_eye(dt,p,translated,global_position)
 	# Keep the landing patch in sight, then ease back towards the horizon.
 	# In the hollow a short lead keeps the chest on-screen even at close zoom.
 	var drop := _air_mix*(.22+.42*smoothstep(.15,5.,-v.y))
@@ -301,7 +377,13 @@ func advance(dt: float, p: Vector3, v: Vector3, state: StringName, heading: Vect
 	_focus = (_focus+carry).lerp(look,1.-exp(-6.5*dt))
 	var centre := p + Vector3.UP*.88
 	var allowance := global_position.distance_to(centre)*lerpf(.27,.15,_inside)
-	look_at(centre + (_focus-centre).limit_length(allowance), Vector3.UP)
+	var look_dir:=(centre+(_focus-centre).limit_length(allowance)-global_position).normalized()
+	var previous:=-global_basis.z
+	var arc:=previous.angle_to(look_dir)
+	# A narrow nearby opening can swing the look point farther than the boom
+	# moved. Pan through that last correction; never snap the horizon.
+	if arc>.0001:look_dir=previous.slerp(look_dir,minf(1.,4.5*dt/arc))
+	look_at(global_position+look_dir,Vector3.UP)
 	fov = lerpf(53.,57.,_wet_mix)+12.*_speed_lens+4.*_air_mix+5.*_inside
 	_last_target = p
 

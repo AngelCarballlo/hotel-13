@@ -101,7 +101,7 @@ func shelter(hz: int) -> void:
 	for zoom: float in [.55,1.,3.]:
 		lens.set_zoom_factor(zoom)
 		lens.reset_chase(Vector3.ZERO,Vector3.RIGHT,&"surf")
-		check(lens.global_position.x >= 2.19 and lens.global_position.x < 5.,
+		check(lens.global_position.x >= 4.2 and lens.global_position.x < 10.6,
 				"practice start lost framing at zoom %.2f" % zoom)
 	lens.free()
 

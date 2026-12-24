@@ -17,15 +17,15 @@ func _refract(x:float) -> float:
 # points: a rider leaving the first shoulder meets another takeoff instead
 # of riding off the end of one finite numerical bank.
 func _reef(x:float) -> Vector2:
-	var q:=fposmod(x+64.,256.)-64.
+	var q:=fposmod(x+88.,352.)-88.
 	var deriv:=1.
-	if q>64.:
-		q=128.-q
+	if q>88.:
+		q=176.-q
 		deriv=-1.
-	var a:=absf(q)-52.
+	var a:=absf(q)-72.
 	if a<=0.: return Vector2(q,deriv)
-	var phase:=a*(PI/24.)
-	return Vector2(signf(q)*(52.+sin(phase)*(24./PI)),deriv*cos(phase))
+	var phase:=a*(PI/32.)
+	return Vector2(signf(q)*(72.+sin(phase)*(32./PI)),deriv*cos(phase))
 
 func _id(x: float,z: float,t: float) -> int:
 	return _packet_id(_reef(x).x,z,t)
@@ -41,15 +41,13 @@ func _crest_at(geo:Vector2,t:float,id:int) -> Vector3:
 	var bx := x-6.0*sin(2.15*id)
 	var ax := sqrt(bx*bx+36.0)
 	var ph := .047*x+1.6*id
-	var c := FIRST+SPEED*t+id*PERIOD-.52*(ax-6.0)+.26*x+1.35*sin(ph)-_refract(x)
+	var c := FIRST+SPEED*t+id*PERIOD-.52*(ax-6.0)+.26*x+1.35*sin(ph)+.75*sin(1.37*id)-_refract(x)
 	var a := (2.25 if posmod(id+3,7)==0 else 1.0)*(0.97+0.05*cos(id*2.4))
 	return Vector3(c,a,geo.y*(-.52*bx/ax+.26+.06345*cos(ph)-.42*(1.-exp(-maxf(x,0.)/5.))))
 
 func _bank_offset(q:float,id:int) -> float:
 	return q-6.*sin(2.15*id)-7.*sin(1.7*id+.71)
 
-func _life(c: float) -> float:
-	return smoothstep(-48.0,-29.0,c)*(1.0-smoothstep(-12.0,6.0,c))
 
 const Bed = preload("res://water/v2/coast_bed.gd")
 
@@ -71,23 +69,29 @@ func _floor_height(x:float,z:float) -> float:
 # the same packet: even the largest throw is well inside its half-period.
 func _profile(x:float,z:float,t:float,geo:Vector2,ca:Vector3,xbank:float,height_only:=false) -> Vector4:
 	var d := z-ca.x
-	var w := 0.034 if d>=0.0 else 0.009
-	var f := exp(-d*d*w)
-	var e := exp(-0.024*(d-10.0)*(d-10.0))
+	# A broad windward swell bends into a compact, scooped lee face. The
+	# rational crest has rounded shoulders and a long foot, rather than a
+	# Gaussian mound. Individual packets have different steepness/periods.
+	var width := (.81+.19*ca.y)*(1.+.13*sin(21.*ca.y))
+	var w := (.024 if d>=0. else .0045)/width
+	var inv := 1./(1.+d*d*w)
+	var f := inv*inv
+	var trough := d-10.5
+	var e := 1./(1.+.036*trough*trough)
 	var l := clampf((absf(d)-16.0)/5.5,0.0,1.0)
 	var env := 1.0-l*l*(3.0-2.0*l)
 	var s := clampf((z+4.0)/22.0,0.0,1.0)
 	var shoal := 1.0-s*s*(3.0-2.0*s)
-	var offshore:=_ramp(-98.,-43.,z)
-	var inside:=_ramp(-23.,-.5,z)
+	var offshore:=_ramp(-124.,-65.,z)
+	var inside:=_ramp(-20.,-.5,z)
 	var bank:=(.16+.84*offshore.x)*(1.-.94*inside.x)
-	var outer:=_ramp(24.0,85.,absf(xbank))
-	var side:=1.-.85*outer.x
+	var outer:=_ramp(34.,90.,absf(xbank))
+	var side:=1.-.46*outer.x
 	# Successive sections unload at different rates as the peak runs along the bank.
 	var phase := .117*xbank + .082*ca.x
 	var gain := 1. + .085*cos(phase)
 	var gain_rate := -.085*sin(phase)
-	var v := (10.45*f-1.65*e)*ca.y
+	var v := (10.80*f-1.90*e*e)*ca.y
 	var p := 0.075*x-0.11*z+t*0.68
 	# A second swell crosses the main train in open water. Fade it over the
 	# reef so it cannot make the wash on the sand or the paddle entry jump.
@@ -108,8 +112,8 @@ func _profile(x:float,z:float,t:float,geo:Vector2,ca:Vector3,xbank:float,height_
 	var env_d := -6.0*l*(1.0-l)*signf(d)/5.5
 	var sz := -6.0*s*(1.0-s)/22.0
 	var bz:=.84*offshore.y*(1.-.94*inside.x)-(.16+.84*offshore.x)*.94*inside.y
-	var sx:=-.85*outer.y*signf(xbank)*geo.y
-	var dv := (-20.9*w*d*f+0.0792*(d-10.0)*e)*ca.y
+	var sx:=-.46*outer.y*signf(xbank)*geo.y
+	var dv := (-43.2*w*d*f*inv+.2736*trough*e*e*e)*ca.y
 	var slope := (dv*env+v*env_d)*bank*side
 	var swell := v*env*bank*side*gain_rate
 	slope *= gain
@@ -161,38 +165,36 @@ func _lip_life(x:float,id:int,c:float) -> float:
 	return _section_life(_bank_offset(_reef(x).x,id),c)
 
 func _section_life(xb:float,c:float) -> float:
-	var age:=c-.22*(sqrt(xb*xb+9.)-3.)
-	# A late-peeling shoulder still runs out of water at the inside bank.
-	return _life(age)*(1.-smoothstep(-26.,-8.,c))*(1.-.85*smoothstep(24.,85.,absf(xb)))
+	# The reef pitches first at the peak and progressively down each shoulder.
+	# The cavity stays full while the jet falls; only after impact does the
+	# aerated roller subside. It must exhaust itself before the swash.
+	var age:=c-.16*(sqrt(xb*xb+16.)-4.)
+	return smoothstep(-108.,-82.,age)*(1.-smoothstep(-35.,-17.,c))*(1.-.46*smoothstep(34.,90.,absf(xb)))
 
-# Reef sections pitch by different amounts. The toe is a travelling curve, not
-# a uniform line painted parallel to the crest. Giants throw a wider lip.
 func _throw(x:float,id:int,scale:float,life:float) -> float:
-	return sqrt(scale)*life*(7.15+.62*sin(.067*x+1.73*id)+.23*cos(.155*x-1.10*id))
+	return sqrt(scale)*life*(10.65+.95*sin(.055*x+1.73*id)+.45*cos(.139*x-1.10*id))
 
-# A breaking point advances outwards from the peak. The tongue has a free
-# airborne end until its local drop has actually reached the trough.
 func _pitch(x:float,id:int,c:float)->float:
 	var bx:=_bank_offset(_reef(x).x,id)
-	var age:=c-.23*(sqrt(bx*bx+9.)-3.)+4.2*tanh(.09*bx)*cos(2.4*id)+1.2*sin(.19*x+id)+.44*sin(.57*x-.14*c)
-	return smoothstep(-51.,-31.,age)
+	var age:=c-.30*(sqrt(bx*bx+9.)-3.)+3.8*tanh(.09*bx)*cos(2.4*id)+1.4*sin(.105*x+id)
+	return smoothstep(-110.,-66.,age)
 
 func _lip_vertex(x: float,u: float,ca: Vector3,life: float,h: float,endp: Vector4,toe: float) -> Vector3:
-	var arc:=sin(PI*u)
-	# A pitching lip first jets outward, then steepens. A fully developed
-	# barrel has more headroom than a spilling shoulder at equal height.
-	var curl:=.95+.04*life
-	var lift:=ca.y*(3.6+1.6*life)*life
-	var dz:=toe*(u+curl*arc*(.6+.4*sin(.5*PI*u))-1.)
-	var y:=lerpf(h,endp.x,u*u*(2.-u))+lift*u*(1.-u)*(1.-u)
-	# Match displaced face *and* gradient; the last centimetres plunge below
-	# the surface, so there is no coincident geometry or visible hard rim.
-	var join:=smoothstep(.76,1.,u)
+	# Thin plunging jet (cubic control polygon): leave the crown roughly
+	# horizontally, overshoot the toe, then plunge back into the moving face.
+	var dz:=toe*(u*(2.49+u*(-.09-1.40*u))-1.)
+	var blend:=u*u*(1.60-.60*u)
+	var lift:=ca.y*life*(1.65+.70*life)
+	var y:=lerpf(h,endp.x,blend)+lift*u*(1.-u)*(1.-u)
+	var join:=smoothstep(.88,1.,u)
 	y=lerpf(y,endp.x+endp.z*dz-.12*life,join)
 	return Vector3(x,y,ca.x+toe+dz)
 
 func lip_at(x: float,u: float,t: float,offset: int=0) -> Vector3:
-	var id:=_id(0.0,REEF,t)+offset
+	# Three consecutive strips cover all nondegenerate jets, including
+	# the outer break. Refraction shifts a packet's local crest by along
+	# the headland; the bounded active band still fits three packet periods.
+	var id:=ceili((-113.-FIRST-SPEED*t)/PERIOD)+1+offset
 	var geo:=_reef(x)
 	var ca:=_crest_at(geo,t,id)
 	var xb:=_bank_offset(geo.x,id)
@@ -207,7 +209,19 @@ func shell_contact(point: Vector3,t: float,radius: float) -> bool:
 	var geo:=_reef(point.x)
 	var id:=_packet_id(geo.x,point.z,t)
 	var ca:=_crest_at(geo,t,id)
-	if ca.x<=-48. or ca.x>=-8.: return false
+	return _shell(point,radius,t,geo,id,ca)
+
+# Camera visibility needs both the bulk height and the lip at every sample.
+# Classify them together to project the point onto the same packet only once.
+func camera_solid(point:Vector3,t:float,radius:float)->bool:
+	var geo:=_reef(point.x)
+	var id:=_packet_id(geo.x,point.z,t)
+	var ca:=_crest_at(geo,t,id)
+	if point.y<_profile(point.x,point.z,t,geo,ca,_bank_offset(geo.x,id),true).x+.045: return true
+	return _shell(point,radius,t,geo,id,ca)
+
+func _shell(point:Vector3,radius:float,t:float,geo:Vector2,id:int,ca:Vector3)->bool:
+	if ca.x<=-108. or ca.x>=-17.: return false
 	var xb:=_bank_offset(geo.x,id)
 	var life:=_section_life(xb,ca.x)
 	if life<0.01: return false
@@ -235,7 +249,7 @@ func _roof(x:float,z:float,t:float) -> Vector2:
 	var geo:=_reef(x)
 	var id:=_packet_id(geo.x,z,t)
 	var ca:=_crest_at(geo,t,id)
-	if ca.x<=-48. or ca.x>=-8. or z<=ca.x: return Vector2(INF,0.)
+	if ca.x<=-108. or ca.x>=-17. or z<=ca.x: return Vector2(INF,0.)
 	var xb:=_bank_offset(geo.x,id)
 	var life:=_section_life(xb,ca.x)
 	var toe:=_throw(x,id,ca.y,life)
@@ -262,34 +276,47 @@ func tube_amount(point:Vector3,t:float) -> float:
 	var floor_y:=sample_height(point.x,point.z,t)
 	return section.y*smoothstep(.03,.85,section.x-point.y)*smoothstep(.2,1.3,point.y-floor_y)
 
+# Track one physical cross-section of the moving swell. A trailing eye at
+# another alongshore position retains the rider's distance from the local lip,
+# instead of orbiting through the wave or switching to the opposite shoulder.
+func chase_eye(p:Vector3,dx:float,dz:float,clearance:float,t:float)->Vector3:
+	var geo:=_reef(p.x)
+	var id:=_packet_id(geo.x,p.z,t)
+	var crest:=_crest_at(geo,t,id)
+	var x:=p.x+dx
+	var z:=p.z+_crest(x,t,id).x-crest.x+dz
+	var h:=sample_height(x,z,t)
+	var v:=p.y-sample_height(p.x,p.z,t)+clearance
+	var y:=h+maxf(.72,v)
+	var roof:=tube_roof(x,z,t)
+	if is_finite(roof) and p.y<tube_roof(p.x,p.z,t):
+		y=minf(y,maxf(h+.50,roof-.56))
+	return Vector3(x,y,z)
+
 func _ride_z(x:float,t:float,id:int) -> float:
 	var ca:=_crest(x,t,id)
-	return ca.x+3.36*sqrt(ca.y)*_lip_life(x,id,ca.x)
+	return ca.x+.52*_throw(x,id,ca.y,_lip_life(x,id,ca.x))
 
-## Navigable pocket centre, local dz/dx and shoreward phase speed.
-## Infinity means there is no breaking shoulder close enough to aim for.
+## Centre of open water beneath the rolling lip, and its moving tangent.
+## The lateral capture band is for aiming only: physical cover is _roof.
 func ride_line(x:float,z:float,t:float) -> Vector3:
 	var geo:=_reef(x)
 	var id:=_packet_id(geo.x,z,t)
 	var ca:=_crest_at(geo,t,id)
-	if ca.x<=-48. or ca.x>=-8.: return Vector3(INF,0.,0.)
+	if ca.x <= -108. or ca.x >= -17.: return Vector3(INF,0.,0.)
 	var xb:=_bank_offset(geo.x,id)
-	var spread:=sqrt(xb*xb+9.)
-	var age:=ca.x-.22*(spread-3.)
-	# Differentiate the two envelopes of _section_life and the fixed reef
-	# in place. The camera and steering can share a single section query.
-	var rise:=_ramp(-48.,-29.,age)
-	var fall:=_ramp(-12.,6.,age)
-	var shore:=_ramp(-26.,-8.,ca.x)
-	var outer:=_ramp(24.,85.,absf(xb))
-	var shape:=rise.x*(1.-fall.x)
-	var side:=1.-.85*outer.x
-	var life:=shape*(1.-shore.x)*side
-	var width:=3.36*sqrt(ca.y)
+	var spread:=sqrt(xb*xb+16.)
+	var age:=ca.x-.16*(spread-4.)
+	var rise:=_ramp(-108.,-82.,age)
+	var shore:=_ramp(-35.,-17.,ca.x)
+	var outer:=_ramp(34.,90.,absf(xb))
+	var side:=1.-.46*outer.x
+	var life:=rise.x*(1.-shore.x)*side
+	var width:=.52*_throw(x,id,ca.y,1.)
 	var line:=ca.x+width*life
-	if life<.28 or absf(z-line)>9.: return Vector3(INF,0.,0.)
-	var d_age:=(rise.y*(1.-fall.x)-rise.x*fall.y)*(1.-shore.x)*side
-	var d_crest:=d_age-shape*shore.y*side
-	var d_bank:=-.22*xb/spread*d_age-.85*shape*(1.-shore.x)*outer.y*signf(xb)
-	var phase_gain:=1.+width*d_crest
-	return Vector3(line,ca.z*phase_gain+width*d_bank*geo.y,SPEED*phase_gain)
+	if life<.20 or absf(z-line)>14.: return Vector3(INF,0.,0.)
+	var d_age:=rise.y*(1.-shore.x)*side
+	var dc:=d_age-rise.x*shore.y*side
+	var db:=-.16*xb/spread*d_age-.46*rise.x*(1.-shore.x)*outer.y*signf(xb)
+	var width_x:=.52*sqrt(ca.y)*(.05225*cos(.055*x+1.73*id)-.06255*sin(.139*x-1.10*id))
+	return Vector3(line,ca.z*(1.+width*dc)+width*db*geo.y+width_x*life,SPEED*(1.+width*dc))
