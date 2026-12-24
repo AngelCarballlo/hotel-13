@@ -54,7 +54,8 @@ var touch_owner: Button
 var touch_id := -1
 var muted := false
 var modest := false
-var auto_resolution := OS.has_feature("web") or OS.has_feature("mobile")
+var compact_profile := OS.has_feature("web") or OS.has_feature("mobile") or "--compact" in OS.get_cmdline_user_args()
+var auto_resolution := compact_profile
 var board: StringName = &"shortboard"
 var cap := 60
 var adaptive := AdaptiveScale.new()
@@ -317,19 +318,20 @@ func _fit_ui_scale(physical_width: float, dp: float) -> void:
 		window.content_scale_factor = wanted
 
 
-## Limit the 3D short edge on high-DPI compact outputs, not the HUD/canvas.
-## At ordinary 1× windows the requested scale already stays within the budget.
+## Cap only the 3D raster. The area ceiling keeps panoramic windows from
+## becoming more expensive than a 1152 × 480 target; the HUD stays native.
 static func compact_3d_scale(output_size: Vector2, requested_scale: float) -> float:
-	var short_edge := minf(output_size.x,output_size.y)
+	var short_edge := minf(output_size.x, output_size.y)
 	if short_edge <= 0.0:
 		return requested_scale
-	return minf(requested_scale,480.0/short_edge)
+	var area_scale := sqrt((1152.0 * 480.0) / (output_size.x * output_size.y))
+	return minf(requested_scale, minf(480.0 / short_edge, area_scale))
 
 
 func _apply_3d_scale() -> void:
 	var scale_3d := adaptive.scale if auto_resolution else (0.72 if modest else 1.0)
 	var window := get_window()
-	if (modest or auto_resolution) and (OS.has_feature("web") or OS.has_feature("mobile")):
+	if (modest or auto_resolution) and compact_profile:
 		# Integer/pixel-art layout should retain its chosen resolution.
 		if window.content_scale_mode != Window.CONTENT_SCALE_MODE_VIEWPORT:
 			# Auto adapts the already-capped 3D raster, not the UI/output.
@@ -362,7 +364,7 @@ func apply_settings() -> void:
 	zoom_label.text = "Cámara\n%s×" % ("%.2f" % zoom_factor).replace(".", ",")
 	AudioServer.set_bus_mute(0, muted)
 	Engine.max_fps = cap
-	adaptive.compact = OS.has_feature("web") or OS.has_feature("mobile")
+	adaptive.compact = compact_profile
 	adaptive.set_frame_cap(cap)
 	if auto_resolution and not _adaptive_active:
 		adaptive.reset()

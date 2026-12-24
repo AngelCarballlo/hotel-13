@@ -11,12 +11,18 @@ var _materials:Array[ShaderMaterial]=[]
 var _mist:ShaderMaterial
 var _stamp:=-10.
 var _trail:=PackedVector4Array()
+var _sea_mesh: MeshInstance3D
+var _lip_mesh: MultiMeshInstance3D
+var _spray_mesh: MultiMeshInstance3D
+var _bounds_cell := Vector2i.ZERO
 
 func _ready() -> void:
 	var surface:=PlaneMesh.new()
 	surface.subdivide_width=103
 	surface.subdivide_depth=79
-	_add("Sea",surface,SURFACE)
+	_sea_mesh = MeshInstance3D.new()
+	_sea_mesh.mesh = surface
+	_bind(_sea_mesh,"Sea",SURFACE)
 	var sheet:=PlaneMesh.new()
 	sheet.subdivide_width=95
 	sheet.subdivide_depth=14
@@ -29,10 +35,9 @@ func _ready() -> void:
 	for i:int in 3:
 		strips.set_instance_transform(i,Transform3D.IDENTITY)
 		strips.set_instance_custom_data(i,Color(i*.5,0.,0.,1.))
-	strips.custom_aabb=BOUNDS
-	var lips:=MultiMeshInstance3D.new()
-	lips.multimesh=strips
-	_bind(lips,"Breaking lips",LIP)
+	_lip_mesh = MultiMeshInstance3D.new()
+	_lip_mesh.multimesh=strips
+	_bind(_lip_mesh,"Breaking lips",LIP)
 	# One small instanced puff per metre of crest; all motion is in the shader.
 	var mist_mesh:=MultiMesh.new()
 	mist_mesh.transform_format=MultiMesh.TRANSFORM_3D
@@ -40,22 +45,32 @@ func _ready() -> void:
 	mist_mesh.instance_count=192
 	for i:int in mist_mesh.instance_count:
 		mist_mesh.set_instance_transform(i,Transform3D.IDENTITY)
-	mist_mesh.custom_aabb=BOUNDS
-	var mist:=MultiMeshInstance3D.new()
-	mist.name="Spindrift"
-	mist.multimesh=mist_mesh
+	_spray_mesh = MultiMeshInstance3D.new()
+	_spray_mesh.name="Spindrift"
+	_spray_mesh.multimesh=mist_mesh
 	_mist=ShaderMaterial.new()
 	_mist.shader=SPRAY
 	_mist.set_shader_parameter("lather",FOAM)
-	mist.material_override=_mist
-	mist.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mist)
+	_spray_mesh.material_override=_mist
+	_spray_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_spray_mesh)
+	_update_bounds(_bounds_cell)
 
-const BOUNDS:=AABB(Vector3(-1500,-120,-1300),Vector3(3000,350,2400))
-func _add(label:String,grid:PlaneMesh,shader:Shader)->void:
-	var node:=MeshInstance3D.new()
-	node.mesh=grid
-	_bind(node,label,shader)
+# The vertex shaders place the sea around focus in world space. A fixed box at
+# the origin makes an entire draw vanish when carving along successive reefs.
+# Snap the bounds (never the mesh!) so renderer updates are rare. The spray
+# spans both the rail under the board and the breaking line near the reef.
+const CELL := 128.0
+func _update_bounds(cell: Vector2i) -> void:
+	_bounds_cell = cell
+	var anchor := Vector2(cell) * CELL
+	var sea_min := minf(18.0, anchor.y - 1000.0)
+	var sea_max := minf(18.0, anchor.y + 1000.0)
+	_sea_mesh.custom_aabb = AABB(Vector3(anchor.x - 1000.0, -40.0, sea_min - 1.0), Vector3(2000.0, 100.0, sea_max - sea_min + 2.0))
+	_lip_mesh.custom_aabb = AABB(Vector3(anchor.x - 162.0, -40.0, -200.0), Vector3(324.0, 100.0, 400.0))
+	var spray_min := minf(-200.0, anchor.y - CELL)
+	var spray_max := maxf(200.0, anchor.y + CELL)
+	_spray_mesh.custom_aabb = AABB(Vector3(anchor.x - 162.0, -40.0, spray_min), Vector3(324.0, 100.0, spray_max - spray_min))
 
 func _bind(node:GeometryInstance3D,label:String,shader:Shader)->void:
 	var mat:=ShaderMaterial.new()
@@ -66,16 +81,19 @@ func _bind(node:GeometryInstance3D,label:String,shader:Shader)->void:
 	node.name=label
 	node.material_override=mat
 	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.custom_aabb=BOUNDS
 	add_child(node)
 	_materials.append(mat)
 
-func advance(t:float,focus:Vector3,velocity:Vector3,wet:bool=true,rail_load:float=0.)->void:
+func advance(t:float,focus:Vector3,velocity:Vector3,wet:bool=true,rail_load:float=0.,write_frame:bool=true)->void:
 	var xz:=Vector2(focus.x,focus.z)
+	var cell := Vector2i((xz / CELL).round())
+	if cell != _bounds_cell: _update_bounds(cell)
 	var speed:=Vector2(velocity.x,velocity.z).length()
+	# Keep feedback growing through trimming and pumping, not just paddling speed.
+	var wake_energy := minf(1.0, speed / 14.0) if wet else 0.0
 	var stamp:=t-_stamp>=.19 or t<_stamp
 	if stamp:
-		var mark:=Vector4(xz.x,xz.y,t,minf(1.,speed*.13) if wet else 0.)
+		var mark:=Vector4(xz.x,xz.y,t,wake_energy)
 		if _trail.is_empty() or t<_stamp:
 			_trail.resize(6)
 			_trail.fill(mark)
@@ -83,11 +101,16 @@ func advance(t:float,focus:Vector3,velocity:Vector3,wet:bool=true,rail_load:floa
 			for i in range(5,0,-1): _trail[i]=_trail[i-1]
 			_trail[0]=mark
 		_stamp=t
-	_mist.set_shader_parameter("sea_time",t)
+	if write_frame: set_visual_frame(t, xz)
+	_mist.set_shader_parameter("board_rail",Vector4(velocity.x,velocity.z,clampf(rail_load,-1.,1.),wake_energy))
+	for mat in _materials:
+		mat.set_shader_parameter("wet_speed",wake_energy)
+		if stamp: mat.set_shader_parameter("wake_marks",_trail)
+
+# Only the rendered time and focus are interpolated; wake marks record physics contacts.
+func set_visual_frame(t: float, xz: Vector2) -> void:
 	_mist.set_shader_parameter("focus",xz)
-	_mist.set_shader_parameter("board_rail",Vector4(velocity.x,velocity.z,clampf(rail_load,-1.,1.),minf(1.,speed*.13) if wet else 0.))
+	_mist.set_shader_parameter("sea_time",t)
 	for mat in _materials:
 		mat.set_shader_parameter("sea_time",t)
 		mat.set_shader_parameter("focus",xz)
-		mat.set_shader_parameter("wet_speed",minf(1.,speed*.13) if wet else 0.)
-		if stamp: mat.set_shader_parameter("wake_marks",_trail)

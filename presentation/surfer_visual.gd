@@ -133,7 +133,12 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	var righting := Quaternion(Vector3.UP,world_up_local) if world_up_local.y > -.93 else Quaternion.IDENTITY
 	var righting_hips := Quaternion.IDENTITY.slerp(righting,.60*balance)
 	compression += .55*balance+.24*carve+.23*absf(rail_load)
+	# On a fast, clean line the rider folds low over the front foot; a carve,
+	# takeoff or touchdown releases the trim back into the existing balance pose.
+	var fast_trim := smoothstep(7.,15.,speed)*rail_stance*(1.-absf(_turn))*(1.-_landing)*(1.-settle)
+	compression += .32*fast_trim
 	var hips := Vector3(.032+.116*rail_load, .804-.269*compression+.007*sin(_breath), -.067*carve+.055*compression)
+	hips.z -= .085*fast_trim
 	hips = hips.lerp(Vector3(.015,.44,-.055),settle)
 	# Correct balance about the belt, not the board origin: rotating a long
 	# vertical lever flung the pelvis across the deck and straightened the outside leg.
@@ -150,7 +155,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 	_skeleton.set_bone_pose_position(_bones.Hips,hips)
 
 	var hiprot := _rot(-.10-.12*compression,-1.18+.14*rail_load,body_roll*.52)
-	var chestrot := _rot(-.30-.36*compression,-.69+.38*look-.20*rail_load,body_roll)
+	var chestrot := _rot(-.30-.36*compression-.13*fast_trim,-.69+.38*look-.20*rail_load,body_roll)
 	var headrot := _rot(-.075+.13*compression,-.19+.78*look-.37*rail_load,body_roll*.26)
 	chestrot = chestrot.slerp(_rot(.055,-.78,body_roll),ascent*.80)
 	chestrot = chestrot.slerp(_rot(-.58,-.77,body_roll),tuck*.58+descent*.33)
@@ -227,6 +232,7 @@ func apply_pose(delta: float, state: StringName, velocity: Vector3, charge: floa
 		# Point the forward hand down the line; the trailing hand counterweights
 		# across the rail. Wrists receive the lean slightly before elbows lock.
 		var carving_reach := Vector3(.25,-.16+rhythm,-.37) if side<0 else Vector3(-.30,-.26+rhythm,.27)
+		carving_reach += Vector3(-sg*.05,-.095,-.07)*fast_trim
 		carving_reach += Vector3(.08,-.09,.025*sg)*_charge
 		carving_reach.y += sg*rail_load*.24
 		carving_reach.z += rail_load*.095

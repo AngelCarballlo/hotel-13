@@ -120,6 +120,8 @@ void fragment(){
  foam=max(foam,wash_zone*lace*(.48+.38*film.g));
  float swash=(1.-smoothstep(.05,.21,crossed_depth))*smoothstep(.001,.05,crossed_depth);
  foam=max(foam,.63*swash*(.16+.42*lace+.23*fine.b)*smoothstep(.16,.60,eddy.g));
+ #ifndef V3_LIP
+ // A wake belongs on the bulk face, never overhead on the barrel roof.
  // Paint only the path the board actually took. A turn leaves its old wake on the
  // previous rail; aborted rides drop disconnected marks instead of bridging across land.
  if(distance(sea_p.xz,focus)<17.){
@@ -140,27 +142,31 @@ void fragment(){
    }
    last=m;
   }
-  float width=.23+.80*age+spread_noise;
+  float width=.20+age*mix(.48,1.08,energy)+spread_noise;
   float lateral=sqrt(best);
   float collar=1.-smoothstep(.07,.17+.28*age,abs(lateral-width));
   float wash=(1.-smoothstep(.05,max(.11,width),lateral))*(.36+.56*fine.b+.18*eddy.g);
-  float fade=smoothstep(.018,.11,age)*(1.-smoothstep(.36,1.08,age));
+  float fade=smoothstep(.018,.11,age)*(1.-smoothstep(.22,mix(.58,1.08,energy),age));
   foam=max(foam,fade*energy*max(wash*(.65+.35*eddy.r),collar*(.35+.60*eddy.r)));
  }
- #ifndef V3_LIP
    float ridge=smoothstep(1.5,3.0,sea_p.y)*(1.-smoothstep(.16,.70,slope_len));
    float torn=smoothstep(.30,.62,eddy.g*.62+chop.b*.38);
-   foam=max(foam,ridge*(.36+.38*torn+.40*lace)*(.82+.18*breaking));
-   vec3 streak=texture(lather,vec2(sea_p.x*.34+.05*eddy.g,sea_p.y*.075+sea_p.z*.022-sea_time*.085)).rgb;
+   // Read a swell before catching it: a smooth jade crest at the open
+   // shoulder, torn whitewater only as the physical breaker starts peeling.
+   float peeling=smoothstep(.08,.72,breaking);
+   ink=mix(ink,glass,ridge*(1.-peeling)*(.10+.14*torn));
+   foam=max(foam,ridge*(.25+.38*torn+.40*lace)*mix(.15,1.,peeling));
    float wall=smoothstep(.22,.75,slope_len)*smoothstep(.35,.92,crest);
-   foam=max(foam,wall*smoothstep(.48,.78,streak.r)*(.20+.34*crest));
+   // Do not stretch a texture strongly in the vertical direction:
+   // it turns one continuous jade face into a row of painted teeth.
+   foam=max(foam,wall*smoothstep(.50,.80,.62*film.r+.38*eddy.r)*(.10+.22*crest)*mix(.40,1.,peeling));
  #endif
  vec3 froth=mix(vec3(.30,.66,.68),spray_white,.38+.45*lightface+.17*eddy.g);
  ink=mix(ink,froth,clamp(foam*1.12,0.,1.));
  #ifndef V3_LIP
    // Sunlit white water on the very top, broken up so it never reads as a painted line.
    float cap=smoothstep(.45,.95,ridge)*smoothstep(.18,.62,eddy.r*.55+film.g*.35+fine.a*.30);
-   ink=mix(ink,spray_white,cap*(.62+.20*breaking));
+   ink=mix(ink,spray_white,cap*(.14+.68*peeling));
  #endif
  float range=length(sea_p.xz-INV_VIEW_MATRIX[3].xz);
  float horizon=smoothstep(74.,460.,range);
